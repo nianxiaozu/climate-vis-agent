@@ -1,0 +1,20 @@
+[project]
+name = "climate-vis-agent-backend"
+version = "0.1.0"
+description = "Climate Vis Agent backend API."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "pydantic>=2",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pytest",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
