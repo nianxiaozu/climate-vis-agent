@@ -1,11 +1,14 @@
 import { Alert } from 'antd'
+import { useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
+import type { DatasetItem } from '../../api/types'
 import {
   type FeatureAvailabilityMap,
   type FeatureDefinition,
 } from '../../features/registry'
 import { useDatasetSession } from '../../features/workspace/DatasetSessionContext'
+import { DeleteDatasetModal } from '../../features/workspace/DeleteDatasetModal'
 import { Toolbar } from '../navigation/Toolbar'
 import { AppHeader } from './AppHeader'
 import styles from './layout.module.css'
@@ -14,25 +17,41 @@ export function AppShell() {
   const location = useLocation()
   const navigate = useNavigate()
   const session = useDatasetSession()
+  const [deleteTarget, setDeleteTarget] = useState<DatasetItem | null>(null)
+  const hasDataset = session.dataset !== null
 
   const availabilityByFeature: FeatureAvailabilityMap = {
-    'file.upload': { available: true },
-    'file.download': session.dataset
-      ? {
-          available: !session.isDownloading,
-          reason: session.isDownloading ? '正在下载当前文件。' : undefined,
-        }
-      : { available: false, reason: '请先上传数据集。' },
-    'data.refresh': session.dataset
-      ? {
-          available: session.phase === 'idle',
-          reason:
-            session.phase === 'idle' ? undefined : '当前操作尚未完成。',
-        }
-      : { available: false, reason: '请先上传数据集。' },
-    'data.list': session.isDatasetListLoading
-      ? { available: false, reason: '正在读取数据集目录。' }
+    'file.upload': session.isDeleting
+      ? { available: false, reason: '正在删除数据集。' }
       : { available: true },
+    'file.download': !hasDataset
+      ? { available: false, reason: '请先选择数据集。' }
+      : session.isDownloading
+        ? { available: false, reason: '正在下载当前文件。' }
+        : session.isDeleting
+          ? { available: false, reason: '正在删除数据集。' }
+          : { available: true },
+    'file.delete': !hasDataset
+      ? { available: false, reason: '请先选择数据集。' }
+      : session.isDeleting
+        ? { available: false, reason: '正在删除数据集。' }
+        : session.phase !== 'idle'
+          ? { available: false, reason: '当前操作尚未完成。' }
+          : session.isDownloading
+            ? { available: false, reason: '正在下载当前文件。' }
+            : { available: true },
+    'data.refresh': !hasDataset
+      ? { available: false, reason: '请先选择数据集。' }
+      : session.isDeleting
+        ? { available: false, reason: '正在删除数据集。' }
+        : session.phase !== 'idle'
+          ? { available: false, reason: '当前操作尚未完成。' }
+          : { available: true },
+    'data.list': session.isDeleting
+      ? { available: false, reason: '正在删除数据集。' }
+      : session.isDatasetListLoading
+        ? { available: false, reason: '正在读取数据集目录。' }
+        : { available: true },
     'agent.open': { available: true },
   }
 
@@ -57,6 +76,11 @@ export function AppShell() {
       case 'file.download':
         void session.downloadDataset()
         break
+      case 'file.delete':
+        if (session.dataset) {
+          setDeleteTarget(session.dataset)
+        }
+        break
       case 'data.refresh':
         void session.refreshMetadata()
         break
@@ -66,6 +90,14 @@ export function AppShell() {
       default:
         break
     }
+  }
+
+  async function confirmDeleteDataset(): Promise<void> {
+    if (!deleteTarget || session.isDeleting) {
+      return
+    }
+    await session.deleteDataset(deleteTarget.dataset_id)
+    setDeleteTarget(null)
   }
 
   return (
@@ -95,6 +127,16 @@ export function AppShell() {
       <div className={styles.routeArea}>
         <Outlet />
       </div>
+      <DeleteDatasetModal
+        dataset={deleteTarget}
+        deleting={session.isDeleting}
+        onConfirm={confirmDeleteDataset}
+        onCancel={() => {
+          if (!session.isDeleting) {
+            setDeleteTarget(null)
+          }
+        }}
+      />
     </div>
   )
 }

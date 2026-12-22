@@ -10,6 +10,7 @@ import {
 
 import {
   ApiError,
+  deleteDataset as deleteDatasetRequest,
   downloadDatasetFile,
   getDatasetList,
   getDatasetMetadata,
@@ -38,6 +39,7 @@ interface DatasetSessionValue {
   error: DatasetError | null
   pendingFileName: string | null
   isDownloading: boolean
+  isDeleting: boolean
   isDatasetListLoading: boolean
   openFilePicker: () => void
   uploadFile: (file: File) => Promise<void>
@@ -45,6 +47,7 @@ interface DatasetSessionValue {
   refreshDatasetList: () => Promise<void>
   refreshMetadata: () => Promise<void>
   downloadDataset: () => Promise<void>
+  deleteDataset: (datasetId: string) => Promise<boolean>
   dismissError: () => void
 }
 
@@ -85,12 +88,14 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<DatasetError | null>(null)
   const [pendingFileName, setPendingFileName] = useState<string | null>(null)
   const [isDownloading, setIsDownloading] = useState(false)
+  const [isDeleting, setIsDeleting] = useState(false)
   const [isDatasetListLoading, setIsDatasetListLoading] = useState(true)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const requestVersion = useRef(0)
   const activeController = useRef<AbortController | null>(null)
   const downloadController = useRef<AbortController | null>(null)
+  const deleteController = useRef<AbortController | null>(null)
   const listRequestVersion = useRef(0)
   const listController = useRef<AbortController | null>(null)
 
@@ -101,6 +106,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
       listRequestVersion.current += 1
       activeController.current?.abort()
       downloadController.current?.abort()
+      deleteController.current?.abort()
       listController.current?.abort()
     }
   }, [])
@@ -142,6 +148,9 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function uploadFile(file: File): Promise<void> {
+    if (isDeleting) {
+      return
+    }
     if (!isSupportedNetcdfFile(file)) {
       setError({
         code: 'UNSUPPORTED_FILE_TYPE',
@@ -203,7 +212,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function selectDataset(item: DatasetItem): Promise<void> {
-    if (phase !== 'idle') {
+    if (phase !== 'idle' || isDeleting) {
       return
     }
     if (dataset?.dataset_id === item.dataset_id && metadata) {
@@ -253,7 +262,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function refreshMetadata(): Promise<void> {
-    if (!dataset || phase !== 'idle') {
+    if (!dataset || phase !== 'idle' || isDeleting) {
       return
     }
 
@@ -295,7 +304,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function downloadDataset(): Promise<void> {
-    if (!dataset || isDownloading) {
+    if (!dataset || isDownloading || isDeleting) {
       return
     }
 
@@ -337,6 +346,54 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     setError(null)
   }
 
+  async function deleteDataset(datasetId: string): Promise<boolean> {
+    if (isDeleting || phase !== 'idle' || isDownloading) {
+      return false
+    }
+
+    const controller = new AbortController()
+    deleteController.current = controller
+    setIsDeleting(true)
+    setError(null)
+
+    try {
+      await deleteDatasetRequest(datasetId, controller.signal)
+      if (deleteController.current !== controller) {
+        return false
+      }
+
+      if (dataset?.dataset_id === datasetId) {
+        requestVersion.current += 1
+        activeController.current?.abort()
+        activeController.current = null
+        downloadController.current?.abort()
+        downloadController.current = null
+        setIsDownloading(false)
+        setDataset(null)
+        setMetadata(null)
+        setPendingFileName(null)
+        setPhase('idle')
+      }
+
+      await fetchDatasetList()
+      return true
+    } catch (caught) {
+      if (
+        deleteController.current !== controller ||
+        isAbortError(caught)
+      ) {
+        return false
+      }
+      setError(toDatasetError(caught))
+      return false
+    } finally {
+      if (deleteController.current === controller) {
+        deleteController.current = null
+        setIsDeleting(false)
+      }
+    }
+  }
+
   const value: DatasetSessionValue = {
     phase,
     dataset,
@@ -345,6 +402,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     error,
     pendingFileName,
     isDownloading,
+    isDeleting,
     isDatasetListLoading,
     openFilePicker,
     uploadFile,
@@ -352,6 +410,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     refreshDatasetList: fetchDatasetList,
     refreshMetadata,
     downloadDataset,
+    deleteDataset,
     dismissError,
   }
 

@@ -14,11 +14,14 @@ export function WorkspaceSidebar() {
     error,
     pendingFileName,
     isDatasetListLoading,
+    isDeleting,
     selectDataset,
   } = useDatasetSession()
 
   const datasetState =
-    phase === 'uploading'
+    isDeleting
+      ? '正在删除数据集…'
+      : phase === 'uploading'
       ? pendingFileName
         ? `正在上传 ${pendingFileName}`
         : '正在上传文件…'
@@ -45,7 +48,7 @@ export function WorkspaceSidebar() {
                       isSelected ? styles.datasetListItemSelected : ''
                     }`}
                     aria-pressed={isSelected}
-                    disabled={phase !== 'idle'}
+                    disabled={phase !== 'idle' || isDeleting}
                     title={`${item.filename}\n${item.dataset_id}`}
                     onClick={() => void selectDataset(item)}
                   >

@@ -39,6 +39,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 - NetCDF 文件列表接口：`GET http://127.0.0.1:8000/api/v1/datasets/datalist`
 - NetCDF 上传接口：`POST http://127.0.0.1:8000/api/v1/datasets/upload`
 - NetCDF 下载接口：`GET http://127.0.0.1:8000/api/v1/datasets/download/{dataset_id}`
+- 删除数据集接口：`DELETE http://127.0.0.1:8000/api/v1/datasets/delete/{dataset_id}`
 - NetCDF 元数据接口：`GET http://127.0.0.1:8000/api/v1/datasets/{dataset_id}`
 - Swagger 文档：`http://127.0.0.1:8000/docs`
 - OpenAPI 描述：`http://127.0.0.1:8000/openapi.json`
@@ -121,6 +122,12 @@ curl -o downloaded.nc \
   http://127.0.0.1:8000/api/v1/datasets/download/<dataset_id>
 ```
 
+删除数据集会同时删除 `data/update/{dataset_id}` 的原始文件和 `data/output/{dataset_id}` 的 DataNode 缓存，成功返回 HTTP 204，不存在时返回 HTTP 404：
+
+```bash
+curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
+```
+
 `variables` 只包含数据变量，维度坐标和其他坐标列在 `coordinates` 中。属性值会转换为 JSON 安全的值。错误响应格式为 `{"error": {"code": "...", "message": "...", "details": {...}}}`：数据集不存在返回 HTTP 404，文件不可读返回 HTTP 422，DataNode 缓存损坏返回 HTTP 500。上传后的 NetCDF 数据和 DataNode 缓存都是本地运行产物，不提交到 Git；`data/update/.gitkeep` 与 `data/output/.gitkeep` 用于保留目录。
 
 ## 前端环境准备
@@ -155,6 +162,7 @@ npm run dev
 - 进入应用时自动调用 `/api/v1/datasets/datalist` 读取已上传文件并显示在侧边栏；上传新文件成功后会自动刷新该列表。
 - 点击侧边栏中的数据集后，按 `dataset_id` 读取元数据，并在数据视图展示对应结构。
 - 点击数据集标题栏的“更换文件”会打开已有数据集选择弹框，可按文件名或数据集 ID 搜索并切换，不会打开系统文件选择框。
+- 在选中数据集后，可通过工具栏“文件 → 删除数据集”打开确认弹框；确认后删除原始文件和 DataNode 缓存，清空当前选择并刷新列表。
 - 展示后端返回的维度、数据变量、坐标、可展开属性与全局属性；支持刷新结构和重新上传。
 - 通过工具栏“文件 → 下载原文件”下载当前选中的原文件。
 - 处理上传中、读取中、错误重试、下载失败和无权限文件后缀；不展示 mock 数据。

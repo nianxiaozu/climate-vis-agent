@@ -128,6 +128,28 @@ class DatasetStore:
             )
         return items
 
+    def delete_dataset(self, dataset_id: str) -> None:
+        """
+        删除指定数据集。
+
+        同时移除 data/update 中的原始文件和 data/output 中的 DataNode 缓存；
+        任一部分存在即执行清理。两部分都不存在时抛出 DatasetNotFoundError。
+        """
+        safe_id = self._safe_dataset_id(dataset_id)
+        source_dir = self.update_dir / safe_id
+        node_dir = self.output_dir / safe_id
+        if not source_dir.exists() and not node_dir.exists():
+            raise DatasetNotFoundError(safe_id)
+
+        with self._build_lock:
+            for path in (source_dir, node_dir):
+                if not path.exists() and not path.is_symlink():
+                    continue
+                if path.is_symlink() or path.is_file():
+                    path.unlink(missing_ok=True)
+                elif path.is_dir():
+                    rmtree(path)
+
     def get_metadata(self, dataset_id: str) -> DatasetMetadata:
         """根据 dataset_id 获取数据集，优先使用缓存的 DataNode，不存在则构建。"""
         safe_id = self._safe_dataset_id(dataset_id)

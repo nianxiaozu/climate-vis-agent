@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from fastapi.responses import FileResponse
 
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
@@ -104,6 +104,31 @@ def download_dataset(
     )
 
 
+@router.delete(
+    "/delete/{dataset_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除已上传的数据集",
+    responses={
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+    },
+)
+def delete_dataset(
+    dataset_id: str,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> Response:
+    """从 data/update 中删除指定的数据集."""
+    try:
+        store.delete_dataset(dataset_id)
+    except DatasetNotFoundError as exc:
+        raise ApiError(
+            status_code=404,
+            code="DATASET_NOT_FOUND",
+            message="数据集不存在。",
+            details={"dataset_id": dataset_id},
+        ) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get(
     "/{dataset_id}",
     response_model=DatasetMetadata,
@@ -118,7 +143,7 @@ def get_dataset(
     dataset_id: str,
     store: DatasetStore = Depends(get_dataset_store),
 ) -> DatasetMetadata:
-    """Read a cached DataNode or build one from data/update."""
+    """从 data/update 中读取指定的数据集的元数据并缓存 DataNode."""
     try:
         return store.get_metadata(dataset_id)
     except DatasetNotFoundError as exc:

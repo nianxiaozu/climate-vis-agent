@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ApiError,
+  deleteDataset,
   downloadDatasetFile,
   getApiHealth,
   getDatasetList,
@@ -144,6 +145,20 @@ describe('API client', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/datasets/download/dataset-id',
       expect.objectContaining({ signal: undefined }),
+    )
+  })
+
+  it('deletes the selected dataset with a DELETE request', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 204,
+    } as unknown as Response)
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(deleteDataset('dataset-id')).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/datasets/delete/dataset-id',
+      expect.objectContaining({ method: 'DELETE', signal: undefined }),
     )
   })
 })

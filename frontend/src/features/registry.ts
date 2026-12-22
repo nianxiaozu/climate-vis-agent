@@ -13,6 +13,7 @@ export type ToolbarGroupId =
 export type FeatureAction =
   | 'file.upload'
   | 'file.download'
+  | 'file.delete'
   | 'data.list'
   | 'data.refresh'
 export type FeatureRoute = '/chat'
@@ -64,8 +65,9 @@ const FEATURES: FeatureDefinition[] = [
     id: 'file.delete',
     group: 'file',
     label: '删除数据集',
-    description: '删除后端保存的数据集资源。',
-    status: 'planned',
+    description: '删除当前选中数据集的原始文件和 DataNode 缓存。',
+    status: 'active',
+    action: 'file.delete',
   },
   {
     id: 'data.refresh',

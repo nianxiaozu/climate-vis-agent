@@ -146,7 +146,7 @@ def test_upload_saves_file_under_update_dir(
 def test_list_datasets_is_empty_before_upload(
     client: TestClient,
 ) -> None:
-    response = client.get("/api/v1/datasets")
+    response = client.get("/api/v1/datasets/datalist")
 
     assert response.status_code == 200
     assert response.json() == []
@@ -159,7 +159,7 @@ def test_list_datasets_returns_uploaded_files_sorted_by_id(
     first = _upload_sample(client, sample_netcdf)
     second = _upload_sample(client, sample_netcdf)
 
-    response = client.get("/api/v1/datasets")
+    response = client.get("/api/v1/datasets/datalist")
 
     assert response.status_code == 200
     expected = sorted([first, second], key=lambda item: item["dataset_id"])
@@ -222,6 +222,68 @@ def test_download_returns_original_uploaded_file(
     assert response.content == sample_netcdf.read_bytes()
     assert response.headers["content-type"].startswith("application/x-netcdf")
     assert "sample_climate.nc" in response.headers["content-disposition"]
+
+
+def test_delete_dataset_removes_source_and_cached_datanode(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+    metadata_response = client.get(f"/api/v1/datasets/{dataset_id}")
+    assert metadata_response.status_code == 200
+    assert (store.update_dir / dataset_id).is_dir()
+    assert (store.output_dir / dataset_id).is_dir()
+
+    response = client.delete(f"/api/v1/datasets/delete/{dataset_id}")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert not (store.update_dir / dataset_id).exists()
+    assert not (store.output_dir / dataset_id).exists()
+    assert client.get("/api/v1/datasets/datalist").json() == []
+    assert client.get(f"/api/v1/datasets/{dataset_id}").status_code == 404
+    assert (
+        client.get(f"/api/v1/datasets/download/{dataset_id}").status_code
+        == 404
+    )
+
+
+def test_delete_dataset_removes_source_without_cached_datanode(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+    assert not (store.output_dir / dataset_id).exists()
+
+    response = client.delete(f"/api/v1/datasets/delete/{dataset_id}")
+
+    assert response.status_code == 204
+    assert not (store.update_dir / dataset_id).exists()
+    assert client.get("/api/v1/datasets/datalist").json() == []
+
+
+def test_delete_dataset_removes_cached_output_when_source_is_missing(
+    store: DatasetStore,
+) -> None:
+    dataset_id = "d" * 32
+    output_dir = store.output_dir / dataset_id
+    output_dir.mkdir(parents=True)
+    (output_dir / "metadata.json").write_text("{}", encoding="utf-8")
+
+    store.delete_dataset(dataset_id)
+
+    assert not output_dir.exists()
+
+
+def test_delete_dataset_reports_missing_or_invalid_id(
+    client: TestClient,
+) -> None:
+    for dataset_id in ("0" * 32, "not-a-uuid"):
+        response = client.delete(f"/api/v1/datasets/delete/{dataset_id}")
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "DATASET_NOT_FOUND"
 
 
 def test_dataset_builds_datanode_and_returns_metadata(
@@ -326,13 +388,14 @@ def test_dataset_routes_are_documented(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
 
     assert "/api/v1/datasets/inspect" not in paths
-    assert "get" in paths["/api/v1/datasets"]
+    assert "get" in paths["/api/v1/datasets/datalist"]
     assert "post" in paths["/api/v1/datasets/upload"]
     assert "get" in paths["/api/v1/datasets/download/{dataset_id}"]
     assert "get" in paths["/api/v1/datasets/{dataset_id}"]
+    assert "delete" in paths["/api/v1/datasets/delete/{dataset_id}"]
     upload_operation = paths["/api/v1/datasets/upload"]["post"]
     assert "multipart/form-data" in upload_operation["requestBody"]["content"]
-    list_schema = paths["/api/v1/datasets"]["get"]["responses"]["200"][
+    list_schema = paths["/api/v1/datasets/datalist"]["get"]["responses"]["200"][
         "content"
     ]["application/json"]["schema"]
     assert list_schema["type"] == "array"

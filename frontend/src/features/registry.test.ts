@@ -47,6 +47,7 @@ describe('Feature Registry', () => {
       'agent.open',
       'data.list',
       'data.refresh',
+      'file.delete',
       'file.download',
       'file.upload',
     ])

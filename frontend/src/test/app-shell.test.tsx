@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   uploadDataset: vi.fn(),
   getDatasetMetadata: vi.fn(),
   downloadDatasetFile: vi.fn(),
+  deleteDataset: vi.fn(),
 }))
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -100,6 +101,7 @@ beforeEach(() => {
   mocks.uploadDataset.mockReset()
   mocks.getDatasetMetadata.mockReset()
   mocks.downloadDatasetFile.mockReset()
+  mocks.deleteDataset.mockReset().mockResolvedValue(undefined)
 })
 
 describe('Application shell', () => {
@@ -152,18 +154,31 @@ describe('Application shell', () => {
     await screen.findByText('API 在线')
 
     await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
-    const menu = await screen.findByRole('menu')
-    const uploadItem = within(menu).getByRole('menuitem', {
+    const fileMenu = await screen.findByRole('menu')
+    const uploadItem = within(fileMenu).getByRole('menuitem', {
       name: /上传数据集/,
-    })
-    const deleteItem = within(menu).getByRole('menuitem', {
-      name: /删除数据集/,
     })
 
     expect(uploadItem).not.toHaveAttribute('aria-disabled', 'true')
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true')
-    expect(within(menu).getByText('计划中')).toBeInTheDocument()
-    expect(within(menu).queryByText(/开发中/)).not.toBeInTheDocument()
+    expect(
+      within(fileMenu).getByRole('menuitem', { name: /下载原文件/ }),
+    ).toHaveAttribute('aria-disabled', 'true')
+    expect(
+      within(fileMenu).getByRole('menuitem', { name: /删除数据集/ }),
+    ).toHaveAttribute('aria-disabled', 'true')
+
+    await user.click(
+      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+    )
+    await user.click(
+      screen.getByRole('button', { name: '时序分析功能菜单' }),
+    )
+    const plannedItem = await screen.findByRole('menuitem', {
+      name: /描述统计/,
+    })
+    expect(plannedItem).toHaveAttribute('aria-disabled', 'true')
+    expect(plannedItem).toHaveTextContent('计划中')
+    expect(plannedItem).not.toHaveTextContent('开发中')
   })
 
   it('switches to a reserved workspace view without drawing fake results', async () => {
@@ -324,6 +339,94 @@ describe('Application shell', () => {
     await user.click(listItem)
 
     await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(2))
+  })
+
+  it('deletes the selected dataset after confirmation, clears selection and refreshes the list', async () => {
+    const user = userEvent.setup()
+    const dataset = {
+      dataset_id: DATASET_ID,
+      filename: 'sample_climate.nc',
+    }
+    mocks.getDatasetList
+      .mockReset()
+      .mockResolvedValueOnce([dataset])
+      .mockResolvedValueOnce([])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    renderAt('/workspace')
+
+    await user.click(
+      await screen.findByRole('button', { name: /sample_climate\.nc/ }),
+    )
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    const deleteItem = within(menu).getByRole('menuitem', {
+      name: /删除数据集/,
+    })
+    expect(deleteItem).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(deleteItem)
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('删除数据集')).toBeInTheDocument()
+    expect(within(dialog).getByText(/将同时删除/)).toBeInTheDocument()
+    expect(within(dialog).getByText(dataset.filename)).toBeInTheDocument()
+    expect(mocks.deleteDataset).not.toHaveBeenCalled()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: '确认删除' }),
+    )
+
+    await waitFor(() => {
+      expect(mocks.deleteDataset).toHaveBeenCalledWith(
+        DATASET_ID,
+        expect.any(AbortSignal),
+      )
+    })
+    await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('加载 NetCDF 数据集')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /sample_climate\.nc/ }),
+    ).not.toBeInTheDocument()
+    expect(mocks.getDatasetMetadata).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the selected dataset and shows an error when deletion fails', async () => {
+    const user = userEvent.setup()
+    const dataset = {
+      dataset_id: DATASET_ID,
+      filename: 'sample_climate.nc',
+    }
+    mocks.getDatasetList.mockReset().mockResolvedValue([dataset])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    mocks.deleteDataset.mockRejectedValue(
+      new ApiError('删除数据集失败。', {
+        status: 500,
+        code: 'DELETE_FAILED',
+      }),
+    )
+    renderAt('/workspace')
+
+    await user.click(
+      await screen.findByRole('button', { name: /sample_climate\.nc/ }),
+    )
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    await user.click(
+      within(menu).getByRole('menuitem', { name: /删除数据集/ }),
+    )
+    const dialog = await screen.findByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', { name: '确认删除' }),
+    )
+
+    expect(await screen.findByText('删除数据集失败。')).toBeInTheDocument()
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /sample_climate\.nc/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(mocks.getDatasetList).toHaveBeenCalledTimes(1)
   })
 
   it('uploads a real file through the existing endpoint and renders returned metadata', async () => {

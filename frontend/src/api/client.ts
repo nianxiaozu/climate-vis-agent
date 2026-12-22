@@ -152,3 +152,16 @@ export async function downloadDatasetFile(
   }
   return response.blob()
 }
+
+export async function deleteDataset(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await fetchOrNetworkError(
+    `${API_BASE}/datasets/delete/${encodeURIComponent(datasetId)}`,
+    { method: 'DELETE', signal },
+  )
+  if (!response.ok) {
+    throw await readApiError(response)
+  }
+}
