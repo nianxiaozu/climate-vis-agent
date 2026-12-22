@@ -36,6 +36,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 启动后可访问：
 
 - 健康检查：`http://127.0.0.1:8000/api/v1/health`
+- NetCDF 文件列表接口：`GET http://127.0.0.1:8000/api/v1/datasets`
 - NetCDF 上传接口：`POST http://127.0.0.1:8000/api/v1/datasets/upload`
 - NetCDF 下载接口：`GET http://127.0.0.1:8000/api/v1/datasets/download/{dataset_id}`
 - NetCDF 元数据接口：`GET http://127.0.0.1:8000/api/v1/datasets/{dataset_id}`
@@ -67,6 +68,25 @@ curl -F "file=@sample_climate.nc" \
   "filename": "sample_climate.nc"
 }
 ```
+
+列出 `data/update` 中当前有效的已上传文件：
+
+```bash
+curl http://127.0.0.1:8000/api/v1/datasets
+```
+
+成功时返回 HTTP 200：
+
+```json
+[
+  {
+    "dataset_id": "6fb79df6195c4d58a90c26d20939f0bd",
+    "filename": "sample_climate.nc"
+  }
+]
+```
+
+列表只包含 `dataset_id` 合法且目录中恰好有一个文件的条目，并按 `dataset_id` 排序；`data/update` 不存在时返回空数组，`.gitkeep`、空目录和异常目录会被忽略。
 
 首次调用元数据接口时，后端使用 `xarray.open_dataset(..., engine="netcdf4")` 读取 `data/update` 中的原始文件，把 `xr.Dataset` 放入 `easyclimate.DataNode`，保存到 `backend/data/output/{dataset_id}/`（包含 `metadata.json` 和 `dataset.zarr`），然后返回元数据。再次调用时如果该 DataNode 存在，则直接使用 `open_datanode` 读取缓存，不依赖 `data/update` 中的原始文件。
 

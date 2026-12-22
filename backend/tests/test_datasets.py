@@ -143,6 +143,56 @@ def test_upload_saves_file_under_update_dir(
     assert not (store.output_dir / dataset_id).exists()
 
 
+def test_list_datasets_is_empty_before_upload(
+    client: TestClient,
+) -> None:
+    response = client.get("/api/v1/datasets")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_list_datasets_returns_uploaded_files_sorted_by_id(
+    client: TestClient,
+    sample_netcdf: Path,
+) -> None:
+    first = _upload_sample(client, sample_netcdf)
+    second = _upload_sample(client, sample_netcdf)
+
+    response = client.get("/api/v1/datasets")
+
+    assert response.status_code == 200
+    expected = sorted([first, second], key=lambda item: item["dataset_id"])
+    assert response.json() == expected
+
+
+def test_list_update_files_skips_invalid_and_incomplete_entries(
+    store: DatasetStore,
+) -> None:
+    store.update_dir.mkdir(parents=True)
+    (store.update_dir / ".gitkeep").write_text("", encoding="utf-8")
+    (store.update_dir / "not-a-dataset").mkdir()
+    (store.update_dir / "not-a-dataset" / "ignored.nc").write_bytes(b"")
+
+    empty_dataset = store.update_dir / ("a" * 32)
+    empty_dataset.mkdir()
+
+    ambiguous_dataset = store.update_dir / ("b" * 32)
+    ambiguous_dataset.mkdir()
+    (ambiguous_dataset / "one.nc").write_bytes(b"")
+    (ambiguous_dataset / "two.nc").write_bytes(b"")
+
+    valid_dataset = store.update_dir / ("c" * 32)
+    valid_dataset.mkdir()
+    (valid_dataset / "real.nc").write_bytes(b"")
+
+    items = store.list_update_files()
+
+    assert [item.model_dump() for item in items] == [
+        {"dataset_id": "c" * 32, "filename": "real.nc"}
+    ]
+
+
 def test_upload_keeps_same_named_files_separate(
     client: TestClient,
     store: DatasetStore,
@@ -276,8 +326,16 @@ def test_dataset_routes_are_documented(client: TestClient) -> None:
     paths = client.get("/openapi.json").json()["paths"]
 
     assert "/api/v1/datasets/inspect" not in paths
+    assert "get" in paths["/api/v1/datasets"]
     assert "post" in paths["/api/v1/datasets/upload"]
     assert "get" in paths["/api/v1/datasets/download/{dataset_id}"]
     assert "get" in paths["/api/v1/datasets/{dataset_id}"]
     upload_operation = paths["/api/v1/datasets/upload"]["post"]
     assert "multipart/form-data" in upload_operation["requestBody"]["content"]
+    list_schema = paths["/api/v1/datasets"]["get"]["responses"]["200"][
+        "content"
+    ]["application/json"]["schema"]
+    assert list_schema["type"] == "array"
+    assert list_schema["items"] == {
+        "$ref": "#/components/schemas/DatasetItem"
+    }

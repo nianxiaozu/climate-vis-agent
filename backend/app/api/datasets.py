@@ -4,8 +4,8 @@ from fastapi.responses import FileResponse
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
 from app.core.errors import ApiError, ErrorResponse
 from app.schemas.datasets import (
+    DatasetItem,
     DatasetMetadata,
-    DatasetUploadResponse,
 )
 from app.services.dataset_store import (
     DatasetNodeReadError,
@@ -27,7 +27,7 @@ def get_dataset_store() -> DatasetStore:
 
 @router.post(
     "/upload",
-    response_model=DatasetUploadResponse,
+    response_model=DatasetItem,
     status_code=status.HTTP_201_CREATED,
     summary="上传并保存 NetCDF 文件",
     responses={
@@ -40,7 +40,7 @@ def get_dataset_store() -> DatasetStore:
 def upload_dataset(
     file: UploadFile = File(...),
     store: DatasetStore = Depends(get_dataset_store),
-) -> DatasetUploadResponse:
+) -> DatasetItem:
     """Save an uploaded file in data/update and return its dataset ID."""
     try:
         return store.save_upload(file.file, file.filename)
@@ -53,6 +53,18 @@ def upload_dataset(
         ) from exc
     finally:
         file.file.close()
+
+
+@router.get(
+    "/datalist",
+    response_model=list[DatasetItem],
+    summary="列出已上传的 NetCDF 文件",
+)
+def list_datasets(
+    store: DatasetStore = Depends(get_dataset_store),
+) -> list[DatasetItem]:
+    """列出 data/update 中所有已上传的 NetCDF 文件。"""
+    return store.list_update_files()
 
 
 @router.get(
@@ -74,7 +86,7 @@ def download_dataset(
     dataset_id: str,
     store: DatasetStore = Depends(get_dataset_store),
 ) -> FileResponse:
-    """Return the original uploaded file from data/update."""
+    """从 data/update 中下载原始 NetCDF 文件."""
     try:
         file_path = store.get_download_file(dataset_id)
     except DatasetNotFoundError as exc:

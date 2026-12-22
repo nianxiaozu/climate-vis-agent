@@ -10,7 +10,10 @@ from uuid import uuid4
 
 import xarray as xr
 
-from app.schemas.datasets import DatasetMetadata, DatasetUploadResponse
+from app.schemas.datasets import (
+    DatasetItem,
+    DatasetMetadata,
+)
 from app.services.files import (
     NetCDFReadError,
     extract_dataset_metadata,
@@ -72,7 +75,7 @@ class DatasetStore:
         self,
         source: BinaryIO,
         filename: str | None,
-    ) -> DatasetUploadResponse:
+    ) -> DatasetItem:
         """保存上传的 NetCDF 文件，并返回分配的 dataset_id 和安全文件名。"""
         safe_name = _safe_filename(filename)
         dataset_id = uuid4().hex
@@ -86,7 +89,7 @@ class DatasetStore:
             rmtree(dataset_dir, ignore_errors=True)
             raise
 
-        return DatasetUploadResponse(
+        return DatasetItem(
             dataset_id=dataset_id,
             filename=safe_name,
         )
@@ -94,6 +97,36 @@ class DatasetStore:
     def get_download_file(self, dataset_id: str) -> Path:
         """根据 dataset_id 定位上传的源文件路径。"""
         return self._find_update_file(dataset_id)
+
+    def list_update_files(self) -> list[DatasetItem]:
+        """
+        列出 data/update 中可用的源文件。
+
+        只返回 dataset_id 合法且目录中恰好有一个文件的条目，
+        并按 dataset_id 排序以便接口结果稳定。目录不存在时返回空列表；
+        `.gitkeep`、无效目录名、空目录和多文件目录会被忽略。
+        """
+        if not self.update_dir.is_dir():
+            return []
+
+        items: list[DatasetItem] = []
+        for dataset_dir in sorted(
+            self.update_dir.iterdir(),
+            key=lambda path: path.name,
+        ):
+            if not dataset_dir.is_dir():
+                continue
+            try:
+                source_file = self._find_update_file(dataset_dir.name)
+            except DatasetNotFoundError:
+                continue
+            items.append(
+                DatasetItem(
+                    dataset_id=dataset_dir.name,
+                    filename=source_file.name,
+                )
+            )
+        return items
 
     def get_metadata(self, dataset_id: str) -> DatasetMetadata:
         """根据 dataset_id 获取数据集，优先使用缓存的 DataNode，不存在则构建。"""

@@ -1,8 +1,8 @@
 from pydantic import BaseModel, JsonValue
 
 
-class DatasetUploadResponse(BaseModel):
-    """分配给新上传源文件标识符。"""
+class DatasetItem(BaseModel):
+    """已上传数据集在 `data/update` 中的标识与原始文件名。"""
 
     dataset_id: str
     filename: str
