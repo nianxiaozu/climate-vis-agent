@@ -1,0 +1,65 @@
+# MEMORY.md — 长期知识、经验与学习记录
+
+> 初始化内容为来源文档中的知识与要求，并非本次实际实验结论。只有可复现证据才能进入“已验证经验”。
+
+## 1. 来源知识：必须持续遵守的科学语义
+
+| 主题       | 需要记住的约束                                                    |
+|------------|-------------------------------------------------------------------|
+| 时间轴     | 区分 index、真实 coordinate、BP/CE/ka、非标准日历；未知单位询问   |
+| 不规则采样 | 先验证算法前提，不默认插值                                        |
+| 空间聚合   | 纬度权重仅适用于相应网格；优先真实面积；sum 不等于面积积分        |
+| 缺失值     | 明确掩码、有效样本数与覆盖率，不默认补零                          |
+| 滤波       | 检查采样间隔、Nyquist、短序列、边界效应、周期单位                 |
+| 预处理     | 去趋势→滤波→标准化；记录已有处理，不自动重复                      |
+| 谱分析     | REDFIT、MTM、周期图不可互相冒充；Burg 不用自相关替代              |
+| 小波/突变  | 小波需明确母小波、尺度、显著性、影响锥；MK 趋势检验不等于突变定位 |
+| 跨文件     | 明确单位、日历、容差、重复坐标与交集；无交集返回错误              |
+| 随机算法   | 记录种子、方法与参数；显著性不夸大因果                            |
+| 数据资源   | 按需读取关闭句柄，限制内存、并发和输出；不默认全量 load           |
+| Agent      | 模型只选择受控工具，真实服务产生结果；大型数组不进入模型上下文    |
+
+来源：PROJECT_GUIDE.md §4、§6、§9、§10；具体算法实现和版本待验证。
+
+## 2. 旧项目经验线索（仅需求参考）
+
+- 旧 README 记载 easyclimate `filter_eemd` 等能力；新版签名、种子和输出维度未验证。
+- 旧版支持 5 种数据布局、常见坐标轴名称、0–360 经度换算、cftime 非标准日历；新版需要独立实现与验证。
+- 旧版跨文件对齐、预处理记录、NetCDF 来源属性与 68 个测试用例提供验收参考，不代表新版现状。
+- 旧项目因 Vibe Coding 维护困难而重建；避免把所有逻辑放进 App.tsx 或大而全的模块。
+
+## 3. 学习协作偏好（来自原提示词）
+
+- 先讲设计、选型、数据流，再实现一个明确功能。
+- Debug 先引导定位，再给最小修改；每个模块提供测试、边界条件和独立练习。
+- 必须掌握：Python 类型与异常、HTTP、Pydantic、service 边界、数据协议、科学库适用条件、Tool Calling、状态流转、Debug、测试断言。
+- 可交给 AI：脚手架、重复 CRUD、CSS、图表样式、测试样板；用户仍需理解核心业务。
+- 学习闭环：Define → Design contract → AI-assisted implementation → Understand and test → Modify independently → Reflect and commit。
+- 原指南建议每天 2–3 小时，AI 协作 40%、阅读 25%、独立编码与 Debug 20%、测试复盘 15%；不是已实际执行的时间记录。
+
+## 4. 已验证经验
+
+- **EXP-001 / 2026-12-22 / CTX-01 / 环境与测试基线**：后端虚拟环境 Python 3.12.16，uv 0.13.14；当时 `uv run pytest -q` 实测 **22 passed**（2026-12-23 日志任务后为 23 passed，见 EXP-006/E-002）。前端 Node v22.24.0、npm 10.9.9；`npm test` 实测 **37 passed**（6 个测试文件），`npm run build` 成功（Vite 提示主 JS chunk 约 1.11 MB，仅警告）。证据：E-001、E-002、E-003。
+- **EXP-002 / 2026-12-21 / B1 / easyclimate 读取边界**：锁定版 easyclimate 2026.12.0 的 `open_datanode(filepath)` 经源码阅读和最小实验验证为 `DataNode.load()`，读取 `to_zarr()` 保存的目录（`metadata.json` + `dataset.zarr`），直接传 `.nc` 文件报 `NotADirectoryError`；读取 NetCDF 用 `xarray.open_dataset(..., engine="netcdf4")`（xarray 2026.12.0 / netcdf4 1.7.6）。证据：用户确认、`backend/app/services/files.py`、`dataset_store.py`、`tests/test_datasets.py`。
+- **EXP-003 / 2026-12-21 / B1 / DataNode 与元数据**：`DataNode` 持有 `xr.Dataset` 后可往返保存/读取缓存；缓存命中时不依赖 `data/update` 原文件；原始 NetCDF 与 Zarr 读回后变量/坐标顺序可能不同，`extract_dataset_metadata()` 需对维度/变量/坐标按名称排序保持响应稳定。证据：`backend/app/services/files.py`、测试 `test_dataset_builds_datanode_and_returns_metadata` 与 `test_dataset_reads_cached_datanode_without_update_file`。
+- **EXP-004 / 2026-12-22 / F0-F1 部分 / 前端框架与交互**：前端已有真实 Design Tokens/AntD 主题、Feature Registry、双路由外壳、侧栏折叠、Toolbar 溢出（历史 Chromium 在 740px 验证）、数据集列表/弹框/删除确认。测试与构建存在，ECharts 依赖已安装但未绘制图表。证据：E-003、E-005、`frontend/src/features/registry.ts`。
+- **EXP-005 / 2026-12-22 / B1 / 删除语义**：删除接口为 `DELETE /api/v1/datasets/delete/{dataset_id}`，先校验 32 位小写十六进制 ID，再同时清理 `data/update/{id}` 与 `data/output/{id}`；只有缓存存在也可删除；成功 204。原始文件和缓存都不能残留。证据：`backend/app/services/dataset_store.py`、`tests/test_datasets.py`。
+- **EXP-006 / 2026-12-23 / B0-04 / 日志配置与 loguru 集成**：① OmegaConf `OmegaConf.structured(AppConfig)` 会把 dataclass 没有默认值的字段视为 mandatory；yaml 缺少 `llm` 时 `to_object` 抛 `MissingMandatoryValue: llm`，使导入 `core.log`/应用失败。给 `LLMConfig` 字段默认空字符串并给 `llm` 默认工厂后，未配置 LLM 也可加载日志配置（但调用 LLM 前必须补真实配置与校验）。② `Path("logs")` 相对 CWD；改为相对 `project_root`（`backend/config/app_config.py` 的 `parents[2]`）后，任意启动目录都写仓库根 `logs/app.log`。③ loguru 格式引用 `{extra[request_id]}` 前必须 `logger.configure(extra={"request_id": "-"})` 提供默认值；HTTP middleware 中用 `logger.contextualize(request_id=...)` 可让同请求内 service 日志自动带同一 ID（直接调用 service 时显示 `-`）。④ `load_dotenv` 只填充 `os.environ`，不会自动替换 OmegaConf 字段；需 yaml 使用 `${oc.env:...}` 或显式读取。⑤ `pyproject.toml` 写的是 `dotenv>=0.9.9`（会拉入 `python-dotenv` 并同时安装 dotenv 顶层包），直接导入来源口径待确认是否改为 `python-dotenv`。证据：E-002、E-006、`logs/app.log` 样本。
+
+## 5. 学习日志
+
+- 任务 / 日期：B0 → F0/F1 部分 → 文件 CRUD/元数据/DataNode/列表/选择/删除（2026-12-21 至 2026-12-22，由 AI 辅助实现并提交）。
+- 必须掌握的知识点：ASGI/FastAPI/Pydantic、服务与 HTTP 解耦、xarray Dataset 与 easyclimate DataNode 的职责边界、DataNode 缓存生命周期、UUID 与路径安全、React 组件/Context/路由、Feature Registry 状态语义、请求取消与过期响应。
+- 已独立完成 / 待练习：多次布置健康字段、元数据字段、边界/弹框等练习；**没有收到用户独立提交或验证结果**，不能记为已掌握。
+- 用户实际反馈 / 待理解问题：未记录具体卡点。
+- 知识点与实现证据：见 EXP-001–EXP-005 与 `docs/screenshots/`。
+
+## 6. 待验证事项
+
+- B1-04 的坐标轴/变量角色/单位语义识别尚未设计或实验；不能按名称猜测时间轴。
+- 上传大小限制、超限 413、只读示例保护、句柄关闭的显式验证尚未完成。
+- B2 纯时序 Selection、真实坐标/日历/经度/缺失值语义、空间聚合与跨文件对齐。
+- B3 各分析算法的锁定版本 API、参数、单位、显著性与输出形状（需逐个最小实验并记录来源）。
+- A0–A4 的 Native Tool Calling、LangChain/LangGraph 对照、评估与真实结果引用。
+
+每次完成实验后移入已验证经验并关联证据；失败经验同样保留。

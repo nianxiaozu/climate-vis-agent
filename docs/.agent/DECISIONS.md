@@ -1,0 +1,53 @@
+# DECISIONS.md — 技术决策记录
+
+> 初始化自原始提示词与设计草案。以下“原文约束”指来源已有明确要求，不代表本次重新获得用户批准；“规划候选”必须在实际开发时核验或确认。没有虚构日期、会议或已执行结果。
+
+| ID    | 状态         | 选择 / 约束                                        | 理由与影响                                               | 来源               |
+|-------|--------------|----------------------------------------------------|----------------------------------------------------------|--------------------|
+| D-001 | 原文约束     | 从零重建，不继承旧代码                             | 旧 Vibe Coding 项目难维护；保留需求、样本和流程参考      | 指南 §1            |
+| D-002 | 原文约束     | API First、模块化单体、逐步交付                    | 先独立验证后端，避免复杂架构；阶段门槛见 TODO            | 指南 §1、§5–8      |
+| D-003 | 原文约束     | Router→Service→Adapter/Repository；Tool→Service    | GUI/Agent 共用计算逻辑；服务与 HTTP/UI 解耦              | 指南 §5            |
+| D-004 | 原文约束     | `/workspace` + 独立 `/chat`，不采用右侧停靠 Agent  | 传统 GUI 可独立完成分析；状态隔离、共享资源              | 指南 §1–2          |
+| D-005 | 原文约束     | React、TS、Vite、Ant Design、ECharts、React Router | 固定前端方案，统一组件与图表；不擅自换框架               | 指南 §4、§8        |
+| D-006 | 原文约束     | 成熟科学库 + 最小实验 + adapter                    | 不重复实现复杂算法，不以其他方法冒充目标算法             | 指南 §4.1–4.2      |
+| D-007 | 原文约束     | 统一 Selection、结果协议、provenance、错误         | 双入口一致性、可追溯；具体 schema 仍是草案               | 指南 §6            |
+| D-008 | 原文约束     | 预处理去趋势→滤波→标准化；跨文件时间交集           | 保持业务语义一致；验证单位、日历、容差、科学适用性       | 指南 §3、§6、§10   |
+| D-009 | 原文约束     | 原生 SDK→LangChain→LangGraph                       | 学习底层 Tool Calling，再评估框架收益；A2 可保留原生实现 | 指南 §9            |
+| D-010 | 原文约束     | 第一版 Agent 只读、白名单、校验与有限预算          | 禁止删除、覆盖、任意代码/SQL；真实结果引用               | 指南 §9–10         |
+| D-011 | 原文约束     | Mermaid.ai 视觉语言参考，白色/近白、克制品牌紫     | 专业生产力工具，非复制或营销型 SaaS；全局变更需确认      | 原 AGENTS 视觉规范 |
+| D-012 | 已由 D-017 确认 | Python 3.11/3.12、uv/venv、netCDF4/h5netcdf        | 初版候选；实际选择见 D-017                               | 指南 §4、实际环境 |
+| D-013 | 规划候选     | easyclimate/Pyleoclim/SciPy 等科学库映射           | 具体函数、算法、参数、显著性和输出均需验证               | 指南 §4.1          |
+| D-014 | 规划候选     | `/api/v1`、本地文件 + 按需 SQLite；Context 优先    | 简单实现，PostgreSQL/Zustand 等按需；具体契约待验收      | 指南 §4、§6、§8    |
+| D-015 | 规划候选     | SSE、RAG、NL2SQL、持久化、多智能体后置             | 仅在需求、权限或状态复杂度确有必要时引入                 | 指南 §9（A4）      |
+| D-016 | 本次文档方案 | 七文件记忆分层与主动交接                           | 用户要求提取七文档并将写入时机放 AGENTS；具体阈值为建议  | 本次文档重构       |
+| D-017 | 已确认       | Python 3.12 + uv；netCDF 读取走 netCDF4 引擎       | 已落地 `.python-version=3.12`、`pyproject.toml`、`uv.lock`；后端虚拟环境 Python 3.12.16、uv 0.13.14；h5netcdf 未安装。 | 用户确认设置环境；实际环境核验 2026-12-22 |
+| D-018 | 已确认       | `.nc` 用 `xarray.open_dataset(engine="netcdf4")`；easyclimate DataNode 只负责持久化组织 | 锁定版 easyclimate 2026.12.0 的 `open_datanode` 经源码与最小实验确认读取 `DataNode.to_zarr()` 保存的目录，不是 NetCDF 读取器；用户同意改用 xarray，缓存用 DataNode。 | 用户确认；`files.py`、`dataset_store.py`、源码实验、后端测试 |
+| D-019 | 已确认       | 文件 API：`POST /upload`、`GET /datalist`、`GET /download/{id}`、`DELETE /delete/{id}`、`GET /{id}`，前缀 `/api/v1/datasets`；源文件与缓存分别存 `data/update` 与 `data/output` | 以真实 UUID 作为文件标识，上传只存原文件，首次元数据读取构建 DataNode；删除同时清理两份目录。 | 用户逐次指令；OpenAPI 输出、后端测试 |
+| D-020 | 已确认       | 前端采用 Design Tokens、Ant Design theme、Feature Registry、`/workspace`+`/chat` 外壳；当前真实可用的文件入口 active，其余业务入口 planned；ECharts 已安装但暂不绘假图表 | 统一视觉与状态语义，未实现功能不伪装；当前 active 为 upload/download/delete/list/refresh/agent.open。 | 用户确认；`frontend/src/features/registry.ts`、前端测试与截图 |
+| D-021 | 已确认       | 前端可提前于原指南前端门槛开发；可见品牌逐字使用 `Cliemt Vis Agent` | 用户在 B2/B3 未完成时明确要求开发前端；品牌名称由用户指定。原阶段门槛仍记录为未满足。 | 用户 2026-12-22 指令；Git 提交与前端实现 |
+| D-022 | 已确认       | 后端日志采用 loguru + OmegaConf + dotenv：`config/app_config.yaml` 控制台/文件开关、级别、rotation、retention；`backend/core/log.py` 统一初始化，相对路径按项目根解析；HTTP middleware 注入 request_id 并回传 `X-Request-ID` | 用户提供日志基础配置并要求检查与接入；修复 `llm` 缺失导致配置导入崩溃、CWD 相关日志目录、request_id 声明未落地三个问题。链路日志便于定位请求；LLM 环境变量注入与 `dotenv`/`python-dotenv` 依赖命名仍待后续确认。 | 用户已有配置与 2026-12-23 指令；STATE S-002 / E-006 |
+
+## 尚待确认的具体取舍
+
+- 日志改动验收；`dotenv` 是否改为直接依赖 `python-dotenv`；`.env` 是否通过 `${oc.env:...}` 接入配置（LLM 环境变量命名）；`backend/config`、`backend/core` 顶层包与 `app/core` 的边界是否保持。
+- 下一业务任务选择（建议 B1-04 或 B1-05）与验收范围。
+- 科学分析算法、参数、显著性和输出语义；现有锁定库版本与算法映射尚未逐一实验。
+- B2 数据查询与后续 API schema、结果协议、持久化和部署方案。
+- 旧版详细 UI 行为、算法参数和导出约束是否逐项纳入新版；依据优先级与用户确认。
+- 被否决方案的具体实验在历史记录中缺失；不虚构历史。
+
+## 新决策记录模板
+
+### D-XXX — 标题
+
+- 状态：规划候选 / 已确认 / 已否决 / 已废止
+- 日期 / 关联任务：
+- 背景、问题与约束：
+- 候选方案及利弊：
+- 选择与理由：
+- 未选择方案及原因（若实际讨论过）：
+- 影响范围、迁移/回滚方式：
+- 用户确认依据、实验/测试证据：
+- 替代或被替代的决策 ID：
+
+若变更长期项目规范，同步 PROJECT；若改变任务范围或阶段，同步 STATE/TODO；证据更新 INDEX。

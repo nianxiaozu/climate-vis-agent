@@ -222,12 +222,6 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-
-# prompt
-PROJECT_GUIDE.md
-AGENTS.md
-docs/
-
 # Runtime dataset storage
 backend/data/update/*
 !backend/data/update/.gitkeep
