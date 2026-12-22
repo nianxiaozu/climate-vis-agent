@@ -57,3 +57,13 @@ def test_health_check_path_and_method_boundaries(client: TestClient) -> None:
     """
     assert client.post("/api/v1/health").status_code == 405
     assert client.get("/health").status_code == 404
+
+
+def test_health_check_attaches_request_id_header(client: TestClient) -> None:
+    """每个 HTTP 响应都应带有用于日志关联的 X-Request-ID。"""
+    response = client.get("/api/v1/health")
+
+    request_id = response.headers.get("x-request-id")
+    assert request_id is not None
+    assert len(request_id) == 12
+    assert all(char in "0123456789abcdef" for char in request_id)

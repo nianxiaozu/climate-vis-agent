@@ -14,6 +14,7 @@ import xarray as xr
 from pydantic import JsonValue
 
 from app.schemas.datasets import DatasetMetadata, VariableMetadata
+from core.log import logger
 
 
 class NetCDFReadError(Exception):
@@ -23,8 +24,15 @@ class NetCDFReadError(Exception):
 @contextmanager
 def open_netcdf_dataset(file_path: str | Path) -> Generator[xr.Dataset, None, None]:
     """以只读方式打开 NetCDF 文件，并在上下文退出时关闭。"""
-    with xr.open_dataset(file_path, engine="netcdf4") as dataset:
-        yield dataset
+    logger.debug("打开 NetCDF 文件 path={}", file_path)
+    opened = False
+    try:
+        with xr.open_dataset(file_path, engine="netcdf4") as dataset:
+            opened = True
+            yield dataset
+    finally:
+        if opened:
+            logger.debug("关闭 NetCDF 文件 path={}", file_path)
 
 
 def _to_json_value(value: Any) -> JsonValue:
@@ -66,7 +74,7 @@ def extract_dataset_metadata(
     filename: str,
 ) -> DatasetMetadata:
     """从 xarray Dataset 构建可安全转换为 JSON 的元数据模型。"""
-    return DatasetMetadata(
+    metadata = DatasetMetadata(
         filename=filename,
         # 维度、变量、坐标按名称排序，确保首次读取和 DataNode 缓存读取返回一致顺序
         dimensions={
@@ -95,6 +103,14 @@ def extract_dataset_metadata(
             for key, value in dataset.attrs.items()
         },
     )
+    logger.debug(
+        "提取数据集元数据完成 filename={} dimensions={} variables={} coordinates={}",
+        filename,
+        len(metadata.dimensions),
+        len(metadata.variables),
+        len(metadata.coordinates),
+    )
+    return metadata
 
 
 def read_netcdf_metadata(
@@ -104,11 +120,25 @@ def read_netcdf_metadata(
 ) -> DatasetMetadata:
     """读取 NetCDF 文件，提取元数据，并关闭文件句柄。"""
     path = Path(file_path)
+    display_name = filename or path.name
+    logger.debug("开始读取 NetCDF 元数据 filename={}", display_name)
     try:
         with open_netcdf_dataset(path) as dataset:
-            return extract_dataset_metadata(
+            metadata = extract_dataset_metadata(
                 dataset,
-                filename=filename or path.name,
+                filename=display_name,
             )
     except (OSError, ValueError) as exc:
+        logger.warning(
+            "读取 NetCDF 元数据失败 filename={} error={}",
+            display_name,
+            exc,
+        )
         raise NetCDFReadError("文件不是可读取的 NetCDF 文件。") from exc
+    logger.info(
+        "读取 NetCDF 元数据完成 filename={} dimensions={} variables={}",
+        display_name,
+        len(metadata.dimensions),
+        len(metadata.variables),
+    )
+    return metadata
