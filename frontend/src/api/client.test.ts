@@ -4,10 +4,11 @@ import {
   ApiError,
   downloadDatasetFile,
   getApiHealth,
+  getDatasetList,
   getDatasetMetadata,
   uploadDataset,
 } from './client'
-import type { DatasetMetadata, DatasetUploadResponse } from './types'
+import type { DatasetItem, DatasetMetadata } from './types'
 
 function jsonResponse(status: number, payload: unknown): Response {
   return {
@@ -36,7 +37,7 @@ describe('API client', () => {
   })
 
   it('uploads the file as multipart FormData without overriding Content-Type', async () => {
-    const payload: DatasetUploadResponse = {
+    const payload: DatasetItem = {
       dataset_id: 'a'.repeat(32),
       filename: 'sample.nc',
     }
@@ -58,6 +59,21 @@ describe('API client', () => {
     const headers = new Headers(init.headers)
     expect(headers.get('Accept')).toBe('application/json')
     expect(headers.has('Content-Type')).toBe(false)
+  })
+
+  it('loads the uploaded dataset list from the datalist endpoint', async () => {
+    const payload: DatasetItem[] = [
+      { dataset_id: 'a'.repeat(32), filename: 'sample.nc' },
+      { dataset_id: 'b'.repeat(32), filename: 'other.nc' },
+    ]
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, payload))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getDatasetList()).resolves.toEqual(payload)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/datasets/datalist',
+      expect.objectContaining({ signal: undefined }),
+    )
   })
 
   it('requests metadata from the encoded dataset path', async () => {

@@ -10,7 +10,7 @@ export interface HealthResponse {
   status: 'ok'
 }
 
-export interface DatasetUploadResponse {
+export interface DatasetItem {
   dataset_id: string
   filename: string
 }

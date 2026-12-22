@@ -1,11 +1,6 @@
-import {
-  DownloadOutlined,
-  FileOutlined,
-  UploadOutlined,
-} from '@ant-design/icons'
-import { Input, Select } from 'antd'
+import { FileOutlined } from '@ant-design/icons'
+import { Input, Select, Spin } from 'antd'
 
-import { AppButton } from '../../components/common/AppButton'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from './DatasetSessionContext'
 import styles from './workspace.module.css'
@@ -14,12 +9,12 @@ export function WorkspaceSidebar() {
   const {
     phase,
     dataset,
+    datasets,
     metadata,
     error,
     pendingFileName,
-    isDownloading,
-    openFilePicker,
-    downloadDataset,
+    isDatasetListLoading,
+    selectDataset,
   } = useDatasetSession()
 
   const datasetState =
@@ -38,46 +33,59 @@ export function WorkspaceSidebar() {
   return (
     <>
       <SidebarSection title="数据集">
-        {dataset ? (
-          <div className={styles.currentDataset} title={dataset.filename}>
-            <span className={styles.datasetIcon} aria-hidden="true">
-              <FileOutlined />
-            </span>
-            <span className={styles.datasetCopy}>
-              <span className={styles.datasetFileName}>
-                {dataset.filename}
-              </span>
-              <span className={styles.datasetState}>{datasetState}</span>
-            </span>
+        {datasets.length > 0 ? (
+          <ul className={styles.datasetList} aria-label="已上传数据集">
+            {datasets.map((item) => {
+              const isSelected = dataset?.dataset_id === item.dataset_id
+              return (
+                <li key={item.dataset_id}>
+                  <button
+                    type="button"
+                    className={`${styles.datasetListItem} ${
+                      isSelected ? styles.datasetListItemSelected : ''
+                    }`}
+                    aria-pressed={isSelected}
+                    disabled={phase !== 'idle'}
+                    title={`${item.filename}\n${item.dataset_id}`}
+                    onClick={() => void selectDataset(item)}
+                  >
+                    <span
+                      className={styles.datasetListIcon}
+                      aria-hidden="true"
+                    >
+                      <FileOutlined />
+                    </span>
+                    <span className={styles.datasetListCopy}>
+                      <span
+                        className={styles.datasetListName}
+                        title={item.filename}
+                      >
+                        {item.filename}
+                      </span>
+                      <span className={styles.datasetListMeta}>
+                        {isSelected
+                          ? datasetState
+                          : item.dataset_id.slice(0, 8)}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : isDatasetListLoading ? (
+          <div className={styles.datasetListStatus} role="status">
+            <Spin size="small" />
+            <span>正在读取数据集列表…</span>
           </div>
         ) : (
           <p className={styles.sidebarEmpty}>尚未上传数据集</p>
         )}
 
-        <div className={styles.sidebarActions}>
-          <AppButton
-            block
-            size="small"
-            icon={<UploadOutlined />}
-            onClick={openFilePicker}
-          >
-            上传数据集
-          </AppButton>
-          {dataset ? (
-            <AppButton
-              block
-              variant="text"
-              size="small"
-              icon={<DownloadOutlined />}
-              loading={isDownloading}
-              onClick={() => void downloadDataset()}
-            >
-              下载原文件
-            </AppButton>
-          ) : null}
-        </div>
         <p className={styles.sidebarNote}>
-          当前会话仅保留最近上传的数据集。
+          {isDatasetListLoading
+            ? '正在同步数据集列表…'
+            : `共 ${datasets.length} 个已上传文件`}
         </p>
       </SidebarSection>
 

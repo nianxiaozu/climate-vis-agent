@@ -45,6 +45,7 @@ describe('Feature Registry', () => {
       .sort()
     expect(activeIds).toEqual([
       'agent.open',
+      'data.list',
       'data.refresh',
       'file.download',
       'file.upload',

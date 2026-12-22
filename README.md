@@ -36,7 +36,7 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 启动后可访问：
 
 - 健康检查：`http://127.0.0.1:8000/api/v1/health`
-- NetCDF 文件列表接口：`GET http://127.0.0.1:8000/api/v1/datasets`
+- NetCDF 文件列表接口：`GET http://127.0.0.1:8000/api/v1/datasets/datalist`
 - NetCDF 上传接口：`POST http://127.0.0.1:8000/api/v1/datasets/upload`
 - NetCDF 下载接口：`GET http://127.0.0.1:8000/api/v1/datasets/download/{dataset_id}`
 - NetCDF 元数据接口：`GET http://127.0.0.1:8000/api/v1/datasets/{dataset_id}`
@@ -72,7 +72,7 @@ curl -F "file=@sample_climate.nc" \
 列出 `data/update` 中当前有效的已上传文件：
 
 ```bash
-curl http://127.0.0.1:8000/api/v1/datasets
+curl http://127.0.0.1:8000/api/v1/datasets/datalist
 ```
 
 成功时返回 HTTP 200：
@@ -151,9 +151,12 @@ npm run dev
 
 当前真实接通的业务功能只有：
 
-- 通过 Toolbar、侧边栏或工作台空状态按钮选择 `.nc`、`.nc4`、`.cdf` 文件，上传后自动读取结构。
+- 通过工具栏“文件 → 上传数据集”选择 `.nc`、`.nc4`、`.cdf` 文件，上传后自动读取结构；侧边栏和工作台空状态不再重复提供上传/下载按钮。
+- 进入应用时自动调用 `/api/v1/datasets/datalist` 读取已上传文件并显示在侧边栏；上传新文件成功后会自动刷新该列表。
+- 点击侧边栏中的数据集后，按 `dataset_id` 读取元数据，并在数据视图展示对应结构。
+- 点击数据集标题栏的“更换文件”会打开已有数据集选择弹框，可按文件名或数据集 ID 搜索并切换，不会打开系统文件选择框。
 - 展示后端返回的维度、数据变量、坐标、可展开属性与全局属性；支持刷新结构和重新上传。
-- 通过 Toolbar 菜单、侧边栏或数据集标题栏下载原文件。
+- 通过工具栏“文件 → 下载原文件”下载当前选中的原文件。
 - 处理上传中、读取中、错误重试、下载失败和无权限文件后缀；不展示 mock 数据。
 
 其余业务入口在 [Feature Registry](frontend/src/features/registry.ts) 中统一登记为 `planned`。工具类、按钮、侧边栏和输入区未接入时会明确禁用并标注状态。
@@ -166,7 +169,7 @@ npm run dev
 - `src/features/workspace/`：上传/下载会话 Context、工作台侧栏、真实数据集结构视图与预留视图。
 - `src/features/chat/`：Chat 侧栏、空状态与禁用输入区。
 - `src/pages/` 与 `src/router.tsx`：`WorkspacePage`、`ChatPage` 和双路由配置。
-- `src/api/`：集中封装 health、上传、元数据与下载接口。
+- `src/api/`：集中封装 health、文件列表、上传、元数据与下载接口。
 
 ## 运行测试与构建
 

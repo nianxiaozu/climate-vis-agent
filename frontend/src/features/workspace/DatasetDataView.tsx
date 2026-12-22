@@ -1,15 +1,16 @@
 import {
   DatabaseOutlined,
-  DownloadOutlined,
   FileTextOutlined,
+  FolderOpenOutlined,
   ReloadOutlined,
-  UploadOutlined,
 } from '@ant-design/icons'
 import { Spin, Typography } from 'antd'
+import { useState } from 'react'
 
 import { AppButton } from '../../components/common/AppButton'
 import { EmptyState } from '../../components/common/EmptyState'
 import { useDatasetSession } from './DatasetSessionContext'
+import { DatasetPickerModal } from './DatasetPickerModal'
 import { DatasetStructure } from './DatasetStructure'
 import styles from './workspace.module.css'
 
@@ -17,13 +18,14 @@ export function DatasetDataView() {
   const {
     phase,
     dataset,
+    datasets,
     metadata,
     pendingFileName,
-    isDownloading,
-    openFilePicker,
+    isDatasetListLoading,
+    selectDataset,
     refreshMetadata,
-    downloadDataset,
   } = useDatasetSession()
+  const [isPickerOpen, setIsPickerOpen] = useState(false)
 
   if (phase !== 'idle') {
     const title =
@@ -79,23 +81,26 @@ export function DatasetDataView() {
             </AppButton>
             <AppButton
               size="small"
-              icon={<DownloadOutlined />}
-              loading={isDownloading}
-              onClick={() => void downloadDataset()}
-            >
-              下载原文件
-            </AppButton>
-            <AppButton
-              variant="text"
-              size="small"
-              icon={<UploadOutlined />}
-              onClick={openFilePicker}
+              icon={<FolderOpenOutlined />}
+              aria-haspopup="dialog"
+              onClick={() => setIsPickerOpen(true)}
             >
               更换文件
             </AppButton>
           </div>
         </div>
         <DatasetStructure metadata={metadata} />
+        <DatasetPickerModal
+          open={isPickerOpen}
+          datasets={datasets}
+          currentDatasetId={dataset.dataset_id}
+          loading={isDatasetListLoading}
+          onClose={() => setIsPickerOpen(false)}
+          onSelect={(item) => {
+            setIsPickerOpen(false)
+            void selectDataset(item)
+          }}
+        />
       </div>
     )
   }
@@ -118,21 +123,24 @@ export function DatasetDataView() {
     )
   }
 
+  if (datasets.length > 0) {
+    return (
+      <div className={styles.datasetEmptyWrap}>
+        <EmptyState
+          icon={<DatabaseOutlined />}
+          title="从侧边栏选择数据集"
+          description={`已加载 ${datasets.length} 个已上传数据集。点击侧边栏中的文件名，即可在这里查看对应的维度、变量、坐标和属性。`}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className={styles.datasetEmptyWrap}>
       <EmptyState
-        icon={<UploadOutlined />}
+        icon={<DatabaseOutlined />}
         title="加载 NetCDF 数据集"
-        description="选择 NetCDF 文件后会自动上传并读取结构。成功后可在这里查看维度、变量、坐标和属性。支持 .nc / .nc4 / .cdf。"
-        action={
-          <AppButton
-            variant="primary"
-            icon={<UploadOutlined />}
-            onClick={openFilePicker}
-          >
-            选择 NetCDF 文件
-          </AppButton>
-        }
+        description="后端暂无已上传数据集。请使用工具栏“文件 → 上传数据集”选择文件；上传成功后会自动读取结构并显示在这里。支持 .nc / .nc4 / .cdf。"
       />
     </div>
   )

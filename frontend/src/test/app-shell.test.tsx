@@ -13,6 +13,7 @@ import type { DatasetMetadata } from '../api/types'
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
+  getDatasetList: vi.fn(),
   uploadDataset: vi.fn(),
   getDatasetMetadata: vi.fn(),
   downloadDatasetFile: vi.fn(),
@@ -95,6 +96,7 @@ function renderAt(initialPath = '/workspace') {
 
 beforeEach(() => {
   mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
+  mocks.getDatasetList.mockReset().mockResolvedValue([])
   mocks.uploadDataset.mockReset()
   mocks.getDatasetMetadata.mockReset()
   mocks.downloadDatasetFile.mockReset()
@@ -128,10 +130,16 @@ describe('Application shell', () => {
         screen.getByRole('heading', { name: section, level: 2 }),
       ).toBeInTheDocument()
     }
-    expect(screen.getByText('尚未上传数据集')).toBeInTheDocument()
+    expect(await screen.findByText('尚未上传数据集')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: '选择 NetCDF 文件' }),
-    ).toBeInTheDocument()
+      screen.queryByRole('button', { name: '选择 NetCDF 文件' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '上传数据集' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '下载原文件' }),
+    ).not.toBeInTheDocument()
 
     for (const view of ['数据视图', '地图视图', '图表视图', '分析视图']) {
       expect(screen.getByRole('tab', { name: view })).toBeInTheDocument()
@@ -175,6 +183,149 @@ describe('Application shell', () => {
     )
   })
 
+  it('loads datasets on entry, shows them in the sidebar, and opens the clicked dataset', async () => {
+    const user = userEvent.setup()
+    const firstDataset = {
+      dataset_id: 'a'.repeat(32),
+      filename: 'first.nc',
+    }
+    const secondDataset = {
+      dataset_id: DATASET_ID,
+      filename: 'sample_climate.nc',
+    }
+    mocks.getDatasetList.mockReset().mockResolvedValue([
+      firstDataset,
+      secondDataset,
+    ])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    renderAt('/workspace')
+
+    await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(1))
+    expect(
+      await screen.findByRole('button', { name: /first\.nc/ }),
+    ).toBeInTheDocument()
+    const sampleButton = await screen.findByRole('button', {
+      name: /sample_climate\.nc/,
+    })
+    expect(sampleButton).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByText('从侧边栏选择数据集')).toBeInTheDocument()
+    expect(
+      screen.getByText(/已加载 2 个已上传数据集/),
+    ).toBeInTheDocument()
+    expect(mocks.getDatasetMetadata).not.toHaveBeenCalled()
+
+    await user.click(sampleButton)
+
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
+      DATASET_ID,
+      expect.any(AbortSignal),
+    )
+    expect(
+      screen.getByRole('button', { name: /sample_climate\.nc/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: /first\.nc/ }),
+    ).toHaveAttribute('aria-pressed', 'false')
+    expect(
+      screen.queryByRole('button', { name: '上传数据集' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: '下载原文件' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('opens a searchable existing-dataset picker from 更换文件 and loads the chosen dataset', async () => {
+    const user = userEvent.setup()
+    const firstDataset = {
+      dataset_id: 'a'.repeat(32),
+      filename: 'first_dataset.nc',
+    }
+    const otherMetadata: DatasetMetadata = {
+      ...METADATA,
+      filename: firstDataset.filename,
+      variables: [
+        {
+          name: 'salinity',
+          dimensions: ['time'],
+          shape: [2],
+          dtype: 'float32',
+          attributes: {},
+        },
+      ],
+    }
+    mocks.getDatasetList.mockReset().mockResolvedValue([
+      firstDataset,
+      { dataset_id: DATASET_ID, filename: 'sample_climate.nc' },
+    ])
+    mocks.getDatasetMetadata.mockImplementation((datasetId: string) =>
+      Promise.resolve(
+        datasetId === DATASET_ID ? METADATA : otherMetadata,
+      ),
+    )
+    renderAt('/workspace')
+
+    await user.click(
+      await screen.findByRole('button', { name: /sample_climate\.nc/ }),
+    )
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '更换文件' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('选择已有数据集')).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: /sample_climate\.nc/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    const search = within(dialog).getByRole('textbox', {
+      name: '搜索已有数据集',
+    })
+
+    await user.type(search, 'first')
+
+    expect(
+      within(dialog).queryByRole('button', { name: /sample_climate\.nc/ }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: /first_dataset\.nc/ }),
+    ).toBeInTheDocument()
+    await user.click(
+      within(dialog).getByRole('button', { name: /first_dataset\.nc/ }),
+    )
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText('salinity')).toBeInTheDocument()
+    expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
+      firstDataset.dataset_id,
+      expect.any(AbortSignal),
+    )
+    expect(mocks.uploadDataset).not.toHaveBeenCalled()
+    expect(
+      screen.queryByRole('button', { name: '下载原文件' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('refreshes the dataset list from the Data toolbar menu', async () => {
+    const user = userEvent.setup()
+    mocks.getDatasetList.mockResolvedValue([
+      { dataset_id: DATASET_ID, filename: 'sample_climate.nc' },
+    ])
+    renderAt('/workspace')
+    await screen.findByRole('button', { name: /sample_climate\.nc/ })
+
+    await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    const listItem = within(menu).getByRole('menuitem', {
+      name: /数据集目录/,
+    })
+    expect(listItem).not.toHaveAttribute('aria-disabled', 'true')
+    await user.click(listItem)
+
+    await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(2))
+  })
+
   it('uploads a real file through the existing endpoint and renders returned metadata', async () => {
     const user = userEvent.setup()
     const file = netcdfFile()
@@ -185,6 +336,12 @@ describe('Application shell', () => {
       dataset_id: DATASET_ID,
       filename: file.name,
     })
+    mocks.getDatasetList
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        { dataset_id: DATASET_ID, filename: file.name },
+      ])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
     mocks.downloadDatasetFile.mockResolvedValue(blob)
     const createObjectURL = vi
@@ -201,7 +358,11 @@ describe('Application shell', () => {
 
     expect(await screen.findByText('temperature')).toBeInTheDocument()
     expect(screen.getByText('float32')).toBeInTheDocument()
-    expect(screen.getByText('结构已读取')).toBeInTheDocument()
+    expect(await screen.findByText('结构已读取')).toBeInTheDocument()
+    expect(mocks.getDatasetList).toHaveBeenCalledTimes(2)
+    expect(
+      screen.getByRole('button', { name: /sample_climate\.nc/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
     expect(mocks.uploadDataset).toHaveBeenCalledTimes(1)
     expect(mocks.uploadDataset.mock.calls[0]?.[0]).toBe(file)
     expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
@@ -248,7 +409,7 @@ describe('Application shell', () => {
       await screen.findByText('上传文件不是可读取的 NetCDF 文件。'),
     ).toBeInTheDocument()
     expect(screen.getByText('INVALID_NETCDF_FILE')).toBeInTheDocument()
-    expect(screen.getByText('结构读取失败')).toBeInTheDocument()
+    expect(screen.getByText('尚未读取到数据集结构')).toBeInTheDocument()
 
     await userEvent
       .setup()

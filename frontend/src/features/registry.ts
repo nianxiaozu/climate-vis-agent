@@ -10,7 +10,11 @@ export type ToolbarGroupId =
   | 'export'
   | 'agent'
 
-export type FeatureAction = 'file.upload' | 'file.download' | 'data.refresh'
+export type FeatureAction =
+  | 'file.upload'
+  | 'file.download'
+  | 'data.list'
+  | 'data.refresh'
 export type FeatureRoute = '/chat'
 
 export interface FeatureDefinition {
@@ -75,8 +79,9 @@ const FEATURES: FeatureDefinition[] = [
     id: 'data.list',
     group: 'data',
     label: '数据集目录',
-    description: '列出后端当前保存的数据集。',
-    status: 'planned',
+    description: '重新读取后端当前保存的数据集目录。',
+    status: 'active',
+    action: 'data.list',
   },
   {
     id: 'data.series',

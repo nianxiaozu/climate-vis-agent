@@ -30,6 +30,9 @@ export function AppShell() {
             session.phase === 'idle' ? undefined : '当前操作尚未完成。',
         }
       : { available: false, reason: '请先上传数据集。' },
+    'data.list': session.isDatasetListLoading
+      ? { available: false, reason: '正在读取数据集目录。' }
+      : { available: true },
     'agent.open': { available: true },
   }
 
@@ -56,6 +59,9 @@ export function AppShell() {
         break
       case 'data.refresh':
         void session.refreshMetadata()
+        break
+      case 'data.list':
+        void session.refreshDatasetList()
         break
       default:
         break

@@ -68,31 +68,67 @@
 
 /* Sidebar */
 
-.currentDataset {
+.datasetList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 218px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.datasetListItem {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  width: 100%;
   min-width: 0;
-  padding: 7px 8px;
-  border: 1px solid var(--color-border);
+  padding: 6px 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--color-background-secondary);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
-.datasetIcon {
+.datasetListItem:hover:not(:disabled) {
+  background: var(--color-background-hover);
+}
+
+.datasetListItem:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.datasetListItemSelected {
+  border-color: color-mix(in srgb, var(--color-primary) 22%, white);
+  background: var(--color-primary-light);
+}
+
+.datasetListIcon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
   border-radius: var(--radius-sm);
-  color: var(--color-primary);
-  background: var(--color-primary-light);
+  color: var(--color-text-secondary);
+  background: var(--color-background-secondary);
   font-size: 13px;
 }
 
-.datasetCopy {
+.datasetListItemSelected .datasetListIcon {
+  color: var(--color-primary);
+  background: var(--color-background);
+}
+
+.datasetListCopy {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -100,7 +136,7 @@
   min-width: 0;
 }
 
-.datasetFileName {
+.datasetListName {
   overflow: hidden;
   color: var(--color-text-primary);
   font-size: var(--font-size-md);
@@ -109,7 +145,7 @@
   white-space: nowrap;
 }
 
-.datasetState {
+.datasetListMeta {
   overflow: hidden;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
@@ -117,21 +153,20 @@
   white-space: nowrap;
 }
 
+.datasetListStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 34px;
+  padding: 4px 2px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
 .sidebarEmpty {
   padding: var(--space-2) 0;
   color: var(--color-text-secondary);
   font-size: var(--font-size-md);
-}
-
-.sidebarActions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-}
-
-.sidebarActions :global(.ant-btn) {
-  justify-content: flex-start;
 }
 
 .sidebarNote,
@@ -474,6 +509,129 @@
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* Dataset picker modal */
+
+.pickerSearchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.pickerSearchRow :global(.ant-input-affix-wrapper) {
+  flex: 1;
+}
+
+.pickerCount {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.pickerHint {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.pickerList {
+  max-height: 360px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.pickerList li + li {
+  border-top: 1px solid var(--color-border);
+}
+
+.pickerItem {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 0;
+  color: var(--color-text-primary);
+  background: var(--color-background);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.pickerItem:hover {
+  background: var(--color-background-hover);
+}
+
+.pickerItemCurrent {
+  background: var(--color-primary-light);
+}
+
+.pickerItemIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  background: var(--color-background);
+  font-size: 14px;
+}
+
+.pickerItemCopy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pickerItemName {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pickerItemId {
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.pickerItemAction {
+  flex: 0 0 auto;
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.pickerStatus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 140px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-md);
+}
+
+.pickerEmpty {
+  padding: var(--space-3) 0;
 }
 
 @media (max-width: 800px) {

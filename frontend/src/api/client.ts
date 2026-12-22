@@ -1,6 +1,6 @@
 import type {
+  DatasetItem,
   DatasetMetadata,
-  DatasetUploadResponse,
   HealthResponse,
   JsonValue,
 } from './types'
@@ -110,13 +110,19 @@ export function getApiHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return requestJson<HealthResponse>('/health', { signal })
 }
 
+export function getDatasetList(
+  signal?: AbortSignal,
+): Promise<DatasetItem[]> {
+  return requestJson<DatasetItem[]>('/datasets/datalist', { signal })
+}
+
 export function uploadDataset(
   file: File,
   signal?: AbortSignal,
-): Promise<DatasetUploadResponse> {
+): Promise<DatasetItem> {
   const body = new FormData()
   body.append('file', file)
-  return requestJson<DatasetUploadResponse>('/datasets/upload', {
+  return requestJson<DatasetItem>('/datasets/upload', {
     method: 'POST',
     body,
     signal,

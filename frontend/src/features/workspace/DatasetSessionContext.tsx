@@ -11,13 +11,14 @@ import {
 import {
   ApiError,
   downloadDatasetFile,
+  getDatasetList,
   getDatasetMetadata,
   isAbortError,
   uploadDataset,
 } from '../../api/client'
 import type {
+  DatasetItem,
   DatasetMetadata,
-  DatasetUploadResponse,
 } from '../../api/types'
 
 const ALLOWED_SUFFIXES = ['.nc', '.nc4', '.cdf']
@@ -31,13 +32,17 @@ export interface DatasetError {
 
 interface DatasetSessionValue {
   phase: DatasetPhase
-  dataset: DatasetUploadResponse | null
+  dataset: DatasetItem | null
+  datasets: DatasetItem[]
   metadata: DatasetMetadata | null
   error: DatasetError | null
   pendingFileName: string | null
   isDownloading: boolean
+  isDatasetListLoading: boolean
   openFilePicker: () => void
   uploadFile: (file: File) => Promise<void>
+  selectDataset: (item: DatasetItem) => Promise<void>
+  refreshDatasetList: () => Promise<void>
   refreshMetadata: () => Promise<void>
   downloadDataset: () => Promise<void>
   dismissError: () => void
@@ -74,24 +79,63 @@ function triggerBrowserDownload(blob: Blob, filename: string): void {
 
 export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<DatasetPhase>('idle')
-  const [dataset, setDataset] = useState<DatasetUploadResponse | null>(null)
+  const [dataset, setDataset] = useState<DatasetItem | null>(null)
+  const [datasets, setDatasets] = useState<DatasetItem[]>([])
   const [metadata, setMetadata] = useState<DatasetMetadata | null>(null)
   const [error, setError] = useState<DatasetError | null>(null)
   const [pendingFileName, setPendingFileName] = useState<string | null>(null)
   const [isDownloading, setIsDownloading] = useState(false)
+  const [isDatasetListLoading, setIsDatasetListLoading] = useState(true)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const requestVersion = useRef(0)
   const activeController = useRef<AbortController | null>(null)
   const downloadController = useRef<AbortController | null>(null)
+  const listRequestVersion = useRef(0)
+  const listController = useRef<AbortController | null>(null)
 
   useEffect(() => {
+    void fetchDatasetList()
     return () => {
       requestVersion.current += 1
+      listRequestVersion.current += 1
       activeController.current?.abort()
       downloadController.current?.abort()
+      listController.current?.abort()
     }
   }, [])
+
+  async function fetchDatasetList(): Promise<void> {
+    listController.current?.abort()
+    const controller = new AbortController()
+    listController.current = controller
+    const currentListVersion = listRequestVersion.current + 1
+    listRequestVersion.current = currentListVersion
+    setIsDatasetListLoading(true)
+
+    try {
+      const items = await getDatasetList(controller.signal)
+      if (listRequestVersion.current !== currentListVersion) {
+        return
+      }
+      setDatasets(items)
+    } catch (caught) {
+      if (
+        listRequestVersion.current !== currentListVersion ||
+        isAbortError(caught)
+      ) {
+        return
+      }
+      setError(toDatasetError(caught))
+    } finally {
+      if (listRequestVersion.current === currentListVersion) {
+        setIsDatasetListLoading(false)
+        if (listController.current === controller) {
+          listController.current = null
+        }
+      }
+    }
+  }
 
   function openFilePicker(): void {
     fileInputRef.current?.click()
@@ -129,6 +173,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
       setDataset(uploaded)
       setPendingFileName(null)
       setPhase('reading')
+      void fetchDatasetList()
 
       const result = await getDatasetMetadata(
         uploaded.dataset_id,
@@ -147,6 +192,56 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
       }
       setError(toDatasetError(caught))
       setPendingFileName(null)
+    } finally {
+      if (requestVersion.current === currentVersion) {
+        setPhase('idle')
+        if (activeController.current === controller) {
+          activeController.current = null
+        }
+      }
+    }
+  }
+
+  async function selectDataset(item: DatasetItem): Promise<void> {
+    if (phase !== 'idle') {
+      return
+    }
+    if (dataset?.dataset_id === item.dataset_id && metadata) {
+      return
+    }
+
+    const currentVersion = requestVersion.current + 1
+    requestVersion.current = currentVersion
+    activeController.current?.abort()
+    downloadController.current?.abort()
+    downloadController.current = null
+    setIsDownloading(false)
+
+    const controller = new AbortController()
+    activeController.current = controller
+    setError(null)
+    setPendingFileName(null)
+    setDataset(item)
+    setMetadata(null)
+    setPhase('reading')
+
+    try {
+      const result = await getDatasetMetadata(
+        item.dataset_id,
+        controller.signal,
+      )
+      if (requestVersion.current !== currentVersion) {
+        return
+      }
+      setMetadata(result)
+    } catch (caught) {
+      if (
+        requestVersion.current !== currentVersion ||
+        isAbortError(caught)
+      ) {
+        return
+      }
+      setError(toDatasetError(caught))
     } finally {
       if (requestVersion.current === currentVersion) {
         setPhase('idle')
@@ -245,12 +340,16 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const value: DatasetSessionValue = {
     phase,
     dataset,
+    datasets,
     metadata,
     error,
     pendingFileName,
     isDownloading,
+    isDatasetListLoading,
     openFilePicker,
     uploadFile,
+    selectDataset,
+    refreshDatasetList: fetchDatasetList,
     refreshMetadata,
     downloadDataset,
     dismissError,
