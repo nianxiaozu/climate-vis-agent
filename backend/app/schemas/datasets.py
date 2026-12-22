@@ -1,6 +1,13 @@
 from pydantic import BaseModel, JsonValue
 
 
+class DatasetUploadResponse(BaseModel):
+    """分配给新上传源文件标识符。"""
+
+    dataset_id: str
+    filename: str
+
+
 class VariableMetadata(BaseModel):
     """可安全转换为 JSON 的数据变量或坐标元数据。"""
 

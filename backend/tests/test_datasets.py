@@ -1,0 +1,283 @@
+import re
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pytest
+import xarray as xr
+from fastapi.testclient import TestClient
+
+from app.api.datasets import get_dataset_store
+from app.main import app
+from app.services.dataset_store import DatasetStore
+
+EXPECTED_METADATA = {
+    "filename": "sample_climate.nc",
+    "dimensions": {"time": 2, "lat": 2},
+    "variables": [
+        {
+            "name": "temperature",
+            "dimensions": ["time", "lat"],
+            "shape": [2, 2],
+            "dtype": "float32",
+            "attributes": {
+                "units": "K",
+                "valid_range": [1.0, 5.0],
+            },
+        }
+    ],
+    "coordinates": [
+        {
+            "name": "lat",
+            "dimensions": ["lat"],
+            "shape": [2],
+            "dtype": "float64",
+            "attributes": {"units": "degrees_north"},
+        },
+        {
+            "name": "time",
+            "dimensions": ["time"],
+            "shape": [2],
+            "dtype": "int64",
+            "attributes": {"long_name": "sample time"},
+        },
+    ],
+    "attributes": {
+        "title": "Synthetic climate sample",
+        "version": 2,
+    },
+}
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> DatasetStore:
+    return DatasetStore(
+        update_dir=tmp_path / "data" / "update",
+        output_dir=tmp_path / "data" / "output",
+    )
+
+
+@pytest.fixture
+def client(store: DatasetStore) -> Iterator[TestClient]:
+    app.dependency_overrides[get_dataset_store] = lambda: store
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_dataset_store, None)
+
+
+@pytest.fixture
+def sample_netcdf(tmp_path: Path) -> Path:
+    dataset = xr.Dataset(
+        data_vars={
+            "temperature": (
+                ("time", "lat"),
+                np.array(
+                    [[1.5, 2.5], [3.5, 4.5]],
+                    dtype=np.float32,
+                ),
+                {
+                    "units": "K",
+                    "valid_range": np.array(
+                        [1.0, 5.0],
+                        dtype=np.float32,
+                    ),
+                },
+            )
+        },
+        coords={
+            "time": (
+                "time",
+                np.array([0, 1]),
+                {"long_name": "sample time"},
+            ),
+            "lat": (
+                "lat",
+                np.array([10.0, 20.0]),
+                {"units": "degrees_north"},
+            ),
+        },
+        attrs={
+            "title": "Synthetic climate sample",
+            "version": np.int64(2),
+        },
+    )
+    path = tmp_path / "sample_climate.nc"
+    dataset.to_netcdf(path, engine="netcdf4")
+    return path
+
+
+def _upload_sample(
+    client: TestClient,
+    sample_netcdf: Path,
+) -> dict[str, str]:
+    response = client.post(
+        "/api/v1/datasets/upload",
+        files={
+            "file": (
+                sample_netcdf.name,
+                sample_netcdf.read_bytes(),
+                "application/x-netcdf",
+            )
+        },
+    )
+    assert response.status_code == 201
+    payload = response.json()
+    assert re.fullmatch(r"[0-9a-f]{32}", payload["dataset_id"])
+    assert payload["filename"] == "sample_climate.nc"
+    return payload
+
+
+def test_upload_saves_file_under_update_dir(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    payload = _upload_sample(client, sample_netcdf)
+    dataset_id = payload["dataset_id"]
+
+    stored_file = store.update_dir / dataset_id / "sample_climate.nc"
+    assert stored_file.read_bytes() == sample_netcdf.read_bytes()
+    assert not (store.output_dir / dataset_id).exists()
+
+
+def test_upload_keeps_same_named_files_separate(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    first = _upload_sample(client, sample_netcdf)
+    second = _upload_sample(client, sample_netcdf)
+
+    assert first["dataset_id"] != second["dataset_id"]
+    assert (
+        store.update_dir / first["dataset_id"] / "sample_climate.nc"
+    ).is_file()
+    assert (
+        store.update_dir / second["dataset_id"] / "sample_climate.nc"
+    ).is_file()
+
+
+def test_download_returns_original_uploaded_file(
+    client: TestClient,
+    sample_netcdf: Path,
+) -> None:
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+
+    response = client.get(f"/api/v1/datasets/download/{dataset_id}")
+
+    assert response.status_code == 200
+    assert response.content == sample_netcdf.read_bytes()
+    assert response.headers["content-type"].startswith("application/x-netcdf")
+    assert "sample_climate.nc" in response.headers["content-disposition"]
+
+
+def test_dataset_builds_datanode_and_returns_metadata(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+
+    response = client.get(f"/api/v1/datasets/{dataset_id}")
+
+    assert response.status_code == 200
+    assert response.json() == EXPECTED_METADATA
+    node_dir = store.output_dir / dataset_id
+    assert (node_dir / "metadata.json").is_file()
+    assert (node_dir / "dataset.zarr").is_dir()
+    assert (
+        store.update_dir / dataset_id / "sample_climate.nc"
+    ).is_file()
+
+
+def test_dataset_reads_cached_datanode_without_update_file(
+    client: TestClient,
+    store: DatasetStore,
+    sample_netcdf: Path,
+) -> None:
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+    first_response = client.get(f"/api/v1/datasets/{dataset_id}")
+    assert first_response.status_code == 200
+
+    shutil.rmtree(store.update_dir / dataset_id)
+    second_response = client.get(f"/api/v1/datasets/{dataset_id}")
+
+    assert second_response.status_code == 200
+    assert second_response.json() == first_response.json()
+
+
+def test_dataset_reports_missing_or_invalid_id(
+    client: TestClient,
+) -> None:
+    missing = client.get(f"/api/v1/datasets/{'0' * 32}")
+    invalid = client.get("/api/v1/datasets/not-a-uuid")
+
+    for response in (missing, invalid):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "DATASET_NOT_FOUND"
+
+
+def test_download_reports_missing_id(client: TestClient) -> None:
+    response = client.get(f"/api/v1/datasets/download/{'0' * 32}")
+
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "DATASET_NOT_FOUND"
+
+
+def test_upload_rejects_unsupported_extension(
+    client: TestClient,
+    store: DatasetStore,
+) -> None:
+    response = client.post(
+        "/api/v1/datasets/upload",
+        files={"file": ("notes.txt", b"not a NetCDF file", "text/plain")},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "UNSUPPORTED_FILE_TYPE"
+    assert not store.update_dir.exists()
+
+
+def test_upload_requires_file(client: TestClient) -> None:
+    response = client.post("/api/v1/datasets/upload")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_dataset_rejects_invalid_netcdf_and_cleans_output(
+    client: TestClient,
+    store: DatasetStore,
+) -> None:
+    upload_response = client.post(
+        "/api/v1/datasets/upload",
+        files={
+            "file": (
+                "broken.nc",
+                b"this is not a NetCDF file",
+                "application/x-netcdf",
+            )
+        },
+    )
+    assert upload_response.status_code == 201
+    dataset_id = upload_response.json()["dataset_id"]
+
+    response = client.get(f"/api/v1/datasets/{dataset_id}")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "INVALID_NETCDF_FILE"
+    assert not (store.output_dir / dataset_id).exists()
+
+
+def test_dataset_routes_are_documented(client: TestClient) -> None:
+    paths = client.get("/openapi.json").json()["paths"]
+
+    assert "/api/v1/datasets/inspect" not in paths
+    assert "post" in paths["/api/v1/datasets/upload"]
+    assert "get" in paths["/api/v1/datasets/download/{dataset_id}"]
+    assert "get" in paths["/api/v1/datasets/{dataset_id}"]
+    upload_operation = paths["/api/v1/datasets/upload"]["post"]
+    assert "multipart/form-data" in upload_operation["requestBody"]["content"]

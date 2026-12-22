@@ -68,16 +68,27 @@ def extract_dataset_metadata(
     """从 xarray Dataset 构建可安全转换为 JSON 的元数据模型。"""
     return DatasetMetadata(
         filename=filename,
+        # 维度、变量、坐标按名称排序，确保首次读取和 DataNode 缓存读取返回一致顺序
         dimensions={
-            str(name): int(size) for name, size in dataset.sizes.items()
+            str(name): int(size)
+            for name, size in sorted(
+                dataset.sizes.items(),
+                key=lambda item: str(item[0]),
+            )
         },
         variables=[
             _variable_metadata(str(name), array)
-            for name, array in dataset.data_vars.items()
+            for name, array in sorted(
+                dataset.data_vars.items(),
+                key=lambda item: str(item[0]),
+            )
         ],
         coordinates=[
             _variable_metadata(str(name), array)
-            for name, array in dataset.coords.items()
+            for name, array in sorted(
+                dataset.coords.items(),
+                key=lambda item: str(item[0]),
+            )
         ],
         attributes={
             str(key): _to_json_value(value)

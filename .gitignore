@@ -51,7 +51,6 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 cover/
-tests/
 
 # Translations
 *.mo
@@ -228,3 +227,9 @@ __marimo__/
 PROJECT_GUIDE.md
 AGENTS.md
 docs/
+
+# Runtime dataset storage
+backend/data/update/*
+!backend/data/update/.gitkeep
+backend/data/output/*
+!backend/data/output/.gitkeep

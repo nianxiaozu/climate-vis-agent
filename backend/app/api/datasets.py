@@ -1,56 +1,132 @@
-from pathlib import Path
-from shutil import copyfileobj
-from tempfile import TemporaryDirectory
+from fastapi import APIRouter, Depends, File, UploadFile, status
+from fastapi.responses import FileResponse
 
-from fastapi import APIRouter, File, UploadFile
-
+from app.core.config import OUTPUT_DIR, UPDATE_DIR
 from app.core.errors import ApiError, ErrorResponse
-from app.schemas.datasets import DatasetMetadata
-from app.services.files import NetCDFReadError, read_netcdf_metadata
+from app.schemas.datasets import (
+    DatasetMetadata,
+    DatasetUploadResponse,
+)
+from app.services.dataset_store import (
+    DatasetNodeReadError,
+    DatasetNotFoundError,
+    DatasetStore,
+    UnsupportedDatasetFileError,
+)
+from app.services.files import NetCDFReadError
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
 
-ALLOWED_SUFFIXES = {".nc", ".nc4", ".cdf"}
+dataset_store = DatasetStore(UPDATE_DIR, OUTPUT_DIR)
+
+
+def get_dataset_store() -> DatasetStore:
+    """提供进程级存储的 DatasetStore 实例。"""
+    return dataset_store
 
 
 @router.post(
-    "/inspect",
-    response_model=DatasetMetadata,
-    summary="读取上传 NetCDF 文件的元数据",
+    "/upload",
+    response_model=DatasetUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="上传并保存 NetCDF 文件",
     responses={
         422: {
             "model": ErrorResponse,
-            "description": "请求校验失败、文件类型不支持或文件不是可读取的 NetCDF",
+            "description": "请求校验失败或文件后缀不受支持",
         }
     },
 )
-def inspect_dataset(file: UploadFile = File(...)) -> DatasetMetadata:
-    """将上传的 NetCDF 文件读取到临时路径并返回元数据。"""
-    filename = Path((file.filename or "").replace("\\", "/")).name
-    suffix = Path(filename).suffix.lower()
-
+def upload_dataset(
+    file: UploadFile = File(...),
+    store: DatasetStore = Depends(get_dataset_store),
+) -> DatasetUploadResponse:
+    """Save an uploaded file in data/update and return its dataset ID."""
     try:
-        if not filename or suffix not in ALLOWED_SUFFIXES:
-            raise ApiError(
-                status_code=422,
-                code="UNSUPPORTED_FILE_TYPE",
-                message="仅支持 .nc、.nc4 或 .cdf 格式的 NetCDF 文件。",
-                details={"filename": filename},
-            )
-
-        with TemporaryDirectory(prefix="climate-vis-inspect-") as temp_dir:
-            temp_path = Path(temp_dir) / f"upload{suffix}"
-            with temp_path.open("wb") as destination:
-                copyfileobj(file.file, destination)
-
-            try:
-                return read_netcdf_metadata(temp_path, filename=filename)
-            except NetCDFReadError as exc:
-                raise ApiError(
-                    status_code=422,
-                    code="INVALID_NETCDF_FILE",
-                    message="上传文件不是可读取的 NetCDF 文件。",
-                    details={"filename": filename},
-                ) from exc
+        return store.save_upload(file.file, file.filename)
+    except UnsupportedDatasetFileError as exc:
+        raise ApiError(
+            status_code=422,
+            code="UNSUPPORTED_FILE_TYPE",
+            message="仅支持 .nc、.nc4 或 .cdf 格式的 NetCDF 文件。",
+            details={"filename": exc.filename},
+        ) from exc
     finally:
         file.file.close()
+
+
+@router.get(
+    "/download/{dataset_id}",
+    summary="下载原始 NetCDF 文件",
+    responses={
+        200: {
+            "description": "data/update 中保存的原始 NetCDF 文件",
+            "content": {
+                "application/x-netcdf": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            },
+        },
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+    },
+)
+def download_dataset(
+    dataset_id: str,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> FileResponse:
+    """Return the original uploaded file from data/update."""
+    try:
+        file_path = store.get_download_file(dataset_id)
+    except DatasetNotFoundError as exc:
+        raise ApiError(
+            status_code=404,
+            code="DATASET_NOT_FOUND",
+            message="数据集不存在。",
+            details={"dataset_id": dataset_id},
+        ) from exc
+
+    return FileResponse(
+        path=file_path,
+        filename=file_path.name,
+        media_type="application/x-netcdf",
+    )
+
+
+@router.get(
+    "/{dataset_id}",
+    response_model=DatasetMetadata,
+    summary="读取 NetCDF 元数据并缓存 DataNode",
+    responses={
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+        422: {"model": ErrorResponse, "description": "文件不是可读取的 NetCDF"},
+        500: {"model": ErrorResponse, "description": "DataNode 缓存无法读取"},
+    },
+)
+def get_dataset(
+    dataset_id: str,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> DatasetMetadata:
+    """Read a cached DataNode or build one from data/update."""
+    try:
+        return store.get_metadata(dataset_id)
+    except DatasetNotFoundError as exc:
+        raise ApiError(
+            status_code=404,
+            code="DATASET_NOT_FOUND",
+            message="数据集不存在。",
+            details={"dataset_id": dataset_id},
+        ) from exc
+    except NetCDFReadError as exc:
+        raise ApiError(
+            status_code=422,
+            code="INVALID_NETCDF_FILE",
+            message="上传文件不是可读取的 NetCDF 文件。",
+            details={"dataset_id": dataset_id},
+        ) from exc
+    except DatasetNodeReadError as exc:
+        raise ApiError(
+            status_code=500,
+            code="DATANODE_READ_ERROR",
+            message="DataNode 缓存无法读取。",
+            details={"dataset_id": dataset_id},
+        ) from exc
