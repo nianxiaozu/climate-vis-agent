@@ -70,7 +70,7 @@ instance/
 .scrapy
 
 # Sphinx documentation
-docs/_build/
+# docs/_build/
 
 # PyBuilder
 .pybuilder/
@@ -233,3 +233,11 @@ backend/data/update/*
 !backend/data/update/.gitkeep
 backend/data/output/*
 !backend/data/output/.gitkeep
+
+# Frontend dependencies and local environment
+frontend/node_modules/
+frontend/.env.local
+frontend/.env.*.local
+
+# OS metadata
+**/.DS_Store

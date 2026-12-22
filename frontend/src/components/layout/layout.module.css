@@ -1,0 +1,191 @@
+.appShell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  min-width: 320px;
+  overflow: hidden;
+  background: var(--color-background);
+  color: var(--color-text-primary);
+}
+
+.routeArea {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.header {
+  height: var(--header-height);
+  flex: 0 0 var(--header-height);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+
+.headerInner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  height: 100%;
+  padding: 0 var(--space-4);
+}
+
+.headerLeft,
+.headerRight {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.headerLeft {
+  gap: var(--space-3);
+}
+
+.headerRight {
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+}
+
+.brandMark {
+  display: block;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+}
+
+.brandName {
+  overflow: hidden;
+  font-size: var(--font-size-base);
+  font-weight: 650;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.headerDivider {
+  width: 1px;
+  height: 16px;
+  background: var(--color-border);
+}
+
+.workspaceIdentity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-background-secondary);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+}
+
+.workspacePrefix {
+  color: var(--color-text-disabled);
+}
+
+.apiStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.apiStatus:hover {
+  color: var(--color-text-primary);
+  background: var(--color-background-hover);
+}
+
+.apiDot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--color-text-disabled);
+}
+
+.apiOnline .apiDot {
+  background: var(--color-success);
+}
+
+.apiOffline .apiDot {
+  background: var(--color-danger);
+}
+
+.apiChecking .apiDot {
+  background: var(--color-warning);
+}
+
+.agentLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  background: var(--color-background);
+  font-size: var(--font-size-md);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    color var(--transition-fast),
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.agentLink:hover {
+  background: var(--color-background-hover);
+}
+
+.agentLinkActive {
+  border-color: color-mix(in srgb, var(--color-primary) 30%, white);
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.alertBar {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+@media (max-width: 800px) {
+  .workspacePrefix {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .headerInner {
+    padding: 0 var(--space-3);
+  }
+
+  .headerDivider,
+  .workspaceIdentity {
+    display: none;
+  }
+}

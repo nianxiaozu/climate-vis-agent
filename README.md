@@ -1,6 +1,6 @@
-# Climate Vis Agent
+# Cliemt Vis Agent
 
-古气候数据分析可视化平台。当前包含 B0 后端骨架与 NetCDF 上传、下载、元数据读取接口。
+古气候数据分析可视化平台。当前包含 FastAPI 后端与一个最小 React 数据工作台，可完成 NetCDF 上传、下载和数据集结构查看。
 
 ## 当前范围
 
@@ -11,10 +11,12 @@
 - `GET /api/v1/datasets/download/{dataset_id}` 下载原始 NetCDF 文件
 - `GET /api/v1/datasets/{dataset_id}` 返回元数据并按需缓存 DataNode
 - pytest + FastAPI `TestClient` 接口测试
+- `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
+- Vitest + Testing Library 前端测试
 
-尚未包含前端、Agent、数据库或科学分析功能。
+`/chat` 已建立独立的页面骨架，但 Agent 工作流尚未接入。ECharts 依赖已加入，目前只预留图表区域，不展示示例图或分析结果；其他分析入口在 Feature Registry 中标记为“计划中”。
 
-## 环境准备
+## 后端环境准备
 
 需要 Python 3.12 和 [uv](https://docs.astral.sh/uv/)。在 `backend/` 目录执行：
 
@@ -24,7 +26,7 @@ uv sync
 
 该命令读取 `pyproject.toml` 和 `.python-version`，创建 `backend/.venv` 并安装运行时与开发测试依赖，同时生成 `uv.lock`。`.venv` 不提交到 Git，生成的锁文件应提交。
 
-## 启动 API
+## 启动后端 API
 
 ```bash
 cd backend
@@ -101,9 +103,64 @@ curl -o downloaded.nc \
 
 `variables` 只包含数据变量，维度坐标和其他坐标列在 `coordinates` 中。属性值会转换为 JSON 安全的值。错误响应格式为 `{"error": {"code": "...", "message": "...", "details": {...}}}`：数据集不存在返回 HTTP 404，文件不可读返回 HTTP 422，DataNode 缓存损坏返回 HTTP 500。上传后的 NetCDF 数据和 DataNode 缓存都是本地运行产物，不提交到 Git；`data/update/.gitkeep` 与 `data/output/.gitkeep` 用于保留目录。
 
-## 运行测试
+## 前端环境准备
+
+需要 Node.js `^20.19.0` 或 `>=22.12.0`，使用 npm 与 `package-lock.json` 锁定依赖。在 `frontend/` 目录执行：
+
+```bash
+npm ci
+```
+
+## 启动前端工作台
+
+先保持后端在 `127.0.0.1:8000` 运行，再打开另一个终端：
+
+```bash
+cd frontend
+npm run dev
+```
+
+访问 `http://127.0.0.1:5173/workspace`（访问根路径会自动跳转到 `/workspace`）。Vite 在开发环境中把 `/api` 请求代理到 `http://127.0.0.1:8000`。
+
+应用包含两个独立路由：
+
+- `/workspace`：专业分析工作台，保留数据集、变量选择、时间范围、空间范围侧栏，以及数据/地图/图表/分析四个视图区域。
+- `/chat`：独立的 Climate Agent 页面，保留会话导航、当前数据上下文、消息区、工具记录/结果预留区和输入区。
+
+全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
+
+当前真实接通的业务功能只有：
+
+- 通过 Toolbar、侧边栏或工作台空状态按钮选择 `.nc`、`.nc4`、`.cdf` 文件，上传后自动读取结构。
+- 展示后端返回的维度、数据变量、坐标、可展开属性与全局属性；支持刷新结构和重新上传。
+- 通过 Toolbar 菜单、侧边栏或数据集标题栏下载原文件。
+- 处理上传中、读取中、错误重试、下载失败和无权限文件后缀；不展示 mock 数据。
+
+其余业务入口在 [Feature Registry](frontend/src/features/registry.ts) 中统一登记为 `planned`。工具类、按钮、侧边栏和输入区未接入时会明确禁用并标注状态。
+
+前端主要结构：
+
+- `src/theme/`：`tokens.ts`、`antd-theme.ts`、`global.css` 统一颜色、字号、间距、圆角和 Ant Design 主题。
+- `src/components/layout|navigation|common/`：Header、Toolbar 溢出、Sidebar、按钮、状态标签与空状态组件。
+- `src/features/registry.ts`：Toolbar 分组、功能入口、状态与可用性约定。
+- `src/features/workspace/`：上传/下载会话 Context、工作台侧栏、真实数据集结构视图与预留视图。
+- `src/features/chat/`：Chat 侧栏、空状态与禁用输入区。
+- `src/pages/` 与 `src/router.tsx`：`WorkspacePage`、`ChatPage` 和双路由配置。
+- `src/api/`：集中封装 health、上传、元数据与下载接口。
+
+## 运行测试与构建
+
+后端测试：
 
 ```bash
 cd backend
 uv run pytest -v
+```
+
+前端测试与生产构建：
+
+```bash
+cd frontend
+npm test
+npm run build
 ```

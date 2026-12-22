@@ -1,0 +1,107 @@
+.statusTag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.statusActive {
+  border-color: color-mix(in srgb, var(--color-success) 35%, white);
+  color: var(--color-success);
+  background: var(--color-background);
+}
+
+.statusPlanned {
+  border-color: var(--color-border);
+  color: var(--color-text-secondary);
+  background: var(--color-background-secondary);
+}
+
+.statusInProgress {
+  border-color: color-mix(in srgb, var(--color-warning) 40%, white);
+  color: var(--color-warning);
+  background: var(--color-background);
+}
+
+.statusDisabled {
+  border-color: var(--color-border);
+  color: var(--color-text-disabled);
+  background: var(--color-background-secondary);
+}
+
+.emptyState {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  color: var(--color-text-primary);
+}
+
+.emptyCompact {
+  padding: var(--space-3);
+}
+
+.emptyIcon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  background: var(--color-background-secondary);
+  font-size: 14px;
+}
+
+.emptyCopy {
+  flex: 1;
+  min-width: 0;
+}
+
+.emptyTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.emptyTitle {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.emptyDescription {
+  margin-top: var(--space-1);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-md);
+  line-height: 1.65;
+}
+
+.emptyAction {
+  flex: 0 0 auto;
+  align-self: center;
+}
+
+@media (max-width: 640px) {
+  .emptyState {
+    flex-wrap: wrap;
+  }
+
+  .emptyAction {
+    width: 100%;
+    padding-left: 40px;
+  }
+}

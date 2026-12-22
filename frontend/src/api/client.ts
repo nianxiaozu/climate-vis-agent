@@ -1,0 +1,148 @@
+import type {
+  DatasetMetadata,
+  DatasetUploadResponse,
+  HealthResponse,
+  JsonValue,
+} from './types'
+
+const API_BASE = '/api/v1'
+
+interface ApiErrorOptions {
+  status: number
+  code: string
+  details?: Record<string, JsonValue>
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly details: Record<string, JsonValue>
+
+  constructor(message: string, options: ApiErrorOptions) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = options.status
+    this.code = options.code
+    this.details = options.details ?? {}
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function isAbortError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'name' in error &&
+    error.name === 'AbortError'
+  )
+}
+
+async function readApiError(response: Response): Promise<ApiError> {
+  let payload: unknown = null
+  try {
+    payload = await response.json()
+  } catch {
+    // Fall back to a status-based error for non-JSON responses.
+  }
+
+  const error = isRecord(payload) && isRecord(payload.error) ? payload.error : null
+  const code =
+    error && typeof error.code === 'string' ? error.code : 'HTTP_ERROR'
+  const message =
+    error && typeof error.message === 'string'
+      ? error.message
+      : `请求失败（HTTP ${response.status}）。`
+  const details =
+    error && isRecord(error.details)
+      ? (error.details as Record<string, JsonValue>)
+      : {}
+
+  return new ApiError(message, {
+    status: response.status,
+    code,
+    details,
+  })
+}
+
+async function fetchOrNetworkError(
+  input: string,
+  init?: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(input, init)
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error
+    }
+    throw new ApiError('无法连接后端服务，请确认 FastAPI 已启动。', {
+      status: 0,
+      code: 'NETWORK_ERROR',
+    })
+  }
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(init?.headers)
+  headers.set('Accept', 'application/json')
+
+  const response = await fetchOrNetworkError(`${API_BASE}${path}`, {
+    ...init,
+    headers,
+  })
+  if (!response.ok) {
+    throw await readApiError(response)
+  }
+
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiError('后端返回了无法解析的 JSON。', {
+      status: response.status,
+      code: 'INVALID_RESPONSE',
+    })
+  }
+}
+
+export function getApiHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return requestJson<HealthResponse>('/health', { signal })
+}
+
+export function uploadDataset(
+  file: File,
+  signal?: AbortSignal,
+): Promise<DatasetUploadResponse> {
+  const body = new FormData()
+  body.append('file', file)
+  return requestJson<DatasetUploadResponse>('/datasets/upload', {
+    method: 'POST',
+    body,
+    signal,
+  })
+}
+
+export function getDatasetMetadata(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<DatasetMetadata> {
+  return requestJson<DatasetMetadata>(
+    `/datasets/${encodeURIComponent(datasetId)}`,
+    { signal },
+  )
+}
+
+export async function downloadDatasetFile(
+  datasetId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const response = await fetchOrNetworkError(
+    `${API_BASE}/datasets/download/${encodeURIComponent(datasetId)}`,
+    { signal },
+  )
+  if (!response.ok) {
+    throw await readApiError(response)
+  }
+  return response.blob()
+}

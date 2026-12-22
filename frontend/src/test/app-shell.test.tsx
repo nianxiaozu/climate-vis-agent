@@ -1,0 +1,345 @@
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createMemoryRouter, RouterProvider } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { DatasetMetadata } from '../api/types'
+
+const mocks = vi.hoisted(() => ({
+  getApiHealth: vi.fn(),
+  uploadDataset: vi.fn(),
+  getDatasetMetadata: vi.fn(),
+  downloadDatasetFile: vi.fn(),
+}))
+
+vi.mock('../api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/client')>()
+  return { ...actual, ...mocks }
+})
+
+import { ApiError } from '../api/client'
+import { appRoutes } from '../router'
+
+const DATASET_ID = '6fb79df6195c4d58a90c26d20939f0bd'
+const GROUP_NAMES = [
+  '文件',
+  '数据',
+  '时序分析',
+  '空间分析',
+  '高级分析',
+  '对比分析',
+  '导出',
+  'Agent',
+]
+
+const METADATA: DatasetMetadata = {
+  filename: 'sample_climate.nc',
+  dimensions: { lat: 2, time: 2 },
+  variables: [
+    {
+      name: 'temperature',
+      dimensions: ['time', 'lat'],
+      shape: [2, 2],
+      dtype: 'float32',
+      attributes: { units: 'K' },
+    },
+  ],
+  coordinates: [
+    {
+      name: 'lat',
+      dimensions: ['lat'],
+      shape: [2],
+      dtype: 'float64',
+      attributes: { units: 'degrees_north' },
+    },
+    {
+      name: 'time',
+      dimensions: ['time'],
+      shape: [2],
+      dtype: 'int64',
+      attributes: {},
+    },
+  ],
+  attributes: { title: 'Demo', version: 2 },
+}
+
+function netcdfFile(name = 'sample_climate.nc'): File {
+  return new File(['synthetic netcdf'], name, {
+    type: 'application/x-netcdf',
+  })
+}
+
+function chooseFile(container: HTMLElement, file: File): void {
+  const input = container.querySelector<HTMLInputElement>(
+    'input[type="file"]',
+  )
+  if (!input) {
+    throw new Error('The global dataset file input was not rendered.')
+  }
+  fireEvent.change(input, { target: { files: [file] } })
+}
+
+function renderAt(initialPath = '/workspace') {
+  const router = createMemoryRouter(appRoutes, { initialEntries: [initialPath] })
+  return {
+    router,
+    ...render(<RouterProvider router={router} />),
+  }
+}
+
+beforeEach(() => {
+  mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
+  mocks.uploadDataset.mockReset()
+  mocks.getDatasetMetadata.mockReset()
+  mocks.downloadDatasetFile.mockReset()
+})
+
+describe('Application shell', () => {
+  it('renders header, all toolbar groups, workspace sidebar regions and view tabs', async () => {
+    renderAt('/workspace')
+
+    expect(await screen.findByText('API 在线')).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Cliemt Vis Agent 工作台' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('PaleoVis 2.0')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
+      'href',
+      '/chat',
+    )
+
+    for (const groupName of GROUP_NAMES) {
+      expect(
+        screen.getByRole('button', { name: `${groupName}功能菜单` }),
+      ).toBeInTheDocument()
+    }
+
+    for (const section of ['数据集', '变量选择', '时间范围', '空间范围']) {
+      expect(
+        screen.getByRole('heading', { name: section, level: 2 }),
+      ).toBeInTheDocument()
+    }
+    expect(screen.getByText('尚未上传数据集')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: '选择 NetCDF 文件' }),
+    ).toBeInTheDocument()
+
+    for (const view of ['数据视图', '地图视图', '图表视图', '分析视图']) {
+      expect(screen.getByRole('tab', { name: view })).toBeInTheDocument()
+    }
+  })
+
+  it('marks planned toolbar entries as disabled and keeps active entries distinct', async () => {
+    const user = userEvent.setup()
+    renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    const uploadItem = within(menu).getByRole('menuitem', {
+      name: /上传数据集/,
+    })
+    const deleteItem = within(menu).getByRole('menuitem', {
+      name: /删除数据集/,
+    })
+
+    expect(uploadItem).not.toHaveAttribute('aria-disabled', 'true')
+    expect(deleteItem).toHaveAttribute('aria-disabled', 'true')
+    expect(within(menu).getByText('计划中')).toBeInTheDocument()
+    expect(within(menu).queryByText(/开发中/)).not.toBeInTheDocument()
+  })
+
+  it('switches to a reserved workspace view without drawing fake results', async () => {
+    const user = userEvent.setup()
+    renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    await user.click(screen.getByRole('tab', { name: '图表视图' }))
+
+    expect(await screen.findByText('图表视图预留')).toBeInTheDocument()
+    expect(
+      screen.getByText(/当前没有可绘制的数据，不展示示例图或模拟结果/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '数据视图' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    )
+  })
+
+  it('uploads a real file through the existing endpoint and renders returned metadata', async () => {
+    const user = userEvent.setup()
+    const file = netcdfFile()
+    const blob = new Blob(['downloaded bytes'], {
+      type: 'application/x-netcdf',
+    })
+    mocks.uploadDataset.mockResolvedValue({
+      dataset_id: DATASET_ID,
+      filename: file.name,
+    })
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    mocks.downloadDatasetFile.mockResolvedValue(blob)
+    const createObjectURL = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:download')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    const anchorClick = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined)
+    const { container } = renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    chooseFile(container, file)
+
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(screen.getByText('float32')).toBeInTheDocument()
+    expect(screen.getByText('结构已读取')).toBeInTheDocument()
+    expect(mocks.uploadDataset).toHaveBeenCalledTimes(1)
+    expect(mocks.uploadDataset.mock.calls[0]?.[0]).toBe(file)
+    expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
+      DATASET_ID,
+      expect.any(AbortSignal),
+    )
+
+    await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    await user.click(
+      within(menu).getByRole('menuitem', { name: /下载原文件/ }),
+    )
+
+    await waitFor(() => {
+      expect(mocks.downloadDatasetFile).toHaveBeenCalledWith(
+        DATASET_ID,
+        expect.any(AbortSignal),
+      )
+    })
+    expect(createObjectURL).toHaveBeenCalledWith(blob)
+    expect(anchorClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a backend error, keeps the dataset, and retries metadata loading', async () => {
+    const file = netcdfFile()
+    mocks.uploadDataset.mockResolvedValue({
+      dataset_id: DATASET_ID,
+      filename: file.name,
+    })
+    mocks.getDatasetMetadata
+      .mockRejectedValueOnce(
+        new ApiError('上传文件不是可读取的 NetCDF 文件。', {
+          status: 422,
+          code: 'INVALID_NETCDF_FILE',
+        }),
+      )
+      .mockResolvedValueOnce(METADATA)
+    const { container } = renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    chooseFile(container, file)
+
+    expect(
+      await screen.findByText('上传文件不是可读取的 NetCDF 文件。'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('INVALID_NETCDF_FILE')).toBeInTheDocument()
+    expect(screen.getByText('结构读取失败')).toBeInTheDocument()
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: '重试读取结构' }))
+
+    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(mocks.getDatasetMetadata).toHaveBeenCalledTimes(2)
+    expect(
+      screen.queryByText('上传文件不是可读取的 NetCDF 文件。'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('rejects an unsupported file locally before calling upload', async () => {
+    const { container } = renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    chooseFile(
+      container,
+      new File(['plain text'], 'notes.txt', { type: 'text/plain' }),
+    )
+
+    expect(
+      await screen.findByText('仅支持 .nc、.nc4 或 .cdf 格式的 NetCDF 文件。'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('UNSUPPORTED_FILE_TYPE')).toBeInTheDocument()
+    expect(mocks.uploadDataset).not.toHaveBeenCalled()
+  })
+
+  it('navigates between workspace and chat while keeping the global shell', async () => {
+    const user = userEvent.setup()
+    const { router } = renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+
+    expect(
+      await screen.findByRole('heading', { name: 'Climate Agent', level: 1 }),
+    ).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/chat')
+    expect(screen.getByRole('navigation', { name: '功能工具栏' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '会话', level: 2 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '当前数据上下文', level: 2 }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('log', { name: '聊天消息' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Agent 工作流尚未接入')).toBeInTheDocument()
+    expect(
+      screen.getByRole('textbox', { name: '消息输入（尚未接入）' }),
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+    expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+
+    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+
+    expect(
+      await screen.findByRole('heading', { name: '专业分析工作台', level: 1 }),
+    ).toBeInTheDocument()
+    expect(router.state.location.pathname).toBe('/workspace')
+  })
+
+  it('collapses and expands the sidebar without removing the route layout', async () => {
+    const user = userEvent.setup()
+    renderAt('/workspace')
+    await screen.findByText('API 在线')
+
+    expect(
+      screen.getByRole('heading', { name: '变量选择', level: 2 }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '折叠侧边栏' }))
+
+    expect(screen.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    )
+    expect(
+      screen.queryByRole('heading', { name: '变量选择', level: 2 }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '展开侧边栏' }))
+    expect(
+      screen.getByRole('heading', { name: '变量选择', level: 2 }),
+    ).toBeInTheDocument()
+  })
+})
