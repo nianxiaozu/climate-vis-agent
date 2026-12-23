@@ -1,4 +1,8 @@
-from pydantic import BaseModel, JsonValue
+from typing import TypeAlias
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
+
+RangeBound: TypeAlias = int | float | str
 
 
 class DatasetItem(BaseModel):
@@ -26,3 +30,61 @@ class DatasetMetadata(BaseModel):
     variables: list[VariableMetadata]
     coordinates: list[VariableMetadata]
     attributes: dict[str, JsonValue]
+
+
+class Selection(BaseModel):
+    """单个数据变量的计算选择；dimensions 仅允许 time / lat / lon 角色键。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    variable: str = Field(min_length=1)
+    dimensions: dict[str, str | None] = Field(default_factory=dict)
+    time_range: tuple[RangeBound, RangeBound] | None = None
+    spatial_range: dict[str, tuple[float, float] | None] | None = None
+
+
+class VariableDataRequest(Selection):
+    """变量数据切片请求；可选对指定维度求平均。"""
+
+    reduce_dims: list[str] | None = None
+
+
+class VariableDataResponse(BaseModel):
+    """变量数据切片结果；各输出维度坐标同时写入顶层字段和 coordinates。"""
+
+    model_config = ConfigDict(extra="allow")
+
+    variable: str
+    dimensions: dict[str, str]
+    dims: list[str]
+    coordinates: dict[str, list[JsonValue]]
+    values: JsonValue
+    units: str | None = None
+    long_name: str | None = None
+    shape: list[int]
+    cache_hit: bool
+
+
+class ClimatologyResponse(BaseModel):
+    """气候态空间场；values 按 [lat_idx][lon_idx] 组织。"""
+
+    lat: list[JsonValue]
+    lon: list[JsonValue]
+    values: list[list[JsonValue]]
+    time_count: int
+    units: str | None = None
+    long_name: str | None = None
+    cache_hit: bool
+    cache_key: str
+
+
+class RegionalMeanResponse(BaseModel):
+    """空间平均时间序列及全时段区域平均标量。"""
+
+    time: list[JsonValue]
+    values: list[JsonValue]
+    overall_mean: float | None = None
+    units: str | None = None
+    long_name: str | None = None
+    climatology_cache_hit: bool
+    cache_hit: bool

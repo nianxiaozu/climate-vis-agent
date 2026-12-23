@@ -1,0 +1,71 @@
+# 任务：实现数据集变量计算 API 与空间场处理函数（仅后端）
+
+## 背景与项目现状
+仓库：/Volumes/DanhuangSpace/_GitHub/AgentStudyProject/climate-vis-agent
+请遵守 docs/AGENTS.md 的开发纪律：先解释设计思路、技术选型与数据流向，再拆成小模块实现；每次只处理本任务范围；不擅自重构、不提交 Git、不虚报测试结果。
+
+现有后端（FastAPI + xarray + easyclimate 2026.12.0）：
+- backend/app/api/datasets.py：/upload、/datalist、/download/{id}、/delete/{id}、GET /{id}（元数据）
+- backend/app/services/dataset_store.py：DatasetStore 负责 data/update 原文件与 data/output/{dataset_id} 的 DataNode 缓存（metadata.json + dataset.zarr），用 ecl.DataNode / ecl.open_datanode 读写
+- backend/app/schemas/datasets.py：Pydantic v2 schema
+- backend/app/core/errors.py：ApiError 统一错误响应 {"error": {"code", "message", "details"}}
+- backend/app/processing/spatial.py：目前是空文件
+- backend/tests/test_datasets.py：TestClient + tmp_path fixture 模式
+- 已验证：DataNode.to_zarr() 会把 xarray 对象存为 {key}.zarr，把 JSON 可序列化属性写入 metadata.json；键名中不能含 "/"（表示嵌套路径）。
+
+## 本阶段范围（硬性）
+- 只修改后端：backend/app/processing/spatial.py、backend/app/schemas/datasets.py、backend/app/services/、backend/app/api/datasets.py、backend/tests/，必要时更新 README.md。
+- **绝对不修改 frontend/ 下任何文件**。
+- 不新增第三方依赖；不改变现有 6 个接口的契约。
+
+## 核心原则
+1. 处理对象是**用户选中的单个数据变量**（xr.DataArray，通过 variable 指定），不是整个 xr.Dataset 的维度。
+2. **后端不硬编码 time / lat / lon 等实际维度名称**。请求体提供 "角色 -> 实际维度名" 映射：dimensions: {"time": "...", "lat": "...", "lon": "..."}。后端只使用这三个角色键，从映射中取真实维度名并校验：变量中存在该维度、三个角色映射到互不相同的维度、角色映射与实际维度不冲突。
+3. 维度识别、坐标别名表、用户参数选择都由前端负责；后端只做参数校验、数据计算、缓存管理和结果返回。
+4. 所有计算必须来自真实 xarray 数据；禁止 mock、假数据或模型生成任意计算代码。
+5. 结果需写入 DataNode 缓存并可复用；缓存键由 (variable, dimensions 映射, time_range, spatial_range) 确定性生成（规范化边界后取哈希），避免换变量/换范围命中旧结果。缓存写入需处理并发（复用 DatasetStore._build_lock 或同等锁机制），并保证不破坏原有 dataset / filename 属性。
+
+## 统一请求 Schema（Pydantic）
+定义可复用的 Selection 模型，三个计算接口共用：
+- variable: str（必填，必须是数据集中的数据变量，不能是坐标变量）
+- dimensions: dict[str, str | None]，只允许角色键 time / lat / lon，值为实际维度名
+- time_range: tuple[start, end] | None，按 time 角色坐标值闭区间筛选，支持数值与 ISO 时间字符串
+- spatial_range: dict[str, tuple[min, max] | None] | None，键仅 lat / lon，按对应坐标值闭区间筛选
+- 对 variable-data 额外支持 reduce_dims: list[str] | None（用户指定要平均的维度名列表，用于二维数据「平均序列」）
+
+校验失败统一抛 ApiError(422, code 如 VARIABLE_NOT_FOUND / INVALID_DIMENSION_MAPPING / INVALID_RANGE / MISSING_ROLE_DIMENSION)，details 中给出字段名与可用值。
+
+## 需在 backend/app/processing/spatial.py 实现的两个操作函数（核心）
+1. compute_climatology(node 或 dataset, selection) -> xr.DataArray
+   - 按 selection.dimensions["time"] 找到真实时间维度，按 time_range 与 spatial_range 先切片，再对时间维求平均（xarray .mean(dim=..., keep_attrs=True)），得到气候态空间场。
+   - 将结果写入 DataNode 缓存（例如 node["derived"][cache_key] = result，并记录 provenance 元数据），返回 time 平均结果。
+   - 注意：时间坐标可能是 datetime64、cftime 或数值，按实际坐标类型做范围比较，避免字符串/数值直接混比。
+
+2. compute_regional_mean(node 或 dataset, selection) -> tuple[xr.DataArray, float]
+   - 先按缓存键查询 DataNode 中是否已有对应的 time 平均（气候态）；没有则调用 compute_climatology 计算并写入缓存。
+   - 在选定空间范围内，计算每个时间步对 lat、lon 两个维度的平均（得到 1D 空间平均时间序列，供前端图表视图绘制「气候态空间平均序列」）；同时对 time 平均结果再计算 lat/lon 平均，得到 (time, lat, lon) 全平均标量 overall_mean。
+   - 将 time 平均结果与 (time, lat, lon) 平均标量一起写入 DataNode 缓存，并返回空间平均序列（同时在响应中给出 overall_mean）。
+   - 注意：若维度坐标是规则经纬度，先按普通 .mean() 实现，不擅自引入面积加权（cos(lat) 加权）等未确认的科学算法；如需加权，留待后续任务确认。
+
+## 需新增的 API 端点（均在 backend/app/api/datasets.py，前缀 /api/v1/datasets）
+1. POST /{dataset_id}/variable-data
+   - 返回选中变量按时间/空间范围切片后的真实数据；若传 reduce_dims，则对指定维度求平均。
+   - 响应：variable、dimensions、切片后的坐标数组（lat/lon/time 或其余维度名）、values（JSON 安全二维数组或一维数组）、units、long_name、shape、cache_hit。
+   - 用途：前端一维数据画序列、二维数据画空间场与指定维平均序列。
+2. POST /{dataset_id}/climatology
+   - 调用 compute_climatology，返回二维场：lon 数组、lat 数组、values（按 [lat_idx][lon_idx] 组织）、time_count、units、long_name、cache_hit、cache_key。
+3. POST /{dataset_id}/regional-mean
+   - 调用 compute_regional_mean，返回：time 坐标数组（ISO 字符串或数值）、values（1D 序列）、overall_mean（标量）、units、long_name、climatology_cache_hit、cache_hit。
+
+所有响应必须保证 JSON 安全（np 标量/数组转 Python，NaN/Inf 转 null），并复用现有日志（core.log logger）记录计算与缓存命中。
+
+## 测试要求（backend/tests/ 新增测试文件）
+用真实合成 NetCDF fixture（参考 test_datasets.py 写法，注意使用非 time/lat/lon 的自定义维度名，例如 year / latitude / longitude，验证不硬编码）：
+- 维度映射正确时，climatology 数值等于手工计算的 time 平均；regional-mean 序列与 overall_mean 数值正确。
+- 缓存命中：第二次相同请求 cache_hit=True 且 DataNode 中存在派生缓存；换 variable 或换 time_range 不命中旧缓存。
+- 参数校验：变量不存在、维度名不在变量中、角色映射到同一维度、范围越界/起止倒置、缺少必要角色维度，均返回 422 与约定错误码。
+- 现有 23 个后端测试全部通过；运行 cd backend && .venv/bin/python -m pytest -q 并记录真实结果。
+- 不要降低断言标准来通过测试；未运行就写「未运行」。
+
+## 结束前报告
+修改文件清单、设计思路与数据流、接口请求/响应示例、实际测试命令与结果、边界条件与已知限制、核心知识点。不要提交 Git。若对「区域平均」的语义（1D 序列 vs 单标量）有疑问，先向我确认再动手。

@@ -26,9 +26,13 @@
 | D-020 | 已确认       | 前端采用 Design Tokens、Ant Design theme、Feature Registry、`/workspace`+`/chat` 外壳；当前真实可用的文件入口 active，其余业务入口 planned；ECharts 已安装但暂不绘假图表 | 统一视觉与状态语义，未实现功能不伪装；当前 active 为 upload/download/delete/list/refresh/agent.open。 | 用户确认；`frontend/src/features/registry.ts`、前端测试与截图 |
 | D-021 | 已确认       | 前端可提前于原指南前端门槛开发；可见品牌逐字使用 `Cliemt Vis Agent` | 用户在 B2/B3 未完成时明确要求开发前端；品牌名称由用户指定。原阶段门槛仍记录为未满足。 | 用户 2026-12-22 指令；Git 提交与前端实现 |
 | D-022 | 已确认       | 后端日志采用 loguru + OmegaConf + dotenv：`config/app_config.yaml` 控制台/文件开关、级别、rotation、retention；`backend/core/log.py` 统一初始化，相对路径按项目根解析；HTTP middleware 注入 request_id 并回传 `X-Request-ID` | 用户提供日志基础配置并要求检查与接入；修复 `llm` 缺失导致配置导入崩溃、CWD 相关日志目录、request_id 声明未落地三个问题。链路日志便于定位请求；LLM 环境变量注入与 `dotenv`/`python-dotenv` 依赖命名仍待后续确认。 | 用户已有配置与 2026-12-23 指令；STATE S-002 / E-006 |
+| D-023 | 已由 D-024 调整实现 | 单变量计算 API 采用显式 `Selection`（角色键 time/lat/lon → 实际维度名）与统一 `variable-data`/`climatology`/`regional-mean`；处理函数按真实坐标类型校验闭区间、不做面积加权；派生结果最初写入根 DataNode 的 `derived` 子节点（独立 zarr + metadata，不重写 dataset.zarr；随后按 D-024 改为独立派生结果 DataNode 目录） | 后端不硬编码实际维度名、不重写原始 DataNode 懒加载数据集；缓存键由变量、规范化维度映射、规范边界哈希（变量切片含 reduce_dims），避免换变量/换范围命中旧结果；用 `DatasetStore._build_lock` 串行化加载、计算与写入。已用真实合成 NetCDF 与并发/完整性测试验证。 | 用户 2026-12-23 任务与实现；STATE S-003 / E-007 |
+| D-024 | 已确认       | 按用户复核意见精简实现；派生缓存采用“原始数据 DataNode + 独立派生结果 DataNode”：`output/{dataset_id}/derived/{operation}_{cache_key}/metadata.json + result.zarr`；计算函数用 xarray `.sel`/`.mean`/`.to_zarr`/`open_zarr`，service 用 `ecl.DataNode.to_zarr`/`ecl.open_datanode` | 删除自制 `DerivedCache`（233 行）与 1180 行原始 `spatial.py`，核心三文件 1866→782 行；不修改原始根 metadata.json/dataset.zarr，派生 metadata 保存 provenance（method/time_count/overall_mean 等），支持未来多数组结果（如 EOF）与预处理 provenance。 | 用户 2026-12-23 复核指令；STATE S-004 / E-007 |
+| D-025 | 已确认       | `variable-data` 仅当提供非空 `reduce_dims`（产生新的平均结果）时写入/命中派生 DataNode 缓存；纯切片不读写派生缓存且 `cache_hit=false`；范围切片前对参与筛选的坐标维度 `sortby` 升序排序，再 `.sel(slice(start,end))` | 避免把没有新增数据的纯切片结果写入缓存，减少存储与下次等待；同时对降序/无序坐标执行升序排序后稳定选择，输出按升序排列，倒置范围仍返回 `INVALID_RANGE`。 | 用户 2026-12-23 追加指令；STATE S-005 / E-007 |
 
 ## 尚待确认的具体取舍
 
+- 本轮追加的 `variable-data` 纯切片不缓存/`reduce_dims` 缓存与降序无序坐标排序行为验收；原精简后的单变量计算接口/独立派生结果 DataNode 结构验收；`variable-data` 顶层动态坐标字段与 `coordinates/dims` 辅助字段是否符合前端预期；是否将 B2-01 的阶段增量正式验收。
 - 日志改动验收；`dotenv` 是否改为直接依赖 `python-dotenv`；`.env` 是否通过 `${oc.env:...}` 接入配置（LLM 环境变量命名）；`backend/config`、`backend/core` 顶层包与 `app/core` 的边界是否保持。
 - 下一业务任务选择（建议 B1-04 或 B1-05）与验收范围。
 - 科学分析算法、参数、显著性和输出语义；现有锁定库版本与算法映射尚未逐一实验。

@@ -4,9 +4,15 @@ from fastapi.responses import FileResponse
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
 from app.core.errors import ApiError, ErrorResponse
 from app.schemas.datasets import (
+    ClimatologyResponse,
     DatasetItem,
     DatasetMetadata,
+    RegionalMeanResponse,
+    Selection,
+    VariableDataRequest,
+    VariableDataResponse,
 )
+from app.services import spatial_analysis
 from app.services.dataset_store import (
     DatasetNodeReadError,
     DatasetNotFoundError,
@@ -23,6 +29,32 @@ dataset_store = DatasetStore(UPDATE_DIR, OUTPUT_DIR)
 def get_dataset_store() -> DatasetStore:
     """提供进程级存储的 DatasetStore 实例。"""
     return dataset_store
+
+
+def _convert_analysis_error(exc: Exception, dataset_id: str) -> ApiError:
+    """把分析服务的数据集/缓存异常转换为统一 ApiError。"""
+    if isinstance(exc, DatasetNotFoundError):
+        return ApiError(
+            status_code=404,
+            code="DATASET_NOT_FOUND",
+            message="数据集不存在。",
+            details={"dataset_id": dataset_id},
+        )
+    if isinstance(exc, NetCDFReadError):
+        return ApiError(
+            status_code=422,
+            code="INVALID_NETCDF_FILE",
+            message="上传文件不是可读取的 NetCDF 文件。",
+            details={"dataset_id": dataset_id},
+        )
+    if isinstance(exc, DatasetNodeReadError):
+        return ApiError(
+            status_code=500,
+            code="DATANODE_READ_ERROR",
+            message="DataNode 缓存无法读取或写入。",
+            details={"dataset_id": dataset_id},
+        )
+    raise exc
 
 
 @router.post(
@@ -127,6 +159,84 @@ def delete_dataset(
             details={"dataset_id": dataset_id},
         ) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/{dataset_id}/variable-data",
+    response_model=VariableDataResponse,
+    summary="按选择切片单个数据变量",
+    responses={
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
+        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
+    },
+)
+def variable_data(
+    dataset_id: str,
+    request: VariableDataRequest,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> VariableDataResponse:
+    """按维度角色映射、时间/空间范围切片单个变量，可选 reduce_dims 求平均。"""
+    try:
+        return spatial_analysis.get_variable_data(store, dataset_id, request)
+    except (
+        DatasetNotFoundError,
+        NetCDFReadError,
+        DatasetNodeReadError,
+    ) as exc:
+        raise _convert_analysis_error(exc, dataset_id) from exc
+
+
+@router.post(
+    "/{dataset_id}/climatology",
+    response_model=ClimatologyResponse,
+    summary="计算单个变量的气候态空间场",
+    responses={
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
+        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
+    },
+)
+def climatology(
+    dataset_id: str,
+    selection: Selection,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> ClimatologyResponse:
+    """按时间/空间范围切片后对真实时间维度求平均，返回 [lat][lon] 空间场。"""
+    try:
+        return spatial_analysis.get_climatology(store, dataset_id, selection)
+    except (
+        DatasetNotFoundError,
+        NetCDFReadError,
+        DatasetNodeReadError,
+    ) as exc:
+        raise _convert_analysis_error(exc, dataset_id) from exc
+
+
+@router.post(
+    "/{dataset_id}/regional-mean",
+    response_model=RegionalMeanResponse,
+    summary="计算空间平均时间序列与全时段区域平均",
+    responses={
+        404: {"model": ErrorResponse, "description": "数据集不存在"},
+        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
+        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
+    },
+)
+def regional_mean(
+    dataset_id: str,
+    selection: Selection,
+    store: DatasetStore = Depends(get_dataset_store),
+) -> RegionalMeanResponse:
+    """返回逐时间步的 lat/lon 无权重平均序列及全时段区域平均标量。"""
+    try:
+        return spatial_analysis.get_regional_mean(store, dataset_id, selection)
+    except (
+        DatasetNotFoundError,
+        NetCDFReadError,
+        DatasetNodeReadError,
+    ) as exc:
+        raise _convert_analysis_error(exc, dataset_id) from exc
 
 
 @router.get(

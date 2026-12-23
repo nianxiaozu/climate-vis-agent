@@ -45,14 +45,17 @@
 - **EXP-004 / 2026-12-22 / F0-F1 部分 / 前端框架与交互**：前端已有真实 Design Tokens/AntD 主题、Feature Registry、双路由外壳、侧栏折叠、Toolbar 溢出（历史 Chromium 在 740px 验证）、数据集列表/弹框/删除确认。测试与构建存在，ECharts 依赖已安装但未绘制图表。证据：E-003、E-005、`frontend/src/features/registry.ts`。
 - **EXP-005 / 2026-12-22 / B1 / 删除语义**：删除接口为 `DELETE /api/v1/datasets/delete/{dataset_id}`，先校验 32 位小写十六进制 ID，再同时清理 `data/update/{id}` 与 `data/output/{id}`；只有缓存存在也可删除；成功 204。原始文件和缓存都不能残留。证据：`backend/app/services/dataset_store.py`、`tests/test_datasets.py`。
 - **EXP-006 / 2026-12-23 / B0-04 / 日志配置与 loguru 集成**：① OmegaConf `OmegaConf.structured(AppConfig)` 会把 dataclass 没有默认值的字段视为 mandatory；yaml 缺少 `llm` 时 `to_object` 抛 `MissingMandatoryValue: llm`，使导入 `core.log`/应用失败。给 `LLMConfig` 字段默认空字符串并给 `llm` 默认工厂后，未配置 LLM 也可加载日志配置（但调用 LLM 前必须补真实配置与校验）。② `Path("logs")` 相对 CWD；改为相对 `project_root`（`backend/config/app_config.py` 的 `parents[2]`）后，任意启动目录都写仓库根 `logs/app.log`。③ loguru 格式引用 `{extra[request_id]}` 前必须 `logger.configure(extra={"request_id": "-"})` 提供默认值；HTTP middleware 中用 `logger.contextualize(request_id=...)` 可让同请求内 service 日志自动带同一 ID（直接调用 service 时显示 `-`）。④ `load_dotenv` 只填充 `os.environ`，不会自动替换 OmegaConf 字段；需 yaml 使用 `${oc.env:...}` 或显式读取。⑤ `pyproject.toml` 写的是 `dotenv>=0.9.9`（会拉入 `python-dotenv` 并同时安装 dotenv 顶层包），直接导入来源口径待确认是否改为 `python-dotenv`。证据：E-002、E-006、`logs/app.log` 样本。
+- **EXP-007 / 2026-12-23 / B2-01 增量 / 单变量计算与独立派生 DataNode**：① `ecl.open_datanode()` 读回的 `dataset`/派生 xarray 是懒加载 Zarr；对同一 `node_dir` 直接 `node.to_zarr(node_dir)` 会边读边覆盖，实测原始 dataset 变成 NaN。因此派生结果不写回原始根 DataNode：每个缓存条目是独立 DataNode 目录 `output/{dataset_id}/derived/{operation}_{cache_key}/`，由 `ecl.DataNode` 持有 `result`（xarray DataArray，底层 `to_zarr(Zarr v2, consolidated=False)`）和 `metadata`（provenance JSON：operation/variable/dimensions/time_range/spatial_range/method/time_count/overall_mean/computed_at）；原始根 `metadata.json` 只保留 dataset/filename。② `DataArray.to_zarr` 读回 `open_zarr`/`open_datanode` 得到 Dataset，需按变量名取回并 `.load()` 后再关闭句柄。③ dask-backed 标量需 `.values`/`.compute()` 后取 float。④ 范围切片优先用 xarray `.sel(slice(start,end))`（支持数值/datetime64/cftime），自定义代码只保留边界类型转换与越界校验；`keep_attrs=True`、无权重 `.mean()`。⑤ 路由/服务层只校验一次 `ResolvedSelection` 并传入计算函数；`reduce_dims` 必须进入缓存键。⑥ 派生条目写入在 `DatasetStore._build_lock` 内，4 线程并发测试只有 1 个 miss。证据：E-002、E-007、`backend/tests/test_spatial.py`、`backend/app/services/spatial_analysis.py`。
+- **EXP-008 / 2026-12-23 / 代码精简复盘**：用户指出简单功能新增 1866 行（`spatial.py` 1180 + `spatial_analysis.py` 453 + `derived_cache.py` 233）属于过度防御。复盘：把每一类坐标/错误/缓存损坏都写成独立分支、重复构造错误 details、重复校验 Selection、为内部缓存自造存储层，都会放大维护成本。精简为 xarray 标准 `.sel`/`.mean` + 每结果独立 DataNode（`DataNode.to_zarr` 管理 metadata/zarr）后三文件 782 行（-58%），50 条测试仍通过。后续新功能先写最小库调用与契约测试，防护只放在用户输入和持久化边界。
+- **EXP-009 / 2026-12-23 / 追加调整**：① 不是所有计算结果都有必要入缓存：`variable-data` 纯切片只是读已有数据，不产生新的派生数据，因此不写 DataNode 缓存、`cache_hit=false`；仅 `reduce_dims` 平均值结果缓存，减少目录/元数据维护和等待。② xarray `.sel(slice(start,end))` 依赖坐标有序；对降序或无序坐标先 `data.sortby(dimension)` 升序化再 `.sel(slice)`，输出坐标/数值为排序后的升序；范围起止倒置仍需在校验阶段拒绝（不自动交换），保持 `INVALID_RANGE` 语义。③ `to_json_safe` 对 `datetime64[ns]` ndarray 不能直接 `.tolist()`（会变整数纳秒），应先按数组元素转 `np.datetime64` → ISO 字符串。证据：E-002、E-007、`backend/tests/test_spatial.py`。
 
 ## 5. 学习日志
 
-- 任务 / 日期：B0 → F0/F1 部分 → 文件 CRUD/元数据/DataNode/列表/选择/删除（2026-12-21 至 2026-12-22，由 AI 辅助实现并提交）。
-- 必须掌握的知识点：ASGI/FastAPI/Pydantic、服务与 HTTP 解耦、xarray Dataset 与 easyclimate DataNode 的职责边界、DataNode 缓存生命周期、UUID 与路径安全、React 组件/Context/路由、Feature Registry 状态语义、请求取消与过期响应。
+- 任务 / 日期：B0 → F0/F1 部分 → 文件 CRUD/元数据/DataNode/列表/选择/删除/日志（2026-12-21 至 2026-12-23，由 AI 辅助实现并提交）→ 单变量计算 API 与空间场处理（2026-12-23，未提交）。
+- 必须掌握的知识点：ASGI/FastAPI/Pydantic、服务与 HTTP 解耦、xarray Dataset 与 easyclimate DataNode 的职责边界、DataNode 缓存生命周期、xarray 切片/算术平均与 dask 懒加载、JSON 安全序列化、显式维度角色映射、缓存键规范化、UUID 与路径安全、React 组件/Context/路由、Feature Registry 状态语义、请求取消与过期响应。
 - 已独立完成 / 待练习：多次布置健康字段、元数据字段、边界/弹框等练习；**没有收到用户独立提交或验证结果**，不能记为已掌握。
 - 用户实际反馈 / 待理解问题：未记录具体卡点。
-- 知识点与实现证据：见 EXP-001–EXP-005 与 `docs/screenshots/`。
+- 知识点与实现证据：见 EXP-001–EXP-007 与 `docs/screenshots/`。
 
 ## 6. 待验证事项
 

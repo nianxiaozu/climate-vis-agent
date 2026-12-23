@@ -55,7 +55,7 @@
 
 ## 3. 代码与资料路径（2026-12-22 实核）
 
-已实际存在：`backend/pyproject.toml`、`backend/uv.lock`、`backend/.python-version`、`backend/app/main.py`、`backend/app/core/`（`config.py`、`errors.py`）、`backend/app/api/`（`health.py`、`datasets.py`）、`backend/app/schemas/`、`backend/app/services/`（`files.py`、`dataset_store.py`）、`backend/tests/`；用户新增并已核实：`backend/config/app_config.py`、`backend/core/log.py`、`config/app_config.yaml`、仓库根 `.env`（0 字节，被忽略）、运行时 `logs/app.log`（被 `*.log` 忽略）；`frontend/package.json`、`frontend/package-lock.json`、`frontend/vite.config.ts`、`frontend/src/theme/`、`frontend/src/components/{layout,navigation,common}/`、`frontend/src/features/{registry.ts,workspace,chat}/`、`frontend/src/api/`、`frontend/src/pages/`、`frontend/src/router.tsx`、前端测试 `frontend/src/**/*.test.*`；`docs/screenshots/` 有历史浏览器验证截图。上下文文档实际在 `docs/.agent/`（被忽略）。
+已实际存在：`backend/pyproject.toml`、`backend/uv.lock`、`backend/.python-version`、`backend/app/main.py`、`backend/app/core/`（`config.py`、`errors.py`）、`backend/app/api/`（`health.py`、`datasets.py`）、`backend/app/schemas/`（`datasets.py` 含 Selection/三个响应）、`backend/app/services/`（`files.py`、`dataset_store.py`、`spatial_analysis.py`）、`backend/app/processing/`（`__init__.py`、`spatial.py`）、`backend/tests/`（`test_health.py`、`test_datasets.py`、`test_spatial.py`）；用户新增并已核实：`backend/config/app_config.py`、`backend/core/log.py`、`config/app_config.yaml`、仓库根 `.env`（0 字节，被忽略）、运行时 `logs/app.log`（被 `*.log` 忽略）；`frontend/package.json`、`frontend/package-lock.json`、`frontend/vite.config.ts`、`frontend/src/theme/`、`frontend/src/components/{layout,navigation,common}/`、`frontend/src/features/{registry.ts,workspace,chat}/`、`frontend/src/api/`、`frontend/src/pages/`、`frontend/src/router.tsx`、前端测试 `frontend/src/**/*.test.*`；`docs/screenshots/` 有历史浏览器验证截图。上下文文档实际在 `docs/.agent/`（被忽略）。
 
 尚未建立（仅计划）：`backend/app/agent/`、`backend/app/adapters/`、`backend/experiments/`、`evals/`、独立数据样本目录、`docs/agent-reference/AGENTS.original.md`（未核实存在）。下表的原始规划仅作路线参考，不作为已存在证明。
 
@@ -89,12 +89,13 @@
 | SRC-001  | PROJECT_GUIDE.md                        | 原始设计草案                   |
 | SRC-002  | docs/legacy-requirements.md             | 旧需求原文                     |
 | SRC-003  | docs/agent-reference/AGENTS.original.md | 原提示词原文；2026-12-22 未核实该路径是否存在 |
-| E-001 | 仓库与 Git 状态、环境核实（2026-12-22/23） | 已核实：`main`、HEAD `239e122`、ahead 1；2026-12-23 有用户已有与本轮日志接入未提交改动；Python 3.12.16、uv 0.13.14、Node 22.24.0、npm 10.9.9 |
-| E-002 | `backend/tests/` 与 OpenAPI 路由 | 已运行：2026-12-23 `.venv/bin/python -m pytest -q` → 23 passed（含新增 request_id 测试）；OpenAPI 有 6 条 API 路径 |
+| E-001 | 仓库与 Git 状态、环境核实（2026-12-22/23） | 已核实：`main`、HEAD `a7d40e3`（与 `origin/main` 同步，之前 4b3f0af/239e122 已提交）；2026-12-23 有本轮未提交改动；Python 3.12.16、uv 0.13.14、Node 22.24.0、npm 10.9.9 |
+| E-002 | `backend/tests/` 与 OpenAPI 路由 | 已运行：2026-12-23 精简重构后完整 `.venv/bin/python -m pytest -q` → **51 passed in 5.00s**（既有 23 + `test_spatial.py` 28）；OpenAPI 有 9 条 API 路径（既有 6 + 新增 3） |
 | E-003 | `frontend/src/**/*.test.*` 与 `npm run build` | 已运行（2026-12-22/23 恢复核实）：`npm test` → 37 passed（6 文件）；构建成功，chunk 大小警告 |
-| E-004 | 前后端实现与契约：`backend/app/{api,schemas,services}/`、`frontend/src/{api,features,theme,components}/`、`README.md` | 已阅读核实；当前功能/限制见 STATE S-002 |
+| E-004 | 前后端实现与契约：`backend/app/{api,schemas,services,processing}/`、`frontend/src/{api,features,theme,components}/`、`README.md` | 已阅读核实；当前功能/限制见 STATE S-005、`README.md` 单变量计算 API |
 | E-005 | `docs/screenshots/` 历史真实 Chromium 截图 | 存在：工作台数据视图、Chat 壳、数据集选择弹框、删除确认、Toolbar 溢出等；非本次重跑 |
-| E-006 | 日志配置与接入：`backend/config/app_config.py`、`backend/core/log.py`、`config/app_config.yaml`、`backend/app/main.py`、`backend/app/services/{files,dataset_store}.py`、`backend/tests/test_health.py` | 2026-12-23 已阅读、修复并实际验证：配置导入成功；23 passed；uvicorn 18000 端口冒烟（health/docs 200、X-Request-ID、正常关闭）；`logs/app.log` 样本；详见 STATE S-002 |
+| E-006 | 日志配置与接入：`backend/config/app_config.py`、`backend/core/log.py`、`config/app_config.yaml`、`backend/app/main.py`、`backend/app/services/{files,dataset_store}.py`、`backend/tests/test_health.py` | 2026-12-23 已阅读、修复并实际验证（已提交 4b3f0af）：配置导入成功；uvicorn 18000 端口冒烟；`logs/app.log` 样本；详见 STATE S-002 |
+| E-007 | 单变量计算功能：`backend/app/processing/spatial.py`、`backend/app/services/spatial_analysis.py`、`backend/app/api/datasets.py`、`backend/app/schemas/datasets.py`、`backend/tests/test_spatial.py`、`README.md` | 2026-12-23 精简重构及追加调整后已实际运行完整 pytest → 51 passed（5.00s）；覆盖自定义维度映射、手工数值对照、独立派生结果 DataNode（`derived/{operation}_{key}/metadata.json + result.zarr`）与 metadata provenance、缓存命中/失效、纯切片不缓存、降序/无序坐标排序选择、规范化键、JSON 安全、datetime64/cftime 范围、17 组 422 错误码、4 线程并发、原始 dataset/filename 完整性；详见 STATE S-005 |
 
 新增证据格式：ID / 关联任务 / 日期 / 类型 / 实际相对路径或 commit / 行号、章节、测试名或日志定位 / 简述 / 可访问性 / 验证状态。
 

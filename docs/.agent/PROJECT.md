@@ -2,7 +2,7 @@
 
 > 来源：原 AGENTS.md、PROJECT_GUIDE.md 与旧 PaleoVis 需求。原始指南为设计草案；本文件描述目标与约束，不表示功能已实现。具体进度见 STATE/TODO。 阅读策略：新会话先读 §1–3，按当前任务读取后续章节；前端任务须读 §7 完整视觉规范。
 
-> **2026-12-22 实核注记（2026-12-23 补充日志基线）**：本仓库上下文文档实际位于 `docs/.agent/`（`docs/` 被 `.gitignore` 忽略），下文 `.agent/` 均指此目录。已确认实际基线：Python 3.12 + uv、FastAPI/Pydantic v2、xarray + netCDF4 读取 `.nc`、easyclimate DataNode 持久化缓存；日志使用 loguru + OmegaConf + dotenv（`config/app_config.yaml`、`backend/core/log.py`，见 D-022）；实际文件 API 见 STATE S-002。前端可见品牌按用户指定逐字写为 **`Cliemt Vis Agent`**，工作区标识 `PaleoVis 2.0`。用户已明确要求前端提前开发（当前 F0 完成、F1 部分完成），这是对原阶段顺序的已确认例外，不表示 B2/B3 门槛已满足。本节只记录已确认规范与事实，不把功能实现写成长期规范。
+> **2026-12-22 实核注记（2026-12-23 补充日志与单变量计算基线）**：本仓库上下文文档实际位于 `docs/.agent/`（`docs/` 被 `.gitignore` 忽略），下文 `.agent/` 均指此目录。已确认实际基线：Python 3.12 + uv、FastAPI/Pydantic v2、xarray + netCDF4 读取 `.nc`、easyclimate DataNode 持久化缓存；日志使用 loguru + OmegaConf + dotenv（`config/app_config.yaml`、`backend/core/log.py`，见 D-022）；单变量计算接口 `variable-data`/`climatology`/`regional-mean` 使用显式角色映射、无权重平均与独立派生结果 DataNode（`derived/{operation}_{key}/metadata.json + result.zarr`，见 D-024/D-025、STATE S-005、`README.md`）。前端可见品牌按用户指定逐字写为 **`Cliemt Vis Agent`**，工作区标识 `PaleoVis 2.0`。用户已明确要求前端提前开发（当前 F0 完成、F1 部分完成），这是对原阶段顺序的已确认例外，不表示 B2/B3 门槛已满足。本节只记录已确认规范与事实，不把功能实现写成长期规范。
 
 ## 1. 项目概览
 

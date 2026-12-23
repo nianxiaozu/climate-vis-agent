@@ -1,6 +1,6 @@
 # Cliemt Vis Agent
 
-古气候数据分析可视化平台。当前包含 FastAPI 后端与一个最小 React 数据工作台，可完成 NetCDF 上传、下载和数据集结构查看。
+古气候数据分析可视化平台。当前包含 FastAPI 后端与一个最小 React 数据工作台，可完成 NetCDF 上传、下载、数据集结构查看以及单变量数据切片/气候态/区域平均计算。
 
 ## 当前范围
 
@@ -10,6 +10,9 @@
 - `POST /api/v1/datasets/upload` 上传并保存 NetCDF 文件
 - `GET /api/v1/datasets/download/{dataset_id}` 下载原始 NetCDF 文件
 - `GET /api/v1/datasets/{dataset_id}` 返回元数据并按需缓存 DataNode
+- `POST /api/v1/datasets/{dataset_id}/variable-data` 返回单个变量的真实数据切片（可选维度平均）
+- `POST /api/v1/datasets/{dataset_id}/climatology` 返回时间平均气候态空间场
+- `POST /api/v1/datasets/{dataset_id}/regional-mean` 返回空间平均时间序列与全场平均标量
 - pytest + FastAPI `TestClient` 接口测试
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
@@ -41,6 +44,9 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 - NetCDF 下载接口：`GET http://127.0.0.1:8000/api/v1/datasets/download/{dataset_id}`
 - 删除数据集接口：`DELETE http://127.0.0.1:8000/api/v1/datasets/delete/{dataset_id}`
 - NetCDF 元数据接口：`GET http://127.0.0.1:8000/api/v1/datasets/{dataset_id}`
+- 变量切片接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/variable-data`
+- 气候态接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/climatology`
+- 区域平均接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/regional-mean`
 - Swagger 文档：`http://127.0.0.1:8000/docs`
 - OpenAPI 描述：`http://127.0.0.1:8000/openapi.json`
 
@@ -129,6 +135,78 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 ```
 
 `variables` 只包含数据变量，维度坐标和其他坐标列在 `coordinates` 中。属性值会转换为 JSON 安全的值。错误响应格式为 `{"error": {"code": "...", "message": "...", "details": {...}}}`：数据集不存在返回 HTTP 404，文件不可读返回 HTTP 422，DataNode 缓存损坏返回 HTTP 500。上传后的 NetCDF 数据和 DataNode 缓存都是本地运行产物，不提交到 Git；`data/update/.gitkeep` 与 `data/output/.gitkeep` 用于保留目录。
+
+## 单变量计算 API
+
+三个计算接口共用 `Selection` 请求体。后端**不根据名字猜测时间/经纬度轴**，必须由调用方通过 `dimensions` 把角色映射到所选数据变量的实际维度名；角色键只允许 `time`、`lat`、`lon`，映射值必须是该变量真实存在的维度且互不相同。`time_range` 是闭区间，边界支持数值或 ISO 时间字符串（按坐标实际类型解析）；`spatial_range` 只允许 `lat`/`lon` 两个键，值为数值闭区间或 `null`。所有计算都在用户选中的单个 `xr.DataArray` 上进行，数值来自真实 xarray 执行，不做面积加权。
+
+```json
+{
+  "variable": "temperature",
+  "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+  "time_range": [2000, 2001],
+  "spatial_range": {"lat": [10, 20], "lon": [100, 120]}
+}
+```
+
+以上为数值型 `year` 坐标示例；若时间坐标是 `datetime64`/`cftime`，则 `time_range` 边界使用 ISO 时间字符串（如 `["2000-01-01", "2001-12-31"]`）。范围选择前后端会先把参与筛选的坐标维度按升序排序，因此降序或无序列坐标也可以正确按闭区间切片（升序排序后的坐标/数值顺序会体现在响应中）。`POST /api/v1/datasets/{dataset_id}/variable-data` 支持额外字段 `reduce_dims: ["latitude"]`，对指定维度求平均后返回；**只有带 `reduce_dims` 的平均结果会写入派生 DataNode 缓存**，纯切片直接从原始数据实时计算，不写派生缓存且 `cache_hit` 为 `false`。响应中的 `dimensions` 是角色映射，`dims` 是输出轴顺序，`coordinates` 按实际维度名保存坐标，顶层同时给出实际维度名与角色别名（如 `year`/`time`、`latitude`/`lat`）的坐标数组：
+
+```json
+{
+  "variable": "near_surface_series",
+  "dimensions": {"time": "year", "lat": "latitude"},
+  "time_range": [2000, 2001],
+  "spatial_range": {"lat": [10, 20]},
+  "reduce_dims": ["latitude"]
+}
+```
+
+```json
+{
+  "variable": "near_surface_series",
+  "dimensions": {"time": "year", "lat": "latitude"},
+  "dims": ["year"],
+  "coordinates": {"year": [2000, 2001]},
+  "values": [1.5, 4.5],
+  "units": "K",
+  "long_name": "Zonal mean series",
+  "shape": [2],
+  "cache_hit": false,
+  "year": [2000, 2001],
+  "time": [2000, 2001]
+}
+```
+
+`POST /api/v1/datasets/{dataset_id}/climatology` 先按时间和空间范围切片，再按 `time` 角色对应维度做 `.mean(keep_attrs=True)`；响应 `values` 按 `[lat_idx][lon_idx]` 排列：
+
+```json
+{
+  "lat": [10.0, 20.0],
+  "lon": [100.0, 110.0, 120.0],
+  "values": [[256.0, 257.0, 258.0], [260.0, 261.0, 262.0]],
+  "time_count": 2,
+  "units": "K",
+  "long_name": "Near-surface temperature",
+  "cache_hit": false,
+  "cache_key": "bfbf70468a464081c798d31ee3945fd0"
+}
+```
+
+`POST /api/v1/datasets/{dataset_id}/regional-mean` 返回每个时间步对 `lat`、`lon` 两个角色维度做无权重平均后的 1D 序列，以及气候态空间场再做空间平均得到的 `overall_mean` 标量：
+
+```json
+{
+  "time": [2000, 2001],
+  "values": [253.0, 265.0],
+  "overall_mean": 259.0,
+  "units": "K",
+  "long_name": "Near-surface temperature",
+  "climatology_cache_hit": true,
+  "cache_hit": false
+}
+```
+
+计算参数校验失败返回 HTTP 422 和统一错误体，常见错误码包括 `VARIABLE_NOT_FOUND`、`INVALID_DIMENSION_MAPPING`、`MISSING_ROLE_DIMENSION`、`INVALID_RANGE`（另有 `INVALID_REDUCE_DIMS`、`MISSING_COORDINATE`），`details.field` 指明出错字段并给出可用维度/变量/范围。派生结果采用“原始 DataNode + 独立派生结果 DataNode”结构：不修改原始 DataNode 的根 `metadata.json`/`dataset.zarr`，而是在 `backend/data/output/{dataset_id}/derived/{operation}_{cache_key}/` 下写入由 easyclimate `DataNode` 保存的 `metadata.json`（含 `metadata` 说明：变量、维度映射、规范化范围、方法、时间步数、`overall_mean`、`computed_at` 等 provenance）与 `result.zarr`（底层由 xarray 的 `DataArray.to_zarr` 写入 Zarr v2、未启用 consolidated metadata）。气候态、区域平均序列与带 `reduce_dims` 的变量平均结果使用确定性的 SHA-256 缓存键（由变量、角色映射、规范化范围生成，变量切片还包含 `reduce_dims`），相同选择第二次请求会命中缓存；纯切片不写缓存；`NaN`/`Inf` 在响应中转换为 `null`。当前区域平均不做面积加权（未引入 `cos(lat)` 权重）。
 
 ## 前端环境准备
 
