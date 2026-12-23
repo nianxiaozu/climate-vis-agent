@@ -47,9 +47,11 @@ describe('Feature Registry', () => {
       'agent.open',
       'data.list',
       'data.refresh',
+      'data.series',
       'file.delete',
       'file.download',
       'file.upload',
+      'spatial.climatology',
     ])
     expect(
       FEATURE_REGISTRY.filter((feature) => feature.status !== 'active').every(

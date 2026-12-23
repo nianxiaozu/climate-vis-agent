@@ -637,6 +637,67 @@ def test_range_selection_sorts_descending_and_unsorted_coordinates(
     assert second.json()["cache_hit"] is True
 
 
+def test_regional_mean_cache_write_handles_irregular_dask_chunks(
+    tmp_path: Path,
+) -> None:
+    """时间范围截断 dask 分块后末块大于首块，派生 Zarr 写入仍须成功。"""
+    store = DatasetStore(
+        tmp_path / "data" / "update",
+        tmp_path / "data" / "output",
+    )
+    dataset_id = "e" * 32
+    values = (
+        np.arange(12 * 2 * 2, dtype=np.float32).reshape(12, 2, 2) + 1.0
+    )
+    source = xr.Dataset(
+        {
+            "temperature": (
+                ("time", "lat", "lon"),
+                values,
+                {"units": "K", "long_name": "Chunked temperature"},
+            )
+        },
+        coords={
+            "time": np.arange(12),
+            "lat": np.array([10.0, 20.0]),
+            "lon": np.array([100.0, 110.0]),
+        },
+    ).chunk({"time": 5})
+    node_dir = store.output_dir / dataset_id
+    node = ecl.DataNode(name=dataset_id)
+    node.dataset = source
+    node.filename = "chunked.nc"
+    node.to_zarr(node_dir)
+
+    selection = Selection(
+        variable="temperature",
+        dimensions={"time": "time", "lat": "lat", "lon": "lon"},
+        time_range=(2, 9),
+    )
+    expected = (
+        source["temperature"]
+        .sel(time=slice(2, 9))
+        .mean(dim=["lat", "lon"])
+        .compute()
+    )
+
+    first = spatial_analysis.get_regional_mean(store, dataset_id, selection)
+    assert first.time == list(range(2, 10))
+    np.testing.assert_allclose(first.values, expected.values)
+    assert first.cache_hit is False
+    assert first.climatology_cache_hit is False
+    assert first.overall_mean == pytest.approx(float(expected.mean().values))
+    assert (
+        store.output_dir / dataset_id / "derived" / f"regional_mean_{spatial_analysis.build_cache_key(spatial_analysis.resolve_selection(source, selection, required_roles=spatial_analysis.ROLE_KEYS, exact_dims=True))}"
+    ).is_dir()
+
+    second = spatial_analysis.get_regional_mean(store, dataset_id, selection)
+    assert second.cache_hit is True
+    assert second.climatology_cache_hit is True
+    assert second.values == first.values
+    assert second.overall_mean == pytest.approx(first.overall_mean)
+
+
 def test_datetime_coordinate_accepts_only_iso_strings(
     client: TestClient,
     uploaded: tuple[str, xr.Dataset],

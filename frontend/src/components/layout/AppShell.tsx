@@ -52,6 +52,22 @@ export function AppShell() {
       : session.isDatasetListLoading
         ? { available: false, reason: '正在读取数据集目录。' }
         : { available: true },
+    'data.series':
+      !session.dataset || !session.metadata
+        ? { available: false, reason: '请先加载数据集与数据变量。' }
+        : session.isDeleting
+          ? { available: false, reason: '正在删除数据集。' }
+          : session.phase !== 'idle'
+            ? { available: false, reason: '当前操作尚未完成。' }
+            : { available: true },
+    'spatial.climatology':
+      !session.dataset || !session.metadata
+        ? { available: false, reason: '请先加载数据集与数据变量。' }
+        : session.isDeleting
+          ? { available: false, reason: '正在删除数据集。' }
+          : session.phase !== 'idle'
+            ? { available: false, reason: '当前操作尚未完成。' }
+            : { available: true },
     'agent.open': { available: true },
   }
 
@@ -86,6 +102,12 @@ export function AppShell() {
         break
       case 'data.list':
         void session.refreshDatasetList()
+        break
+      case 'data.series':
+        navigate('/workspace?view=chart')
+        break
+      case 'spatial.climatology':
+        navigate('/workspace?view=map')
         break
       default:
         break

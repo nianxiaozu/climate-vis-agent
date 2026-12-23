@@ -16,6 +16,8 @@ export type FeatureAction =
   | 'file.delete'
   | 'data.list'
   | 'data.refresh'
+  | 'data.series'
+  | 'spatial.climatology'
 export type FeatureRoute = '/chat'
 
 export interface FeatureDefinition {
@@ -90,7 +92,8 @@ const FEATURES: FeatureDefinition[] = [
     group: 'data',
     label: '提取序列',
     description: '按统一 Selection 提取时序或局部空间数据。',
-    status: 'planned',
+    status: 'active',
+    action: 'data.series',
   },
   {
     id: 'timeseries.preprocess',
@@ -144,9 +147,10 @@ const FEATURES: FeatureDefinition[] = [
   {
     id: 'spatial.climatology',
     group: 'spatial',
-    label: '气候态与异常场',
-    description: '查看基准时段、气候态和异常场。',
-    status: 'planned',
+    label: '气候态与区域平均',
+    description: '查看气候态空间场与空间平均时间序列。',
+    status: 'active',
+    action: 'spatial.climatology',
   },
   {
     id: 'spatial.hovmoller',

@@ -3,6 +3,8 @@ import { Input, Select, Spin } from 'antd'
 
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from './DatasetSessionContext'
+import { ROLE_KEYS, ROLE_LABELS } from './dimensionMapping'
+import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
 import styles from './workspace.module.css'
 
 export function WorkspaceSidebar() {
@@ -17,6 +19,17 @@ export function WorkspaceSidebar() {
     isDeleting,
     selectDataset,
   } = useDatasetSession()
+  const {
+    selectedVariableName,
+    selectedVariable,
+    roleMapping,
+    inference,
+    mappingErrors,
+    ranges,
+    selectVariable,
+    setRoleDimension,
+    updateRange,
+  } = useWorkspaceAnalysis()
 
   const datasetState =
     isDeleting
@@ -32,6 +45,23 @@ export function WorkspaceSidebar() {
           : error
             ? '结构读取失败'
             : '原文件已保存'
+
+  const controlsDisabled =
+    !selectedVariable || phase !== 'idle' || isDeleting
+  const timeDisabled = controlsDisabled || !roleMapping.time
+  const latDisabled = controlsDisabled || !roleMapping.lat
+  const lonDisabled = controlsDisabled || !roleMapping.lon
+  const variableOptions =
+    metadata?.variables.map((variable) => ({
+      label: variable.name,
+      value: variable.name,
+    })) ?? []
+  const dimensionOptions = selectedVariable
+    ? selectedVariable.dimensions.map((dimension) => ({
+        label: dimension,
+        value: dimension,
+      }))
+    : []
 
   return (
     <>
@@ -92,45 +122,155 @@ export function WorkspaceSidebar() {
         </p>
       </SidebarSection>
 
-      <SidebarSection title="变量选择" status="planned">
+      <SidebarSection title="变量选择">
         <Select
           className={styles.fullWidth}
           size="small"
-          disabled
-          placeholder="选择变量"
-          aria-label="变量选择（计划中）"
+          aria-label="变量选择"
+          placeholder={
+            metadata
+              ? metadata.variables.length > 0
+                ? '选择数据变量'
+                : '没有数据变量'
+              : '请先选择数据集'
+          }
+          value={selectedVariableName ?? undefined}
+          options={variableOptions}
+          disabled={
+            !metadata ||
+            metadata.variables.length === 0 ||
+            phase !== 'idle' ||
+            isDeleting
+          }
+          onChange={(value) => selectVariable(value)}
         />
-        <p className={styles.fieldHint}>待时序取数功能接入。</p>
+        <p className={styles.fieldHint}>
+          {selectedVariable
+            ? `变量维度：${
+                selectedVariable.dimensions.length > 0
+                  ? selectedVariable.dimensions.join('、')
+                  : '标量'
+              }`
+            : '从当前数据集的数据变量中选择一个变量。'}
+        </p>
       </SidebarSection>
 
-      <SidebarSection title="时间范围" status="planned">
+      <SidebarSection title="时间范围">
         <div className={styles.rangeRow}>
           <Input
             size="small"
-            disabled
             placeholder="起始"
-            aria-label="时间范围起始（计划中）"
+            aria-label="时间范围起始"
+            value={ranges.timeStart}
+            disabled={timeDisabled}
+            onChange={(event) => updateRange('timeStart', event.target.value)}
           />
           <span className={styles.rangeSeparator}>–</span>
           <Input
             size="small"
-            disabled
             placeholder="结束"
-            aria-label="时间范围结束（计划中）"
+            aria-label="时间范围结束"
+            value={ranges.timeEnd}
+            disabled={timeDisabled}
+            onChange={(event) => updateRange('timeEnd', event.target.value)}
           />
         </div>
-        <p className={styles.fieldHint}>支持索引或真实时间坐标。</p>
+        <p className={styles.fieldHint}>
+          {!selectedVariable
+            ? '选择变量后可用。'
+            : roleMapping.time
+              ? '数值或 ISO 时间字符串，闭区间。'
+              : '请先在“维度角色映射”中指定 time 维度。'}
+        </p>
       </SidebarSection>
 
-      <SidebarSection title="空间范围" status="planned">
-        <Select
-          className={styles.fullWidth}
-          size="small"
-          disabled
-          placeholder="点位 / 区域"
-          aria-label="空间范围（计划中）"
-        />
-        <p className={styles.fieldHint}>待地图点选与区域选择接入。</p>
+      <SidebarSection title="空间范围">
+        <div className={styles.rangeFieldRow}>
+          <span className={styles.rangeFieldLabel}>lat</span>
+          <Input
+            size="small"
+            placeholder="最小"
+            aria-label="纬度范围最小值"
+            value={ranges.latMin}
+            disabled={latDisabled}
+            onChange={(event) => updateRange('latMin', event.target.value)}
+          />
+          <span className={styles.rangeSeparator}>–</span>
+          <Input
+            size="small"
+            placeholder="最大"
+            aria-label="纬度范围最大值"
+            value={ranges.latMax}
+            disabled={latDisabled}
+            onChange={(event) => updateRange('latMax', event.target.value)}
+          />
+        </div>
+        <div className={styles.rangeFieldRow}>
+          <span className={styles.rangeFieldLabel}>lon</span>
+          <Input
+            size="small"
+            placeholder="最小"
+            aria-label="经度范围最小值"
+            value={ranges.lonMin}
+            disabled={lonDisabled}
+            onChange={(event) => updateRange('lonMin', event.target.value)}
+          />
+          <span className={styles.rangeSeparator}>–</span>
+          <Input
+            size="small"
+            placeholder="最大"
+            aria-label="经度范围最大值"
+            value={ranges.lonMax}
+            disabled={lonDisabled}
+            onChange={(event) => updateRange('lonMax', event.target.value)}
+          />
+        </div>
+        <p className={styles.fieldHint}>
+          {!selectedVariable
+            ? '选择变量后，按映射的 lat / lon 坐标闭区间筛选。'
+            : '按映射后的纬度/经度坐标做数值闭区间筛选。'}
+        </p>
+      </SidebarSection>
+
+      <SidebarSection title="维度角色映射">
+        {ROLE_KEYS.map((role) => (
+          <div className={styles.roleMappingRow} key={role}>
+            <label
+              className={styles.roleMappingLabel}
+              htmlFor={`role-mapping-${role}`}
+            >
+              {ROLE_LABELS[role]}
+            </label>
+            <Select
+              id={`role-mapping-${role}`}
+              className={styles.roleMappingSelect}
+              size="small"
+              aria-label={`${role} 角色维度`}
+              value={roleMapping[role] ?? ''}
+              disabled={!selectedVariable || phase !== 'idle' || isDeleting}
+              options={[
+                { value: '', label: '未映射' },
+                ...dimensionOptions,
+              ]}
+              onChange={(value) =>
+                setRoleDimension(role, value === '' ? null : value)
+              }
+            />
+          </div>
+        ))}
+        {inference?.hints.map((hint) => (
+          <p className={styles.mappingHint} key={hint}>
+            {hint}
+          </p>
+        ))}
+        {mappingErrors.length > 0 ? (
+          <p className={styles.mappingError} role="alert">
+            {mappingErrors.join(' ')}
+          </p>
+        ) : null}
+        <p className={styles.fieldHint}>
+          基于当前变量的维度自动推断，可手动调整；同一角色命中多个维度时不会静默猜测。
+        </p>
       </SidebarSection>
     </>
   )

@@ -5,8 +5,11 @@ import {
   deleteDataset,
   downloadDatasetFile,
   getApiHealth,
+  getClimatology,
   getDatasetList,
   getDatasetMetadata,
+  getRegionalMean,
+  getVariableData,
   uploadDataset,
 } from './client'
 import type { DatasetItem, DatasetMetadata } from './types'
@@ -160,5 +163,90 @@ describe('API client', () => {
       '/api/v1/datasets/delete/dataset-id',
       expect.objectContaining({ method: 'DELETE', signal: undefined }),
     )
+  })
+
+  it('posts Selection JSON to the climatology endpoint', async () => {
+    const payload = {
+      lat: [10, 20],
+      lon: [100, 110],
+      values: [[1, 2]],
+      time_count: 2,
+      units: 'K',
+      long_name: 'temperature',
+      cache_hit: true,
+      cache_key: 'abc',
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, payload))
+    vi.stubGlobal('fetch', fetchMock)
+    const signal = new AbortController().signal
+    const body = {
+      variable: 'temperature',
+      dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+      time_range: [2000, 2001] as [number, number],
+    }
+
+    await expect(getClimatology('dataset-id', body, signal)).resolves.toEqual(
+      payload,
+    )
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/datasets/dataset-id/climatology')
+    expect(init.method).toBe('POST')
+    expect(init.signal).toBe(signal)
+    expect(new Headers(init.headers).get('Content-Type')).toBe(
+      'application/json',
+    )
+    expect(JSON.parse(String(init.body))).toEqual(body)
+  })
+
+  it('posts variable-data requests including reduce_dims', async () => {
+    const payload = {
+      variable: 'temperature',
+      dimensions: { time: 'year', lat: 'latitude' },
+      dims: ['year'],
+      coordinates: { year: [2000, 2001] },
+      values: [1, 2],
+      units: 'K',
+      long_name: 'temperature',
+      shape: [2],
+      cache_hit: false,
+      year: [2000, 2001],
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, payload))
+    vi.stubGlobal('fetch', fetchMock)
+    const body = {
+      variable: 'temperature',
+      dimensions: { time: 'year', lat: 'latitude' },
+      reduce_dims: ['latitude'],
+    }
+
+    await expect(getVariableData('dataset-id', body)).resolves.toEqual(payload)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/datasets/dataset-id/variable-data')
+    expect(JSON.parse(String(init.body))).toEqual(body)
+  })
+
+  it('posts Selection JSON to the regional-mean endpoint', async () => {
+    const payload = {
+      time: [2000, 2001],
+      values: [1, 2],
+      overall_mean: 1.5,
+      units: 'K',
+      long_name: 'temperature',
+      climatology_cache_hit: false,
+      cache_hit: false,
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, payload))
+    vi.stubGlobal('fetch', fetchMock)
+    const body = {
+      variable: 'temperature',
+      dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+    }
+
+    await expect(getRegionalMean('dataset-id', body)).resolves.toEqual(
+      payload,
+    )
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('/api/v1/datasets/dataset-id/regional-mean')
+    expect(JSON.parse(String(init.body))).toEqual(body)
   })
 })

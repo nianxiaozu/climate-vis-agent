@@ -1,8 +1,13 @@
 import type {
+  ClimatologyResponse,
   DatasetItem,
   DatasetMetadata,
   HealthResponse,
   JsonValue,
+  RegionalMeanResponse,
+  SelectionRequest,
+  VariableDataRequest,
+  VariableDataResponse,
 } from './types'
 
 const API_BASE = '/api/v1'
@@ -164,4 +169,60 @@ export async function deleteDataset(
   if (!response.ok) {
     throw await readApiError(response)
   }
+}
+
+function postDatasetJson<T>(
+  datasetId: string,
+  action: 'variable-data' | 'climatology' | 'regional-mean',
+  body: SelectionRequest | VariableDataRequest,
+  signal?: AbortSignal,
+): Promise<T> {
+  return requestJson<T>(
+    `/datasets/${encodeURIComponent(datasetId)}/${action}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    },
+  )
+}
+
+export function getVariableData(
+  datasetId: string,
+  body: VariableDataRequest,
+  signal?: AbortSignal,
+): Promise<VariableDataResponse> {
+  return postDatasetJson<VariableDataResponse>(
+    datasetId,
+    'variable-data',
+    body,
+    signal,
+  )
+}
+
+export function getClimatology(
+  datasetId: string,
+  body: SelectionRequest,
+  signal?: AbortSignal,
+): Promise<ClimatologyResponse> {
+  return postDatasetJson<ClimatologyResponse>(
+    datasetId,
+    'climatology',
+    body,
+    signal,
+  )
+}
+
+export function getRegionalMean(
+  datasetId: string,
+  body: SelectionRequest,
+  signal?: AbortSignal,
+): Promise<RegionalMeanResponse> {
+  return postDatasetJson<RegionalMeanResponse>(
+    datasetId,
+    'regional-mean',
+    body,
+    signal,
+  )
 }

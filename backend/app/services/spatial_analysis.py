@@ -101,6 +101,7 @@ def _read_derived(entry_dir: Path, variable: str) -> tuple[xr.DataArray, dict[st
     except DatasetNodeReadError:
         raise
     except Exception as exc:
+        logger.exception("读取派生缓存失败 entry_dir={}", entry_dir)
         raise DatasetNodeReadError(str(entry_dir)) from exc
 
 
@@ -116,12 +117,19 @@ def _write_derived(
     if entry_dir.exists():
         shutil.rmtree(entry_dir)
     node = ecl.DataNode(name=entry_dir.name)
-    for name, array in arrays.items():
-        node[name] = array
-    node["metadata"] = metadata
     try:
+        for name, array in arrays.items():
+            # 派生结果必须落成 Zarr；先 compute 消除 dask 切片产生的不规则 chunks
+            # （末块大于首块时 xarray/zarr 会拒绝写入，如 time_range 截断后的序列）。
+            computed = array.compute().copy(deep=False)
+            computed.encoding = {}
+            for coordinate in computed.coords.values():
+                coordinate.encoding = {}
+            node[name] = computed
+        node["metadata"] = metadata
         node.to_zarr(entry_dir)
     except Exception as exc:
+        logger.exception("写入派生缓存失败 entry_dir={}", entry_dir)
         shutil.rmtree(entry_dir, ignore_errors=True)
         raise DatasetNodeReadError(str(entry_dir)) from exc
 

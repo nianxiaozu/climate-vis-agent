@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   getDatasetMetadata: vi.fn(),
   downloadDatasetFile: vi.fn(),
   deleteDataset: vi.fn(),
+  getVariableData: vi.fn(),
+  getClimatology: vi.fn(),
+  getRegionalMean: vi.fn(),
 }))
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -102,6 +105,9 @@ beforeEach(() => {
   mocks.getDatasetMetadata.mockReset()
   mocks.downloadDatasetFile.mockReset()
   mocks.deleteDataset.mockReset().mockResolvedValue(undefined)
+  mocks.getVariableData.mockReset()
+  mocks.getClimatology.mockReset()
+  mocks.getRegionalMean.mockReset()
 })
 
 describe('Application shell', () => {
@@ -181,17 +187,22 @@ describe('Application shell', () => {
     expect(plannedItem).not.toHaveTextContent('开发中')
   })
 
-  it('switches to a reserved workspace view without drawing fake results', async () => {
+  it('switches to an analysis view and asks for a dataset instead of drawing fake results', async () => {
     const user = userEvent.setup()
     renderAt('/workspace')
     await screen.findByText('API 在线')
 
     await user.click(screen.getByRole('tab', { name: '图表视图' }))
 
-    expect(await screen.findByText('图表视图预留')).toBeInTheDocument()
+    expect((await screen.findAllByText('请先选择数据集')).length).toBeGreaterThan(0)
     expect(
-      screen.getByText(/当前没有可绘制的数据，不展示示例图或模拟结果/),
+      screen.getByText(/使用真实后端结果显示 ECharts 折线图/),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('img', { name: /ECharts/ }),
+    ).not.toBeInTheDocument()
+    expect(mocks.getVariableData).not.toHaveBeenCalled()
+    expect(mocks.getRegionalMean).not.toHaveBeenCalled()
     expect(screen.getByRole('tab', { name: '数据视图' })).toHaveAttribute(
       'aria-selected',
       'false',

@@ -734,3 +734,218 @@
     gap: 2px;
   }
 }
+
+/* Sidebar analysis controls */
+
+.rangeFieldRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+.rangeFieldLabel {
+  flex: 0 0 26px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+.roleMappingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+}
+
+.roleMappingLabel {
+  flex: 0 0 78px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.roleMappingSelect {
+  flex: 1;
+  min-width: 0;
+}
+
+.mappingHint {
+  margin-top: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, white);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-secondary);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.55;
+}
+
+.mappingError {
+  margin-top: var(--space-1);
+  color: var(--color-danger);
+  font-size: var(--font-size-xs);
+  line-height: 1.55;
+}
+
+/* ECharts result panels */
+
+.chartPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+}
+
+.resultHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.resultTitleCopy {
+  min-width: 0;
+}
+
+.resultTitle {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.resultMeta {
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.55;
+}
+
+.resultBadges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
+.resultBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  color: var(--color-text-secondary);
+  background: var(--color-background-secondary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.requestLoading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 140px;
+  padding: var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-md);
+}
+
+.requestError {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, white);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-secondary);
+}
+
+.requestErrorCopy {
+  min-width: 0;
+}
+
+.requestErrorTitle {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  line-height: 1.55;
+}
+
+.requestErrorCode {
+  display: inline-block;
+  margin-top: var(--space-1);
+  color: var(--color-danger);
+  font-size: var(--font-size-xs);
+}
+
+.averageSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.averageTitle {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.averageHint {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.55;
+}
+
+.averageControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.averageSelect {
+  flex: 1 1 240px;
+  min-width: 200px;
+  max-width: 440px;
+}
+
+.averageResult {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.averageScalar {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background-secondary);
+  font-size: var(--font-size-base);
+}
+
+@media (max-width: 800px) {
+  .chartPanel {
+    padding: var(--space-3);
+  }
+
+  .resultHeader {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .resultBadges {
+    justify-content: flex-start;
+  }
+}
