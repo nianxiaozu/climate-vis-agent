@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { LineChart, ScatterChart, HeatmapChart } from 'echarts/charts'
+import { LineChart, HeatmapChart } from 'echarts/charts'
 import {
   GridComponent,
-  TitleComponent,
   TooltipComponent,
   VisualMapComponent,
 } from 'echarts/components'
@@ -15,10 +14,8 @@ import styles from './charts.module.css'
 
 echarts.use([
   LineChart,
-  ScatterChart,
   HeatmapChart,
   GridComponent,
-  TitleComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,

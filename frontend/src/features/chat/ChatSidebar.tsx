@@ -26,9 +26,6 @@ export function ChatSidebar() {
         >
           新对话
         </AppButton>
-        <p className={styles.sidebarHint}>
-          暂无会话。Agent 工作流接入后，会话列表会显示在这里。
-        </p>
       </SidebarSection>
 
       <SidebarSection title="当前数据上下文">

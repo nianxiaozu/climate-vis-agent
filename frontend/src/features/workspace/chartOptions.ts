@@ -3,15 +3,9 @@ import type { EChartsOption, LineSeriesOption } from 'echarts'
 import type { CoordinateValue } from '../../api/types'
 import { chart as chartTokens, colors } from '../../theme/tokens'
 
-const AXIS_LABEL = { color: chartTokens.label, fontSize: 11 }
+const AXIS_LABEL = { color: chartTokens.label, fontSize: 11, hideOverlap: true }
 const AXIS_LINE = { lineStyle: { color: chartTokens.axis } }
 const SPLIT_LINE = { lineStyle: { color: chartTokens.grid } }
-const TITLE_STYLE = {
-  color: colors.textPrimary,
-  fontSize: 14,
-  fontWeight: 600 as const,
-}
-const SUBTITLE_STYLE = { color: colors.textSecondary, fontSize: 11 }
 const VISUAL_MAP_COLORS = [
   colors.backgroundHover,
   '#D4D2F4',
@@ -23,7 +17,11 @@ export function formatNumberValue(value: unknown, digits = 4): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return '—'
   }
-  return Number.isInteger(value) ? String(value) : value.toFixed(digits)
+  const magnitude = Math.abs(value)
+  if (magnitude >= 1e6 || (magnitude > 0 && magnitude < Math.max(0.001, 10 ** -digits))) {
+    return value.toExponential(digits).replace(/\.?0+(?=e)/, '')
+  }
+  return String(Number(value.toFixed(digits)))
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -75,7 +73,9 @@ export function isGregorianIsoDate(value: string): boolean {
 function axisBase(name: string) {
   return {
     name,
-    nameTextStyle: { color: chartTokens.label, fontSize: 11 },
+    nameLocation: 'middle',
+    nameGap: 32,
+    nameTextStyle: { color: chartTokens.label, fontSize: 11, overflow: 'truncate', width: 190 },
     axisLabel: AXIS_LABEL,
     axisLine: AXIS_LINE,
     axisTick: { show: false },
@@ -87,8 +87,6 @@ export interface LineOptionInput {
   yValues: (number | null)[]
   xName: string
   seriesName: string
-  title: string
-  subtitle?: string
   units?: string | null
 }
 
@@ -97,8 +95,6 @@ export function buildLineOption({
   yValues,
   xName,
   seriesName,
-  title,
-  subtitle,
   units,
 }: LineOptionInput): EChartsOption {
   const numericX =
@@ -136,23 +132,21 @@ export function buildLineOption({
   return {
     animation: false,
     backgroundColor: chartTokens.background,
-    title: {
-      text: title,
-      subtext: subtitle ?? '',
-      left: 12,
-      top: 8,
-      textStyle: TITLE_STYLE,
-      subtextStyle: SUBTITLE_STYLE,
-    },
-    grid: { left: 58, right: 24, top: 64, bottom: 44, containLabel: true },
+    grid: { left: 12, right: 24, top: 40, bottom: 44, containLabel: true },
     tooltip: {
       trigger: 'axis',
       confine: true,
       axisPointer: { type: 'line' },
+      valueFormatter: (value) =>
+        formatNumberValue(Array.isArray(value) ? value.at(-1) : value, 6),
     },
     xAxis: xAxis as EChartsOption['xAxis'],
     yAxis: {
       ...axisBase(units ? `${seriesName} (${units})` : seriesName),
+      nameLocation: 'end',
+      nameGap: 12,
+      nameTextStyle: { align: 'left', color: chartTokens.label, fontSize: 11, width: 160, overflow: 'truncate' },
+      axisLabel: { ...AXIS_LABEL, formatter: (value: number) => formatNumberValue(value, 5) },
       type: 'value',
       scale: true,
       splitLine: SPLIT_LINE,
@@ -172,15 +166,6 @@ export function buildLineOption({
       },
     ],
   }
-}
-
-export interface SpatialFieldOptionInput {
-  lon: CoordinateValue[]
-  lat: CoordinateValue[]
-  values: (number | null)[][]
-  title: string
-  subtitle?: string
-  units?: string | null
 }
 
 export function countFiniteMatrixValues(
@@ -204,102 +189,13 @@ function visualMapBase(min: number, max: number) {
     max: max === min ? min + 1 : max,
     dimension: 2,
     calculable: true,
+    formatter: (value: number) => formatNumberValue(value),
     orient: 'vertical' as const,
     right: 8,
     top: 'middle',
     text: ['高', '低'],
     textStyle: { color: chartTokens.label, fontSize: 11 },
     inRange: { color: VISUAL_MAP_COLORS },
-  }
-}
-
-export function buildSpatialFieldOption({
-  lon,
-  lat,
-  values,
-  title,
-  subtitle,
-  units,
-}: SpatialFieldOptionInput): EChartsOption {
-  const points: [number, number, number][] = []
-  let minimum = Number.POSITIVE_INFINITY
-  let maximum = Number.NEGATIVE_INFINITY
-  lat.forEach((latValue, latIndex) => {
-    if (!isFiniteNumber(latValue)) {
-      return
-    }
-    lon.forEach((lonValue, lonIndex) => {
-      if (!isFiniteNumber(lonValue)) {
-        return
-      }
-      const value = values[latIndex]?.[lonIndex]
-      if (!isFiniteNumber(value)) {
-        return
-      }
-      points.push([lonValue, latValue, value])
-      minimum = Math.min(minimum, value)
-      maximum = Math.max(maximum, value)
-    })
-  })
-  if (points.length === 0) {
-    minimum = 0
-    maximum = 1
-  }
-
-  return {
-    animation: false,
-    backgroundColor: chartTokens.background,
-    title: {
-      text: title,
-      subtext: subtitle ?? '',
-      left: 12,
-      top: 8,
-      textStyle: TITLE_STYLE,
-      subtextStyle: SUBTITLE_STYLE,
-    },
-    grid: { left: 64, right: 88, top: 66, bottom: 48, containLabel: true },
-    tooltip: {
-      trigger: 'item',
-      confine: true,
-      formatter: (params: unknown) => {
-        const value = isRecord(params) ? params.value : null
-        if (!Array.isArray(value) || value.length < 3) {
-          return title
-        }
-        return [
-          title,
-          `lon: ${formatNumberValue(value[0])}`,
-          `lat: ${formatNumberValue(value[1])}`,
-          `value: ${formatNumberValue(value[2])}${units ? ` ${units}` : ''}`,
-        ].join('<br/>')
-      },
-    },
-    xAxis: {
-      ...axisBase('lon'),
-      type: 'value',
-      scale: true,
-      splitLine: SPLIT_LINE,
-    } as EChartsOption['xAxis'],
-    yAxis: {
-      ...axisBase('lat'),
-      type: 'value',
-      scale: true,
-      splitLine: SPLIT_LINE,
-    } as EChartsOption['yAxis'],
-    visualMap: visualMapBase(minimum, maximum) as EChartsOption['visualMap'],
-    series: [
-      {
-        name: title,
-        type: 'scatter',
-        data: points,
-        symbolSize: 11,
-        itemStyle: {
-          borderColor: colors.background,
-          borderWidth: 0.5,
-        },
-        emphasis: { scale: 1.2 },
-      },
-    ],
   }
 }
 
@@ -311,7 +207,6 @@ export interface MatrixFieldOptionInput {
   xName: string
   yName: string
   title: string
-  subtitle?: string
   units?: string | null
 }
 
@@ -322,7 +217,6 @@ export function buildMatrixFieldOption({
   xName,
   yName,
   title,
-  subtitle,
   units,
 }: MatrixFieldOptionInput): EChartsOption {
   const xLabels = xValues.map((value) => (value === null ? '' : String(value)))
@@ -349,17 +243,10 @@ export function buildMatrixFieldOption({
   return {
     animation: false,
     backgroundColor: chartTokens.background,
-    title: {
-      text: title,
-      subtext: subtitle ?? '',
-      left: 12,
-      top: 8,
-      textStyle: TITLE_STYLE,
-      subtextStyle: SUBTITLE_STYLE,
-    },
-    grid: { left: 68, right: 88, top: 66, bottom: 56, containLabel: true },
+    grid: { left: 18, right: 93, top: 38, bottom: 50, containLabel: true },
     tooltip: {
       trigger: 'item',
+      renderMode: 'richText',
       confine: true,
       formatter: (params: unknown) => {
         const value = isRecord(params) ? params.value : null
@@ -373,7 +260,7 @@ export function buildMatrixFieldOption({
           `${xName}: ${xLabel}`,
           `${yName}: ${yLabel}`,
           `value: ${formatNumberValue(value[2])}${units ? ` ${units}` : ''}`,
-        ].join('<br/>')
+        ].join('\n')
       },
     },
     xAxis: {
@@ -385,6 +272,9 @@ export function buildMatrixFieldOption({
     } as EChartsOption['xAxis'],
     yAxis: {
       ...axisBase(yName),
+      nameLocation: 'end',
+      nameGap: 12,
+      nameTextStyle: { align: 'left', color: chartTokens.label, fontSize: 11 },
       type: 'category',
       data: yLabels,
       splitArea: { show: false },

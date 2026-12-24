@@ -14,9 +14,6 @@ export function ChatEmptyState() {
           <h2>Agent 工作流尚未接入</h2>
           <FeatureStatusTag status="planned" />
         </div>
-        <p>
-          后续将在这里显示受控工具调用、ECharts 分析结果、摘要与数据来源。当前不展示模拟对话、工具记录或分析结果。
-        </p>
       </div>
     </div>
   )

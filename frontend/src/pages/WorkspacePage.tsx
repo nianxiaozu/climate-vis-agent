@@ -22,9 +22,6 @@ export function WorkspacePage() {
       <header className={styles.pageHeader}>
         <div>
           <h1>专业分析工作台</h1>
-          <p className={styles.pageDescription}>
-            查看数据结构，并使用真实后端结果绘制单变量序列、气候态空间场与区域平均序列。
-          </p>
         </div>
       </header>
       <WorkspaceViewTabs value={activeView} onChange={handleViewChange} />

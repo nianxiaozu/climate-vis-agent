@@ -1,6 +1,6 @@
 """原始数据和派生结果共用的 EasyClimate DataNode 读写边界。"""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import rmtree
@@ -21,8 +21,8 @@ class DatasetNodeWriteError(Exception):
 
 
 @contextmanager
-def open_node(path: Path, key: str) -> Iterator[tuple[xr.Dataset, "DataNode"]]:
-    """只转换打开阶段的错误，调用方的计算异常原样传播。"""
+def open_node(path: Path, key: str) -> Generator[tuple[xr.Dataset, "DataNode"]]:
+    """打开 DataNode，只转换打开阶段的错误，调用方的计算异常原样传播。"""
     import easyclimate as ecl
 
     try:

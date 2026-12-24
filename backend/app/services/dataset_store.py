@@ -2,7 +2,7 @@
 
 import re
 from _thread import LockType
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -108,7 +108,7 @@ class DatasetStore:
                 raise DatasetNotFoundError(dataset_id)
 
     @contextmanager
-    def open_dataset(self, dataset_id: str) -> Iterator[OpenDataset]:
+    def open_dataset(self, dataset_id: str) -> Generator[OpenDataset]:
         """同一数据集的构建、分析和删除共用一把进程内锁。"""
         _validate_id(dataset_id)
         with self._dataset_lock(dataset_id):

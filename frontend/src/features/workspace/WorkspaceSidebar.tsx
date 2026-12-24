@@ -114,12 +114,6 @@ export function WorkspaceSidebar() {
         ) : (
           <p className={styles.sidebarEmpty}>尚未上传数据集</p>
         )}
-
-        <p className={styles.sidebarNote}>
-          {isDatasetListLoading
-            ? '正在同步数据集列表…'
-            : `共 ${datasets.length} 个已上传文件`}
-        </p>
       </SidebarSection>
 
       <SidebarSection title="变量选择">
@@ -144,15 +138,6 @@ export function WorkspaceSidebar() {
           }
           onChange={(value) => selectVariable(value)}
         />
-        <p className={styles.fieldHint}>
-          {selectedVariable
-            ? `变量维度：${
-                selectedVariable.dimensions.length > 0
-                  ? selectedVariable.dimensions.join('、')
-                  : '标量'
-              }`
-            : '从当前数据集的数据变量中选择一个变量。'}
-        </p>
       </SidebarSection>
 
       <SidebarSection title="时间范围">
@@ -175,13 +160,6 @@ export function WorkspaceSidebar() {
             onChange={(event) => updateRange('timeEnd', event.target.value)}
           />
         </div>
-        <p className={styles.fieldHint}>
-          {!selectedVariable
-            ? '选择变量后可用。'
-            : roleMapping.time
-              ? '数值或 ISO 时间字符串，闭区间。'
-              : '请先在“维度角色映射”中指定 time 维度。'}
-        </p>
       </SidebarSection>
 
       <SidebarSection title="空间范围">
@@ -225,11 +203,6 @@ export function WorkspaceSidebar() {
             onChange={(event) => updateRange('lonMax', event.target.value)}
           />
         </div>
-        <p className={styles.fieldHint}>
-          {!selectedVariable
-            ? '选择变量后，按映射的 lat / lon 坐标闭区间筛选。'
-            : '按映射后的纬度/经度坐标做数值闭区间筛选。'}
-        </p>
       </SidebarSection>
 
       <SidebarSection title="维度角色映射">
@@ -268,9 +241,6 @@ export function WorkspaceSidebar() {
             {mappingErrors.join(' ')}
           </p>
         ) : null}
-        <p className={styles.fieldHint}>
-          基于当前变量的维度自动推断，可手动调整；同一角色命中多个维度时不会静默猜测。
-        </p>
       </SidebarSection>
     </>
   )

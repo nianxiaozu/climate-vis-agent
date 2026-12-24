@@ -88,43 +88,38 @@ export function DatasetPickerModal({
           />
         </div>
       ) : (
-        <>
-          <p className={styles.pickerHint}>
-            选择后会在数据视图显示该文件的结构。
-          </p>
-          <ul className={styles.pickerList} aria-label="已有数据集列表">
-            {filteredDatasets.map((item) => {
-              const isCurrent = item.dataset_id === currentDatasetId
-              return (
-                <li key={item.dataset_id}>
-                  <button
-                    type="button"
-                    className={`${styles.pickerItem} ${
-                      isCurrent ? styles.pickerItemCurrent : ''
-                    }`}
-                    aria-pressed={isCurrent}
-                    onClick={() => onSelect(item)}
-                  >
-                    <span className={styles.pickerItemIcon} aria-hidden="true">
-                      <FileOutlined />
+        <ul className={styles.pickerList} aria-label="已有数据集列表">
+          {filteredDatasets.map((item) => {
+            const isCurrent = item.dataset_id === currentDatasetId
+            return (
+              <li key={item.dataset_id}>
+                <button
+                  type="button"
+                  className={`${styles.pickerItem} ${
+                    isCurrent ? styles.pickerItemCurrent : ''
+                  }`}
+                  aria-pressed={isCurrent}
+                  onClick={() => onSelect(item)}
+                >
+                  <span className={styles.pickerItemIcon} aria-hidden="true">
+                    <FileOutlined />
+                  </span>
+                  <span className={styles.pickerItemCopy}>
+                    <span className={styles.pickerItemName}>
+                      {item.filename}
                     </span>
-                    <span className={styles.pickerItemCopy}>
-                      <span className={styles.pickerItemName}>
-                        {item.filename}
-                      </span>
-                      <span className={styles.pickerItemId}>
-                        {item.dataset_id}
-                      </span>
+                    <span className={styles.pickerItemId}>
+                      {item.dataset_id}
                     </span>
-                    <span className={styles.pickerItemAction}>
-                      {isCurrent ? '当前' : '选择'}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </>
+                  </span>
+                  <span className={styles.pickerItemAction}>
+                    {isCurrent ? '当前' : '选择'}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
       )}
     </Modal>
   )

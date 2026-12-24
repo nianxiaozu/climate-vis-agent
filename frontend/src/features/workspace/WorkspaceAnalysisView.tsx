@@ -8,10 +8,10 @@ import { EmptyState } from '../../components/common/EmptyState'
 import {
   buildLineOption,
   buildMatrixFieldOption,
-  buildSpatialFieldOption,
   countFiniteMatrixValues,
   formatNumberValue,
 } from './chartOptions'
+import { ContourMap } from './map/ContourMap'
 import { useDatasetSession } from './DatasetSessionContext'
 import { useAbortableQuery } from './useAbortableQuery'
 import {
@@ -63,17 +63,16 @@ export function WorkspaceAnalysisView({
   const fieldChart = useMemo(() => {
     const response = fieldQuery.data
     if (!response || !selectedVariable) {
-      return { option: null, hasData: false }
+      return { option: null }
     }
     const dims = response.dims
     const numeric = asNumericMatrix(response.values)
     const hasData = countFiniteMatrixValues(numeric) > 0
     if (dims.length !== 2 || !hasData) {
-      return { option: null, hasData }
+      return { option: null }
     }
     const [dim0, dim1] = dims
     const title = response.long_name || selectedVariable.name
-    const subtitle = `二维空间场${response.units ? ` · 单位: ${response.units}` : ''}`
     const latDim = roleMapping.lat
     const lonDim = roleMapping.lon
     if (
@@ -88,20 +87,9 @@ export function WorkspaceAnalysisView({
       const values = dim0 === latDim
         ? numeric
         : transposeMatrix(numeric, lat.length, lon.length)
-      return {
-        hasData,
-        option: buildSpatialFieldOption({
-          lat,
-          lon,
-          values,
-          title,
-          subtitle,
-          units: response.units,
-        }),
-      }
+      return { field: { lat, lon, values, units: response.units } }
     }
     return {
-      hasData,
       option: buildMatrixFieldOption({
         xValues: getVariableCoordinate(response, dim1),
         yValues: getVariableCoordinate(response, dim0),
@@ -109,7 +97,6 @@ export function WorkspaceAnalysisView({
         xName: dim1,
         yName: dim0,
         title,
-        subtitle,
         units: response.units,
       }),
     }
@@ -118,40 +105,28 @@ export function WorkspaceAnalysisView({
   if (!dataset) {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="请先选择数据集"
-          description="载入数据集并选择二维变量后，分析视图可绘制空间场与平均序列。"
-        />
+        <EmptyState title="请先选择数据集" />
       </div>
     )
   }
   if (!selectedVariable || !branch) {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="请先选择数据变量"
-          description="在左侧“变量选择”中选择要分析的数据变量。"
-        />
+        <EmptyState title="请先选择数据变量" />
       </div>
     )
   }
   if (branch.kind === 'series') {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="一维变量请在图表视图查看序列"
-          description="一维变量不提供二维空间场；请切换到“图表视图”。"
-        />
+        <EmptyState title="一维变量请在图表视图查看序列" />
       </div>
     )
   }
   if (branch.kind === 'spatial-3d') {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="三维变量请使用地图视图或图表视图"
-          description="地图视图显示气候态空间场，图表视图显示空间平均序列。"
-        />
+        <EmptyState title="三维变量请使用地图视图或图表视图" />
       </div>
     )
   }
@@ -194,7 +169,6 @@ export function WorkspaceAnalysisView({
   }))
   const averageResponse = averageQuery.data
   const averageDimension = averageResponse?.dims[0]
-  const averageTitle = averageResponse?.long_name || selectedVariable.name
 
   return (
     <section className={styles.chartPanel} aria-label="二维空间场与平均序列">
@@ -211,34 +185,25 @@ export function WorkspaceAnalysisView({
           <ResultHeader
             title={fieldQuery.data.long_name || selectedVariable.name}
             meta={`二维空间场 · 形状 ${fieldQuery.data.shape.join(' × ')}${fieldQuery.data.units ? ` · 单位 ${fieldQuery.data.units}` : ''}`}
-            badges={[fieldQuery.data.cache_hit ? '缓存命中' : '实时切片']}
           />
-          {fieldChart.hasData && fieldChart.option ? (
+          {fieldChart.field ? (
+            <ContourMap field={fieldChart.field} label="二维空间场等值图" />
+          ) : fieldChart.option ? (
             <EChartBox
               option={fieldChart.option}
               height={370}
               ariaLabel="二维空间场 ECharts 图"
             />
           ) : (
-            <EmptyState
-              title="没有可绘制的数值"
-              description="当前切片内没有有限数值，请调整时间或空间范围。"
-            />
+            <EmptyState title="没有可绘制的数值" />
           )}
         </>
       ) : (
-        <EmptyState
-          title="尚未得到空间场结果"
-          description="请调整左侧参数或点击“重试”。"
-        />
+        <EmptyState title="尚未得到空间场结果" />
       )}
 
       <div className={styles.averageSection}>
         <h3 className={styles.averageTitle}>平均序列</h3>
-        <p className={styles.averageHint}>
-          选择需要求平均的维度（可多选），调用 variable-data(reduce_dims)
-          绘制一维平均序列；空间范围使用左侧“空间范围”设置。
-        </p>
         <div className={styles.averageControls}>
           <Select
             className={styles.averageSelect}
@@ -272,19 +237,13 @@ export function WorkspaceAnalysisView({
           ) : averageResponse ? (
             averageDimension ? (
               <div className={styles.averageResult}>
-                <ResultHeader
-                  title={`${averageTitle} · 平均序列`}
-                  meta={`对 ${submittedDims.join('、')} 求平均${averageResponse.units ? ` · 单位 ${averageResponse.units}` : ''}`}
-                  badges={[averageResponse.cache_hit ? '缓存命中' : '新计算']}
-                />
+                <p className={styles.resultMeta}>对 {submittedDims.join('、')} 求平均</p>
                 <EChartBox
                   option={buildLineOption({
                     xValues: getVariableCoordinate(averageResponse, averageDimension),
                     yValues: asNumericVector(averageResponse.values),
                     xName: dimensionLabel(roleMapping, averageDimension),
                     seriesName: selectedVariable.name,
-                    title: `${averageTitle} · 平均序列`,
-                    subtitle: `对 ${submittedDims.join('、')} 求平均${averageResponse.units ? ` · 单位: ${averageResponse.units}` : ''}`,
                     units: averageResponse.units,
                   })}
                   height={330}
@@ -295,12 +254,7 @@ export function WorkspaceAnalysisView({
               <div className={styles.averageScalar} role="status">
                 <span className={styles.resultMeta}>平均结果</span>
                 <strong>
-                  {formatNumberValue(
-                    typeof averageResponse.values === 'number'
-                      ? averageResponse.values
-                      : null,
-                    4,
-                  )}
+                  {formatNumberValue(averageResponse.values)}
                   {averageResponse.units
                     ? ` ${averageResponse.units}`
                     : ''}
@@ -308,10 +262,7 @@ export function WorkspaceAnalysisView({
               </div>
             )
           ) : (
-            <EmptyState
-              title="尚未得到平均序列"
-              description="请调整平均维度后重试。"
-            />
+            <EmptyState title="尚未得到平均序列" />
           )
         ) : null}
       </div>

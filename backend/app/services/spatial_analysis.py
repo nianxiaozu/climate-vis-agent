@@ -128,7 +128,7 @@ def get_regional_mean(
             if "overall_mean" not in metadata:
                 raise DatasetNodeReadError(cache.path("regional_mean"))
             overall = metadata["overall_mean"]
-            # v1 同时展示气候态缓存状态，命中序列时只检查文件是否存在。
+            # 同时展示气候态缓存状态，命中序列时只检查文件是否存在。
             climate_hit = cache.exists("climatology")
         else:
             field, climate_hit = _get_climatology(selected, cache)

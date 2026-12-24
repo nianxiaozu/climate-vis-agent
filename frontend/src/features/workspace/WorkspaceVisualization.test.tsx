@@ -276,7 +276,7 @@ describe('workspace ECharts views with real API requests', () => {
     await user.click(climatologyItem)
 
     expect(
-      await screen.findByRole('img', { name: '气候态空间场 ECharts 图' }),
+      await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '地图视图' })).toHaveAttribute(
       'aria-selected',
@@ -296,13 +296,11 @@ describe('workspace ECharts views with real API requests', () => {
       },
       expect.any(AbortSignal),
     )
-    const fieldOption = chartMocks.chart.setOption.mock.calls.at(-1)?.[0] as {
-      series: Array<{ type: string; data: unknown }>
-      visualMap: { min: number; max: number }
-    }
-    expect(fieldOption.series[0].type).toBe('scatter')
-    expect(fieldOption.visualMap.min).toBe(1)
-    expect(fieldOption.visualMap.max).toBe(4)
+    const map = screen.getByRole('img', { name: '气候态空间场等值图' })
+    expect(map.querySelector('canvas')).toBeInTheDocument()
+    expect(map.querySelector('svg path')).toBeInTheDocument()
+    expect(within(map).getByLabelText('色标')).toHaveTextContent('1')
+    expect(within(map).getByLabelText('色标')).toHaveTextContent('4')
 
     const startInput = screen.getByLabelText('时间范围起始')
     const endInput = screen.getByLabelText('时间范围结束')
@@ -363,13 +361,13 @@ describe('workspace ECharts views with real API requests', () => {
     expect(await screen.findByText('范围参数无效。')).toBeInTheDocument()
     expect(screen.getByText('INVALID_RANGE')).toBeInTheDocument()
     expect(
-      screen.queryByRole('img', { name: '气候态空间场 ECharts 图' }),
+      screen.queryByRole('img', { name: '气候态空间场等值图' }),
     ).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '重试' }))
 
     expect(
-      await screen.findByRole('img', { name: '气候态空间场 ECharts 图' }),
+      await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
     expect(mocks.getClimatology).toHaveBeenCalledTimes(2)
   })
@@ -423,7 +421,7 @@ describe('workspace ECharts views with real API requests', () => {
     await user.click(screen.getByRole('tab', { name: '分析视图' }))
 
     expect(
-      await screen.findByRole('img', { name: '二维空间场 ECharts 图' }),
+      await screen.findByRole('img', { name: '二维空间场等值图' }),
     ).toBeInTheDocument()
     expect(mocks.getVariableData).toHaveBeenCalledWith(
       DATASET_ID,
@@ -433,16 +431,11 @@ describe('workspace ECharts views with real API requests', () => {
       },
       expect.any(AbortSignal),
     )
-    const fieldOption = chartMocks.chart.setOption.mock.calls.at(-1)?.[0] as {
-      series: Array<{ type: string; data: unknown }>
-    }
-    expect(fieldOption.series[0].type).toBe('scatter')
-    expect(fieldOption.series[0].data).toEqual([
-      [100, 10, 1],
-      [110, 10, 2],
-      [100, 20, 3],
-      [110, 20, 4],
-    ])
+    const map = screen.getByRole('img', { name: '二维空间场等值图' })
+    expect(map.querySelector('canvas')).toBeInTheDocument()
+    expect(map.querySelector('svg path')).toBeInTheDocument()
+    expect(within(map).getByLabelText('色标')).toHaveTextContent('1')
+    expect(within(map).getByLabelText('色标')).toHaveTextContent('4')
 
     const averageSelect = screen.getByRole('combobox', {
       name: '平均维度选择',
@@ -519,7 +512,7 @@ describe('workspace ECharts views with real API requests', () => {
     await chooseRole('lon', 'c')
 
     expect(
-      await screen.findByRole('img', { name: '气候态空间场 ECharts 图' }),
+      await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
     expect(mocks.getClimatology).toHaveBeenCalledWith(
       DATASET_ID,

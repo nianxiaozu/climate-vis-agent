@@ -1,0 +1,105 @@
+.figure {
+  margin: 12px 30px 0 54px;
+  color: var(--color-text-primary);
+  font: 12px/1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.frame {
+  position: relative;
+  margin: 0 auto;
+  outline: 1px solid #32333a;
+}
+
+.frame canvas,
+.frame svg,
+.tracker {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.frame svg {
+  overflow: hidden;
+}
+
+.tracker {
+  cursor: crosshair;
+}
+
+.lon, .lat, .level {
+  position: absolute;
+  white-space: nowrap;
+}
+
+.lon {
+  top: calc(100% + 7px);
+  transform: translateX(-50%);
+}
+
+.lat {
+  right: calc(100% + 8px);
+  transform: translateY(50%);
+}
+
+.lon::before, .lat::before, .level::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 2px);
+  height: 5px;
+  width: 1px;
+  background: #32333a;
+}
+
+.lat::before {
+  left: calc(100% + 3px);
+  bottom: 50%;
+  width: 5px;
+  height: 1px;
+}
+
+.tooltip {
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  padding: 7px 10px;
+  background: rgb(255 255 255 / 96%);
+  border: 1px solid #d9dce5;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  border-radius: 4px;
+  width: max-content;
+  max-width: 190px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.scale {
+  position: relative;
+  width: min(78%, 560px);
+  margin: 44px auto 26px;
+}
+
+.bands {
+  display: flex;
+  height: 14px;
+  outline: 1px solid #32333a;
+}
+
+.bands span {
+  flex: 1;
+}
+
+.level {
+  top: 21px;
+  transform: translateX(-50%);
+  font-size: 11px;
+}
+
+@media (max-width: 600px) {
+  .figure {
+    margin-inline: 40px 16px;
+    font-size: 10px;
+  }
+}

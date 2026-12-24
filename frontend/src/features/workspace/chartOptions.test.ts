@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest'
 import {
   buildLineOption,
   buildMatrixFieldOption,
-  buildSpatialFieldOption,
   countFiniteMatrixValues,
   formatNumberValue,
   isGregorianIsoDate,
@@ -21,17 +20,20 @@ describe('chart options', () => {
   it('formats numbers and null safely', () => {
     expect(formatNumberValue(12)).toBe('12')
     expect(formatNumberValue(1.23456, 2)).toBe('1.23')
+    expect(formatNumberValue(0)).toBe('0')
+    expect(formatNumberValue(1.0245e-8)).toBe('1.0245e-8')
+    expect(formatNumberValue(1.01e-8, 5)).toBe('1.01e-8')
+    expect(formatNumberValue(1e-8)).toBe('1e-8')
+    expect(formatNumberValue(-7.55e-11, 2)).toBe('-7.55e-11')
     expect(formatNumberValue(null)).toBe('—')
   })
 
-  it('builds a numeric line option with units, title and data pairs', () => {
+  it('builds a numeric line option with units and data pairs, leaving the title to the header', () => {
     const option = buildLineOption({
       xValues: [2000, 2001, 2002],
       yValues: [1, null, 3],
       xName: 'year (time)',
       seriesName: 'temperature',
-      title: 'Near-surface temperature',
-      subtitle: '变量序列 · 单位: K',
       units: 'K',
     })
     const series = (option.series as Array<Record<string, unknown>>)[0]
@@ -39,9 +41,7 @@ describe('chart options', () => {
     const yAxis = option.yAxis as Record<string, unknown>
 
     expect(option.animation).toBe(false)
-    expect((option.title as Record<string, unknown>).text).toBe(
-      'Near-surface temperature',
-    )
+    expect(option.title).toBeUndefined()
     expect(xAxis.type).toBe('value')
     expect(xAxis.name).toBe('year (time)')
     expect(yAxis.name).toBe('temperature (K)')
@@ -59,7 +59,6 @@ describe('chart options', () => {
       yValues: [1, 2],
       xName: 'time',
       seriesName: 'tas',
-      title: 'tas',
     })
     expect((iso.xAxis as Record<string, unknown>).type).toBe('time')
 
@@ -68,43 +67,12 @@ describe('chart options', () => {
       yValues: [1, 2],
       xName: 'time',
       seriesName: 'tas',
-      title: 'tas',
     })
     expect((category.xAxis as Record<string, unknown>).type).toBe('category')
     expect((category.xAxis as Record<string, unknown>).data).toEqual([
       '2001-02-29',
       '2002-01-01',
     ])
-  })
-
-  it('builds a lon/lat scatter field with continuous visualMap and skips null values', () => {
-    const option = buildSpatialFieldOption({
-      lon: [100, 110],
-      lat: [10, 20],
-      values: [
-        [1, null],
-        [3, 4],
-      ],
-      title: '气候态温度',
-      subtitle: '气候态空间场 · 单位: K',
-      units: 'K',
-    })
-    const series = (option.series as Array<Record<string, unknown>>)[0]
-    const visualMap = option.visualMap as Record<string, unknown>
-    const tooltip = option.tooltip as {
-      formatter: (params: unknown) => string
-    }
-
-    expect(series.type).toBe('scatter')
-    expect(series.data).toEqual([
-      [100, 10, 1],
-      [100, 20, 3],
-      [110, 20, 4],
-    ])
-    expect(visualMap.min).toBe(1)
-    expect(visualMap.max).toBe(4)
-    expect(tooltip.formatter({ value: [100, 20, 3] })).toContain('3 K')
-    expect((option.title as Record<string, unknown>).text).toBe('气候态温度')
   })
 
   it('builds a categorical heatmap for generic 2D variables', () => {
@@ -118,7 +86,6 @@ describe('chart options', () => {
       xName: 'year',
       yName: 'latitude',
       title: '二维场',
-      subtitle: '二维空间场',
       units: 'K',
     })
     const series = (option.series as Array<Record<string, unknown>>)[0]

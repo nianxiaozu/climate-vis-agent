@@ -36,30 +36,21 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
   if (!dataset) {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="请先选择数据集"
-          description="载入数据集并选择变量后，图表视图使用真实后端结果显示 ECharts 折线图。"
-        />
+        <EmptyState title="请先选择数据集" />
       </div>
     )
   }
   if (!selectedVariable || !branch) {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="请先选择数据变量"
-          description="在左侧“变量选择”中选择要分析的数据变量。"
-        />
+        <EmptyState title="请先选择数据变量" />
       </div>
     )
   }
   if (branch.kind === 'field-2d') {
     return (
       <div className={styles.reservedView}>
-        <EmptyState
-          title="二维变量请在分析视图查看"
-          description="二维变量的空间场与“平均序列”都在“分析视图”中生成。"
-        />
+        <EmptyState title="二维变量请在分析视图查看" />
       </div>
     )
   }
@@ -119,10 +110,7 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
     if (!query.data) {
       return (
         <section className={styles.chartPanel}>
-          <EmptyState
-            title="尚未得到序列结果"
-            description="请调整左侧参数或点击“重试”。"
-          />
+          <EmptyState title="尚未得到序列结果" />
         </section>
       )
     }
@@ -134,16 +122,13 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
       yValues: asNumericVector(response.values),
       xName: dimensionLabel(roleMapping, xDim),
       seriesName: selectedVariable.name,
-      title,
-      subtitle: `变量序列${response.units ? ` · 单位: ${response.units}` : ''}`,
       units: response.units,
     })
     return (
       <section className={styles.chartPanel} aria-label="变量序列图表">
         <ResultHeader
           title={title}
-          meta={`${selectedVariable.name}${response.units ? ` · 单位 ${response.units}` : ''} · 形状 ${response.shape.join(' × ') || '标量'}`}
-          badges={[response.cache_hit ? '缓存命中' : '实时切片']}
+          meta={`形状 ${response.shape.join(' × ') || '标量'}${response.units ? ` · 单位 ${response.units}` : ''}`}
         />
         <EChartBox
           option={option}
@@ -176,10 +161,7 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
   if (!query.data) {
     return (
       <section className={styles.chartPanel}>
-        <EmptyState
-          title="尚未得到区域平均结果"
-          description="请调整左侧参数或点击“重试”。"
-        />
+        <EmptyState title="尚未得到区域平均结果" />
       </section>
     )
   }
@@ -191,19 +173,13 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
     yValues: response.values,
     xName: 'time',
     seriesName: selectedVariable.name,
-    title,
-    subtitle: `气候态空间平均序列 · 整体均值 ${formatNumberValue(response.overall_mean, 2)}${unitsText}`,
     units: response.units,
   })
   return (
     <section className={styles.chartPanel} aria-label="区域平均序列图表">
       <ResultHeader
         title={title}
-        meta={`气候态空间平均序列 · 整体均值 ${formatNumberValue(response.overall_mean, 2)}${unitsText} · ${response.time.length} 个时间步`}
-        badges={[
-          response.cache_hit ? '结果缓存命中' : '新计算',
-          response.climatology_cache_hit ? '气候态缓存命中' : '气候态新计算',
-        ]}
+        meta={`区域平均 · 整体均值 ${formatNumberValue(response.overall_mean)}${unitsText} · ${response.time.length} 个时间步`}
       />
       <EChartBox
         option={option}

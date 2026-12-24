@@ -11,16 +11,12 @@ import xarray as xr
 from app.processing.selection import ResolvedSelection
 from app.services.nodes import DatasetNodeReadError, open_node, write_node
 
-# v1 将 datetime64 截到微秒，不可复用。
-CACHE_SCHEMA = 2
-
 
 class DerivedCache:
     def __init__(self, node_dir: Path, selection: ResolvedSelection) -> None:
         self.directory = node_dir / "derived"
         self.variable = selection.variable
         self.parameters = {
-            "schema_version": CACHE_SCHEMA,
             "variable": self.variable,
             "dimensions": selection.dimensions,
             "time_range": selection.ranges.get("time"),

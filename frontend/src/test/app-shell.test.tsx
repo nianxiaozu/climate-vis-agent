@@ -197,8 +197,8 @@ describe('Application shell', () => {
 
     expect((await screen.findAllByText('请先选择数据集')).length).toBeGreaterThan(0)
     expect(
-      screen.getByText(/使用真实后端结果显示 ECharts 折线图/),
-    ).toBeInTheDocument()
+      screen.queryByText(/使用真实后端结果显示 ECharts 折线图/),
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('img', { name: /ECharts/ }),
     ).not.toBeInTheDocument()
@@ -260,6 +260,36 @@ describe('Application shell', () => {
     expect(
       screen.queryByRole('button', { name: '下载原文件' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('shows xarray rows and fetches coordinate samples only when requested', async () => {
+    const user = userEvent.setup()
+    const dataset = { dataset_id: DATASET_ID, filename: METADATA.filename }
+    mocks.getDatasetList.mockResolvedValue([dataset])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    mocks.getVariableData.mockResolvedValue({
+      coordinates: { time: [0, 1] },
+      values: [1, 2],
+    })
+    renderAt()
+    await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
+    expect(await screen.findByText('xarray.Dataset')).toBeInTheDocument()
+    expect(screen.getByText(/Coordinates/)).toBeInTheDocument()
+    expect(screen.getByText(/Data variables/)).toBeInTheDocument()
+    expect(screen.getByText('Demo')).toBeInTheDocument()
+    expect(mocks.getVariableData).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'temperature 属性与大小' }))
+    expect(screen.getByText('[4 values with dtype=float32]')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'time 查看坐标值' }))
+    expect(await screen.findByText('0 1')).toBeInTheDocument()
+    expect(mocks.getVariableData).toHaveBeenCalledWith(
+      DATASET_ID,
+      { variable: 'temperature', dimensions: {}, reduce_dims: ['lat'] },
+      expect.any(AbortSignal),
+    )
+    await user.click(screen.getByRole('button', { name: 'time 收起坐标值' }))
+    expect(screen.queryByText('0 1')).not.toBeInTheDocument()
   })
 
   it('opens a searchable existing-dataset picker from 更换文件 and loads the chosen dataset', async () => {

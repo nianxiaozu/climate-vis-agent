@@ -44,27 +44,14 @@ export function RequestError({
 export function ResultHeader({
   title,
   meta,
-  badges,
 }: {
   title: string
   meta: string
-  badges?: string[]
 }) {
   return (
-    <div className={styles.resultHeader}>
-      <div className={styles.resultTitleCopy}>
-        <h3 className={styles.resultTitle}>{title}</h3>
-        <p className={styles.resultMeta}>{meta}</p>
-      </div>
-      {badges && badges.length > 0 ? (
-        <div className={styles.resultBadges}>
-          {badges.map((badge) => (
-            <span className={styles.resultBadge} key={badge}>
-              {badge}
-            </span>
-          ))}
-        </div>
-      ) : null}
-    </div>
+    <header>
+      <h3 className={styles.resultTitle}>{title}</h3>
+      <p className={styles.resultMeta}>{meta}</p>
+    </header>
   )
 }

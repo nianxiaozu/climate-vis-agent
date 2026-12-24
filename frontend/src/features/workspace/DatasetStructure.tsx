@@ -1,239 +1,157 @@
-import { Empty, Table, Tabs } from 'antd'
-import type { TableProps } from 'antd'
+import { DatabaseOutlined, FileTextOutlined, LoadingOutlined } from '@ant-design/icons'
+import { useState } from 'react'
 
-import type {
-  DatasetMetadata,
-  JsonValue,
-  VariableMetadata,
-} from '../../api/types'
+import { getVariableData } from '../../api/client'
+import type { DatasetMetadata, JsonValue, VariableMetadata } from '../../api/types'
+import { useAbortableQuery } from './useAbortableQuery'
 import styles from './workspace.module.css'
 
-function formatShape(shape: number[]): string {
-  return shape.length > 0 ? shape.join(' × ') : '标量'
+function formatValue(value: JsonValue): string {
+  return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
-function AttributeValue({ value }: { value: JsonValue }) {
-  if (value === null) {
-    return <span className={styles.attributeNull}>null</span>
-  }
-  if (typeof value === 'string') {
-    return <span>{value}</span>
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return <code className={styles.attributeScalar}>{String(value)}</code>
-  }
-  return (
-    <pre className={styles.attributeComplex}>
-      {JSON.stringify(value, null, 2)}
-    </pre>
-  )
-}
-
-function AttributesBlock({
-  attributes,
-  emptyText,
-}: {
-  attributes: Record<string, JsonValue>
-  emptyText: string
-}) {
-  const entries = Object.entries(attributes)
-  if (entries.length === 0) {
-    return <p className={styles.mutedText}>{emptyText}</p>
-  }
-
+function Attributes({ items }: { items: Record<string, JsonValue> }) {
   return (
     <dl className={styles.attributeList}>
-      {entries.map(([key, value]) => (
-        <div className={styles.attributeRow} key={key}>
-          <dt className={styles.attributeKey}>{key}</dt>
-          <dd className={styles.attributeValue}>
-            <AttributeValue value={value} />
-          </dd>
+      {Object.entries(items).map(([key, value]) => (
+        <div key={key}>
+          <dt>{key}</dt>
+          <dd>{formatValue(value)}</dd>
         </div>
       ))}
     </dl>
   )
 }
 
-const variableColumns: TableProps<VariableMetadata>['columns'] = [
-  {
-    title: '名称',
-    dataIndex: 'name',
-    key: 'name',
-    width: 190,
-    render: (name: string) => (
-      <span className={styles.variableName}>{name}</span>
-    ),
-  },
-  {
-    title: '数据类型',
-    dataIndex: 'dtype',
-    key: 'dtype',
-    width: 130,
-    render: (dtype: string) => (
-      <code className={styles.dtypeValue}>{dtype}</code>
-    ),
-  },
-  {
-    title: '维度',
-    dataIndex: 'dimensions',
-    key: 'dimensions',
-    render: (dimensions: string[]) =>
-      dimensions.length > 0 ? (
-        <span className={styles.dimensionTags}>
-          {dimensions.map((dimension) => (
-            <span className={styles.dimensionTag} key={dimension}>
-              {dimension}
-            </span>
-          ))}
-        </span>
-      ) : (
-        <span className={styles.mutedText}>标量</span>
-      ),
-  },
-  {
-    title: '形状',
-    dataIndex: 'shape',
-    key: 'shape',
-    width: 130,
-    render: (shape: number[]) => (
-      <code className={styles.shapeValue}>{formatShape(shape)}</code>
-    ),
-  },
-  {
-    title: '属性',
-    key: 'attributes',
-    width: 80,
-    render: (_, record) => (
-      <span className={styles.attributeCount}>
-        {Object.keys(record.attributes).length} 项
-      </span>
-    ),
-  },
-]
+function sizeOf(variable: VariableMetadata) {
+  return variable.shape.reduce((total, n) => total * n, 1)
+}
 
-function VariableTable({
-  rows,
-  emptyText,
+function preview(values: JsonValue[]) {
+  const n = typeof values[0] === 'string' ? 1 : 3
+  const sample = values.length > 2 * n
+    ? [...values.slice(0, n), '…', ...values.slice(-n)]
+    : values
+  return sample.map((value) => formatValue(value).replace(/[T ]00:00:00(\.0+)?$/, '')).join(' ')
+}
+
+// 元数据没有坐标数组。只在点击时读取含该轴的最小变量，其他轴先在服务端归约。
+function coordinateRequest(axis: VariableMetadata, variables: VariableMetadata[]) {
+  if (axis.dimensions.length !== 1 || axis.dimensions[0] !== axis.name) return null
+  const source = variables
+    .filter((v) => v.dimensions.includes(axis.name) &&
+      (v.dimensions.length === 1 || /^(u?int|float)/.test(v.dtype)))
+    .sort((a, b) => sizeOf(a) - sizeOf(b))[0]
+  if (!source) return null
+  return {
+    variable: source.name,
+    dimensions: {},
+    reduce_dims: source.dimensions.filter((dim) => dim !== axis.name),
+  }
+}
+
+function ArrayRow({
+  item, datasetId, coordinatesOf,
 }: {
-  rows: VariableMetadata[]
-  emptyText: string
+  item: VariableMetadata
+  datasetId: string
+  coordinatesOf?: VariableMetadata[]
 }) {
+  const [expanded, setExpanded] = useState(false)
+  const [request, setRequest] = useState<ReturnType<typeof coordinateRequest>>(null)
+  const query = useAbortableQuery(datasetId, request, getVariableData)
+  const { name, dimensions, dtype, attributes } = item
+  const values = query.data?.coordinates[name]
+  const actualRange = attributes.actual_range
+  const unit = typeof attributes.units === 'string' ? attributes.units : ''
+  const longName = typeof attributes.long_name === 'string' ? attributes.long_name : ''
+  const description = coordinatesOf && Array.isArray(actualRange)
+    ? actualRange.map(formatValue).join(' … ')
+    : longName
+  const summary = values ? preview(values) : [description, unit].filter(Boolean).join(' · ')
+  const source = coordinatesOf && coordinateRequest(item, coordinatesOf)
+  const count = `[${sizeOf(item)} values with dtype=${dtype}]`
+  const action = values ? '收起坐标值' : query.error ? '重试读取坐标值' : '查看坐标值'
+
   return (
-    <Table<VariableMetadata>
-      className={styles.structureTable}
-      columns={variableColumns}
-      dataSource={rows}
-      rowKey="name"
-      pagination={false}
-      size="small"
-      scroll={{ x: 620 }}
-      locale={{ emptyText: <span className={styles.mutedText}>{emptyText}</span> }}
-      expandable={{
-        rowExpandable: (record) =>
-          Object.keys(record.attributes).length > 0,
-        expandedRowRender: (record) => (
-          <div className={styles.expandedAttributes}>
-            <AttributesBlock
-              attributes={record.attributes}
-              emptyText="没有属性"
-            />
-          </div>
-        ),
-      }}
-    />
+    <div className={styles.arrayRow}>
+      <div className={styles.arrayLine}>
+        <strong title={name}>{name}</strong>
+        <span>({dimensions.join(', ')})</span>
+        <code>{dtype}</code>
+        <span className={styles.arrayPreview} title={summary} data-sampled={Boolean(values)}>
+          {query.error ? <span role="alert">{query.error.message}</span> : summary || (!expanded && count)}
+        </span>
+        <div className={styles.rowActions}>
+          <button
+            type="button"
+            title="查看属性与大小"
+            aria-label={`${name} 属性与大小`}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <FileTextOutlined />
+          </button>
+          {source && (
+            <button
+              type="button"
+              title={action}
+              aria-label={`${name} ${action}`}
+              aria-pressed={Boolean(values)}
+              disabled={query.loading}
+              onClick={() => setRequest(values ? null : source)}
+            >
+              {query.loading ? <LoadingOutlined /> : <DatabaseOutlined />}
+            </button>
+          )}
+        </div>
+      </div>
+      {expanded && (
+        <div className={styles.arrayDetails}>
+          <code>{count}</code>
+          <Attributes items={attributes} />
+        </div>
+      )}
+    </div>
   )
 }
 
 export function DatasetStructure({
-  metadata,
+  metadata, datasetId,
 }: {
   metadata: DatasetMetadata
+  datasetId: string
 }) {
-  const dimensionEntries = Object.entries(metadata.dimensions)
-  const stats = [
-    { label: '维度', value: dimensionEntries.length },
-    { label: '数据变量', value: metadata.variables.length },
-    { label: '坐标', value: metadata.coordinates.length },
-    { label: '全局属性', value: Object.keys(metadata.attributes).length },
+  const { dimensions, variables, coordinates, attributes } = metadata
+  const names = [...new Set([...variables.flatMap((v) => v.dimensions), ...Object.keys(dimensions)])]
+  const groups = [
+    { label: 'Coordinates', rows: coordinates, sources: variables },
+    { label: 'Data variables', rows: variables, sources: undefined },
   ]
-
   return (
-    <div className={styles.structureBody}>
-      <div className={styles.statsRow} aria-label="数据集统计">
-        {stats.map((stat) => (
-          <div className={styles.statItem} key={stat.label}>
-            <span className={styles.statValue}>{stat.value}</span>
-            <span className={styles.statLabel}>{stat.label}</span>
-          </div>
-        ))}
+    <section className={styles.notebook} aria-label="数据集结构">
+      <div className={styles.datasetSignature}>
+        <span>xarray.Dataset</span>
+        <span>
+          ({names.map((name, i) => (
+            <span key={name}>{i > 0 && ', '}<b>{name}</b>: {dimensions[name]}</span>
+          ))})
+        </span>
       </div>
-
-      <section className={styles.dimensionSection} aria-labelledby="dimensions-title">
-        <div className={styles.sectionHeading}>
-          <h3 id="dimensions-title">维度大小</h3>
-          <span className={styles.sectionCount}>
-            {dimensionEntries.length} 项
-          </span>
-        </div>
-        {dimensionEntries.length > 0 ? (
-          <div className={styles.dimensionList}>
-            {dimensionEntries.map(([name, size]) => (
-              <span className={styles.dimensionChip} key={name}>
-                <span className={styles.dimensionName}>{name}</span>
-                <span className={styles.dimensionSize}>
-                  {size.toLocaleString()}
-                </span>
-              </span>
+      {groups.map(({ label, rows, sources }) => (
+        <details key={label} open={rows.length > 0}>
+          <summary>{label} <small>({rows.length})</small></summary>
+          <div>
+            {rows.map((item) => (
+              <ArrayRow key={item.name} item={item} datasetId={datasetId} coordinatesOf={sources} />
             ))}
           </div>
-        ) : (
-          <p className={styles.mutedText}>没有维度信息</p>
-        )}
-      </section>
-
-      <Tabs
-        className={styles.structureTabs}
-        defaultActiveKey="variables"
-        items={[
-          {
-            key: 'variables',
-            label: `数据变量 ${metadata.variables.length}`,
-            children: (
-              <VariableTable
-                rows={metadata.variables}
-                emptyText="该数据集没有数据变量"
-              />
-            ),
-          },
-          {
-            key: 'coordinates',
-            label: `坐标 ${metadata.coordinates.length}`,
-            children: (
-              <VariableTable
-                rows={metadata.coordinates}
-                emptyText="该数据集没有坐标"
-              />
-            ),
-          },
-          {
-            key: 'attributes',
-            label: `全局属性 ${Object.keys(metadata.attributes).length}`,
-            children: (
-              <AttributesBlock
-                attributes={metadata.attributes}
-                emptyText="该数据集没有全局属性"
-              />
-            ),
-          },
-        ]}
-      />
-      {metadata.variables.length === 0 && metadata.coordinates.length === 0 ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="该数据集没有可显示的变量或坐标"
-        />
-      ) : null}
-    </div>
+        </details>
+      ))}
+      <details open={Object.keys(attributes).length > 0}>
+        <summary>Attributes <small>({Object.keys(attributes).length})</small></summary>
+        <Attributes items={attributes} />
+      </details>
+    </section>
   )
 }
