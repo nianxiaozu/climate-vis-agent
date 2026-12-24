@@ -29,6 +29,7 @@
 | D-023 | 已由 D-024 调整实现 | 单变量计算 API 采用显式 `Selection`（角色键 time/lat/lon → 实际维度名）与统一 `variable-data`/`climatology`/`regional-mean`；处理函数按真实坐标类型校验闭区间、不做面积加权；派生结果最初写入根 DataNode 的 `derived` 子节点（独立 zarr + metadata，不重写 dataset.zarr；随后按 D-024 改为独立派生结果 DataNode 目录） | 后端不硬编码实际维度名、不重写原始 DataNode 懒加载数据集；缓存键由变量、规范化维度映射、规范边界哈希（变量切片含 reduce_dims），避免换变量/换范围命中旧结果；用 `DatasetStore._build_lock` 串行化加载、计算与写入。已用真实合成 NetCDF 与并发/完整性测试验证。 | 用户 2026-12-23 任务与实现；STATE S-003 / E-007 |
 | D-024 | 已确认       | 按用户复核意见精简实现；派生缓存采用“原始数据 DataNode + 独立派生结果 DataNode”：`output/{dataset_id}/derived/{operation}_{cache_key}/metadata.json + result.zarr`；计算函数用 xarray `.sel`/`.mean`/`.to_zarr`/`open_zarr`，service 用 `ecl.DataNode.to_zarr`/`ecl.open_datanode` | 删除自制 `DerivedCache`（233 行）与 1180 行原始 `spatial.py`，核心三文件 1866→782 行；不修改原始根 metadata.json/dataset.zarr，派生 metadata 保存 provenance（method/time_count/overall_mean 等），支持未来多数组结果（如 EOF）与预处理 provenance。 | 用户 2026-12-23 复核指令；STATE S-004 / E-007 |
 | D-025 | 已确认       | `variable-data` 仅当提供非空 `reduce_dims`（产生新的平均结果）时写入/命中派生 DataNode 缓存；纯切片不读写派生缓存且 `cache_hit=false`；范围切片前对参与筛选的坐标维度 `sortby` 升序排序，再 `.sel(slice(start,end))` | 避免把没有新增数据的纯切片结果写入缓存，减少存储与下次等待；同时对降序/无序坐标执行升序排序后稳定选择，输出按升序排列，倒置范围仍返回 `INVALID_RANGE`。 | 用户 2026-12-23 追加指令；STATE S-005 / E-007 |
+| D-026 | 已实施，待验收 | 2026-12-23，B2-01 重构。按数据集协调进程内读写，计算复用一次切片。派生缓存版本 2 保留时间精度。v1 默认保留别名，前端关闭别名。 | 避免纳秒范围错误命中、重复计算及全局串行。保留 D-024/D-025 的原始与派生节点分离和纯切片不缓存。结果上限默认 100 万个值，可调。 | 用户要求按审查建议重构，具体实现取舍见 S-006 / E-008。 |
 
 ## 尚待确认的具体取舍
 

@@ -52,6 +52,7 @@ class AppConfig:
     """项目级总配置入口"""
 
     logging: LoggingConfig
+    max_result_values: int = 1_000_000
     # 当前只配置日志时，允许 LLM 配置缺省，后续接入模型时再填写
     llm: LLMConfig = field(default_factory=LLMConfig)
 

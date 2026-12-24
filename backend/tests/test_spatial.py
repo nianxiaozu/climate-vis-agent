@@ -1,7 +1,6 @@
 """单变量计算 API 与空间处理函数测试（真实合成 NetCDF，不硬编码维度名）。"""
 
 import json
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -12,12 +11,13 @@ import pytest
 import xarray as xr
 from fastapi.testclient import TestClient
 
-from app.api.datasets import get_dataset_store
-from app.main import app
+from app.core.errors import ApiError
+from app.processing.selection import resolve_selection
 from app.processing.spatial import compute_climatology, compute_regional_mean
 from app.schemas.datasets import Selection
 from app.services import spatial_analysis
 from app.services.dataset_store import DatasetStore
+from app.services.derived_cache import DerivedCache
 
 TEMPERATURE_DIMS = {
     "time": "year",
@@ -101,24 +101,6 @@ def sample_netcdf(
     path = tmp_path / "sample_spatial.nc"
     sample_dataset.to_netcdf(path, engine="netcdf4")
     return path
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> DatasetStore:
-    return DatasetStore(
-        update_dir=tmp_path / "data" / "update",
-        output_dir=tmp_path / "data" / "output",
-    )
-
-
-@pytest.fixture
-def client(store: DatasetStore) -> Iterator[TestClient]:
-    app.dependency_overrides[get_dataset_store] = lambda: store
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-    finally:
-        app.dependency_overrides.pop(get_dataset_store, None)
 
 
 @pytest.fixture
@@ -687,9 +669,9 @@ def test_regional_mean_cache_write_handles_irregular_dask_chunks(
     assert first.cache_hit is False
     assert first.climatology_cache_hit is False
     assert first.overall_mean == pytest.approx(float(expected.mean().values))
-    assert (
-        store.output_dir / dataset_id / "derived" / f"regional_mean_{spatial_analysis.build_cache_key(spatial_analysis.resolve_selection(source, selection, required_roles=spatial_analysis.ROLE_KEYS, exact_dims=True))}"
-    ).is_dir()
+    selected = resolve_selection(source, selection, spatial=True)
+    cache = DerivedCache(node_dir, selected)
+    assert cache.path("regional_mean").is_dir()
 
     second = spatial_analysis.get_regional_mean(store, dataset_id, selection)
     assert second.cache_hit is True
@@ -731,11 +713,12 @@ def test_cftime_time_range_works_in_processing() -> None:
         time_range=("2000-01-01", "2001-12-31"),
     )
 
-    climatology = compute_climatology(dataset, selection)
+    selected = resolve_selection(dataset, selection, spatial=True)
+    climatology = compute_climatology(selected)
     expected = dataset["tas"].isel(t=[0, 1]).mean(dim="t", keep_attrs=True)
     xr.testing.assert_allclose(climatology, expected)
 
-    series, overall = compute_regional_mean(dataset, selection)
+    series, overall = compute_regional_mean(selected, climatology)
     expected_series = dataset["tas"].isel(t=[0, 1]).mean(dim=["y", "x"])
     xr.testing.assert_allclose(series, expected_series)
     assert overall == pytest.approx(float(expected_series.mean().values))
@@ -975,9 +958,197 @@ def test_concurrent_identical_climatology_requests_share_cache(
     finally:
         node["dataset"].close()
     entry_dir = (
-        store.output_dir
-        / dataset_id
-        / "derived"
-        / f"climatology_{results[0].cache_key}"
+        store.output_dir / dataset_id / "derived" / f"climatology_{results[0].cache_key}"
     )
     assert (entry_dir / "metadata.json").is_file()
+
+
+def _upload_cube(client, tmp_path, times, values):
+    """用单格点、多个时间步构造最小的真实 NetCDF 文件。"""
+    dataset = xr.Dataset(
+        {"temperature": (tuple(TEMPERATURE_DIMS.values()), np.array(values)[:, None, None])},
+        coords={"year": times, "latitude": [1.0], "longitude": [2.0]},
+    )
+    path = tmp_path / "cube.nc"
+    dataset.to_netcdf(path, engine="netcdf4")
+    response = client.post(
+        "/api/v1/datasets/upload", files={"file": (path.name, path.read_bytes())}
+    )
+    assert response.status_code == 201
+    return response.json()["dataset_id"]
+
+
+def test_nanosecond_ranges_do_not_share_cached_values(client, tmp_path):
+    times = ["2000-01-01T00:00:00.000000001", "2000-01-01T00:00:00.000000002"]
+    dataset_id = _upload_cube(client, tmp_path, np.array(times, dtype="datetime64[ns]"), [1, 2])
+    path = f"/api/v1/datasets/{dataset_id}"
+    keys = set()
+    for expected, timestamp in enumerate(times, 1):
+        payload = _selection(time_range=[timestamp, timestamp])
+        result = client.post(f"{path}/climatology", json=payload).json()
+        assert result["values"] == [[expected]]
+        assert not result["cache_hit"]
+        keys.add(result["cache_key"])
+        assert client.post(f"{path}/climatology", json=payload).json()["cache_hit"]
+    assert len(keys) == 2
+    assert client.post(f"{path}/regional-mean", json=_selection()).json()["time"] == times
+
+
+def test_non_gregorian_range_uses_dataset_calendar(client, tmp_path):
+    dates = [cftime.Datetime360Day(2000, 2, day) for day in [29, 30]]
+    dataset_id = _upload_cube(client, tmp_path, dates, [1, 2])
+    url = f"/api/v1/datasets/{dataset_id}/regional-mean"
+    result = client.post(url, json=_selection(time_range=["2000-02-30"] * 2))
+    assert result.status_code == 200
+    assert result.json()["values"] == [2.0]
+    assert result.json()["time"] == ["2000-02-30T00:00:00"]
+    invalid = client.post(url, json=_selection(time_range=["2000-02-31"] * 2))
+    _assert_error(invalid, code="INVALID_RANGE", field="time_range")
+
+
+def test_string_data_can_be_sliced_but_not_averaged(client, tmp_path):
+    dataset_id = _upload_cube(client, tmp_path, [2000, 2001], ["A", "B"])
+    path = f"/api/v1/datasets/{dataset_id}"
+    response = client.post(f"{path}/variable-data?include_aliases=false", json=_selection())
+    assert response.json()["values"] == [[["A"]], [["B"]]]
+    assert response.json()["coordinates"]["year"] == [2000, 2001]
+    assert "time" not in response.json() and "year" not in response.json()
+    for endpoint in ("climatology", "regional-mean", "variable-data"):
+        payload = _selection()
+        if endpoint == "variable-data":
+            payload["reduce_dims"] = ["year"]
+        result = client.post(f"{path}/{endpoint}", json=payload)
+        _assert_error(result, code="UNSUPPORTED_VARIABLE_TYPE", field="variable")
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        {"time_range": [False, True]},
+        {"spatial_range": {"lat": [False, True]}},
+        {"spatial_range": {"lon": ["100", "110"]}},
+    ],
+)
+def test_range_types_are_checked_before_opening_dataset(client, bounds):
+    response = client.post(
+        f"/api/v1/datasets/{'0' * 32}/variable-data", json=_selection(**bounds)
+    )
+    _assert_error(response, code="VALIDATION_ERROR")
+
+
+def test_result_limit_applies_after_selection_and_reduction(client, uploaded, monkeypatch):
+    from config.app_config import app_config
+
+    dataset_id, _ = uploaded
+    monkeypatch.setattr(app_config, "max_result_values", 3)
+    path = f"/api/v1/datasets/{dataset_id}"
+    for operation, count in [("variable-data", 36), ("climatology", 12)]:
+        response = client.post(f"{path}/{operation}", json=_selection())
+        _assert_error(response, code="RESULT_TOO_LARGE")
+        assert response.json()["error"]["details"]["count"] == count
+    payload = _selection(reduce_dims=["latitude", "longitude"])
+    assert client.post(f"{path}/variable-data", json=payload).json()["shape"] == [3]
+    assert client.post(f"{path}/regional-mean", json=_selection()).status_code == 200
+
+
+def test_cached_series_opens_source_and_series_only(client, uploaded, monkeypatch):
+    dataset_id, _ = uploaded
+    url = f"/api/v1/datasets/{dataset_id}/regional-mean"
+    assert client.post(url, json=_selection()).status_code == 200
+    opened = []
+    original = ecl.open_datanode
+
+    def record_open(path):
+        opened.append(Path(path).name)
+        return original(path)
+
+    monkeypatch.setattr(ecl, "open_datanode", record_open)
+    result = client.post(url, json=_selection()).json()
+    assert result["cache_hit"] and result["climatology_cache_hit"]
+    assert len(opened) == 2
+    assert opened[0] == dataset_id
+    assert opened[1].startswith("regional_mean_")
+
+
+def test_distinct_datasets_can_be_open_at_the_same_time(store, sample_netcdf):
+    from threading import Barrier
+
+    ids = []
+    for _ in range(2):
+        with sample_netcdf.open("rb") as source:
+            item = store.save_upload(source, sample_netcdf.name)
+        ids.append(item.dataset_id)
+
+    both_open = Barrier(2, timeout=5)
+
+    def read(dataset_id):
+        with store.open_dataset(dataset_id) as opened:
+            both_open.wait()
+            return opened.dataset.sizes["year"]
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert list(executor.map(read, ids)) == [3, 3]
+
+
+def test_overall_mean_weights_grid_cells_equally_with_missing_data(client, tmp_path):
+    data = xr.Dataset(
+        {"temperature": (tuple(TEMPERATURE_DIMS.values()), [[[0.0, 10.0]], [[0.0, np.nan]]])},
+        coords={"year": [2000, 2001], "latitude": [1.0], "longitude": [2.0, 3.0]},
+    )
+    path = tmp_path / "missing.nc"
+    data.to_netcdf(path, engine="netcdf4")
+    uploaded = client.post(
+        "/api/v1/datasets/upload", files={"file": (path.name, path.read_bytes())}
+    )
+    url = f"/api/v1/datasets/{uploaded.json()['dataset_id']}/regional-mean"
+    result = client.post(url, json=_selection()).json()
+    assert result["values"] == [5.0, 0.0]
+    assert result["overall_mean"] == 5.0
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        "0001-01-01T00:00:00.000000001",  # 直接用 NumPy 解析会溢出到 1754 年
+        "2000-01-01T00:00:00.0000000001",
+        "today",
+    ],
+)
+def test_reject_lossy_or_relative_dates(bound):
+    dates = np.array(["1000-01-01", "2100-01-01"], dtype="datetime64[s]")
+    dataset = xr.Dataset({"v": ("t", [1, 2])}, coords={"t": dates})
+    request = Selection(variable="v", dimensions={"time": "t"}, time_range=(bound, bound))
+    with pytest.raises(ApiError) as error:
+        resolve_selection(dataset, request)
+    assert error.value.details["reason"] == "invalid_iso_time_string"
+
+
+def test_bce_360day_range_with_utc_offset():
+    dates = [cftime.Datetime360Day(-100, 2, 30), cftime.Datetime360Day(-100, 3, 1)]
+    dataset = xr.Dataset({"v": ("t", [1, 2])}, coords={"t": dates})
+    request = Selection(
+        variable="v",
+        dimensions={"time": "t"},
+        time_range=("-0100-02-30T01:00:00+01:00", "-0100-02-30T12:00:00"),
+    )
+    assert resolve_selection(dataset, request).data.values.tolist() == [1]
+
+
+def test_missing_output_coordinate_is_rejected_before_cache_write(client, tmp_path, store):
+    dataset = xr.Dataset({"v": (("t", "x"), [[1.0, 2.0]])}, coords={"t": [0]})
+    path = tmp_path / "unlabelled.nc"
+    dataset.to_netcdf(path)
+    result = client.post(
+        "/api/v1/datasets/upload", files={"file": (path.name, path.read_bytes())}
+    )
+    dataset_id = result.json()["dataset_id"]
+    url = f"/api/v1/datasets/{dataset_id}/variable-data"
+    response = client.post(url, json={"variable": "v", "reduce_dims": ["t"]})
+    _assert_error(response, code="MISSING_COORDINATE", field="coordinates")
+    assert not (store.output_dir / dataset_id / "derived").exists()
+    # 被降维的轴无需输出坐标，全部降维得到标量。
+    for hit in [False, True]:
+        scalar = client.post(url, json={"variable": "v", "reduce_dims": ["t", "x"]}).json()
+        assert scalar["cache_hit"] is hit
+        assert scalar["dims"] == []
+        assert scalar["values"] == 1.5

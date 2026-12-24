@@ -80,6 +80,25 @@ function triggerBrowserDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
+/** 同一类操作只保留最后一个请求，取消和判断过期共用 AbortSignal。 */
+function useRequestController() {
+  const current = useRef<AbortController | null>(null)
+  useEffect(() => () => current.current?.abort(), [])
+
+  function cancel() {
+    current.current?.abort()
+    current.current = null
+  }
+
+  function start() {
+    cancel()
+    current.current = new AbortController()
+    return current.current.signal
+  }
+
+  return { start, cancel }
+}
+
 export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<DatasetPhase>('idle')
   const [dataset, setDataset] = useState<DatasetItem | null>(null)
@@ -92,54 +111,31 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [isDatasetListLoading, setIsDatasetListLoading] = useState(true)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const requestVersion = useRef(0)
-  const activeController = useRef<AbortController | null>(null)
-  const downloadController = useRef<AbortController | null>(null)
-  const deleteController = useRef<AbortController | null>(null)
-  const listRequestVersion = useRef(0)
-  const listController = useRef<AbortController | null>(null)
+  const reading = useRequestController()
+  const listing = useRequestController()
+  const downloading = useRequestController()
+  const deleting = useRequestController()
 
   useEffect(() => {
     void fetchDatasetList()
-    return () => {
-      requestVersion.current += 1
-      listRequestVersion.current += 1
-      activeController.current?.abort()
-      downloadController.current?.abort()
-      deleteController.current?.abort()
-      listController.current?.abort()
-    }
   }, [])
 
-  async function fetchDatasetList(): Promise<void> {
-    listController.current?.abort()
-    const controller = new AbortController()
-    listController.current = controller
-    const currentListVersion = listRequestVersion.current + 1
-    listRequestVersion.current = currentListVersion
-    setIsDatasetListLoading(true)
-
-    try {
-      const items = await getDatasetList(controller.signal)
-      if (listRequestVersion.current !== currentListVersion) {
-        return
-      }
-      setDatasets(items)
-    } catch (caught) {
-      if (
-        listRequestVersion.current !== currentListVersion ||
-        isAbortError(caught)
-      ) {
-        return
-      }
+  function reportError(signal: AbortSignal, caught: unknown) {
+    if (!signal.aborted && !isAbortError(caught)) {
       setError(toDatasetError(caught))
+    }
+  }
+
+  async function fetchDatasetList(): Promise<void> {
+    const signal = listing.start()
+    setIsDatasetListLoading(true)
+    try {
+      const items = await getDatasetList(signal)
+      if (!signal.aborted) setDatasets(items)
+    } catch (caught) {
+      reportError(signal, caught)
     } finally {
-      if (listRequestVersion.current === currentListVersion) {
-        setIsDatasetListLoading(false)
-        if (listController.current === controller) {
-          listController.current = null
-        }
-      }
+      if (!signal.aborted) setIsDatasetListLoading(false)
     }
   }
 
@@ -148,9 +144,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   }
 
   async function uploadFile(file: File): Promise<void> {
-    if (isDeleting) {
-      return
-    }
+    if (isDeleting) return
     if (!isSupportedNetcdfFile(file)) {
       setError({
         code: 'UNSUPPORTED_FILE_TYPE',
@@ -158,179 +152,70 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
       })
       return
     }
-
-    const currentVersion = requestVersion.current + 1
-    requestVersion.current = currentVersion
-    activeController.current?.abort()
-    downloadController.current?.abort()
-    downloadController.current = null
-    setIsDownloading(false)
-
-    const controller = new AbortController()
-    activeController.current = controller
-    setError(null)
-    setDataset(null)
-    setMetadata(null)
-    setPendingFileName(file.name)
-    setPhase('uploading')
-
-    try {
-      const uploaded = await uploadDataset(file, controller.signal)
-      if (requestVersion.current !== currentVersion) {
-        return
-      }
-      setDataset(uploaded)
-      setPendingFileName(null)
-      setPhase('reading')
-      void fetchDatasetList()
-
-      const result = await getDatasetMetadata(
-        uploaded.dataset_id,
-        controller.signal,
-      )
-      if (requestVersion.current !== currentVersion) {
-        return
-      }
-      setMetadata(result)
-    } catch (caught) {
-      if (
-        requestVersion.current !== currentVersion ||
-        isAbortError(caught)
-      ) {
-        return
-      }
-      setError(toDatasetError(caught))
-      setPendingFileName(null)
-    } finally {
-      if (requestVersion.current === currentVersion) {
-        setPhase('idle')
-        if (activeController.current === controller) {
-          activeController.current = null
-        }
-      }
-    }
+    await loadDataset(file)
   }
 
   async function selectDataset(item: DatasetItem): Promise<void> {
-    if (phase !== 'idle' || isDeleting) {
-      return
-    }
-    if (dataset?.dataset_id === item.dataset_id && metadata) {
-      return
-    }
-
-    const currentVersion = requestVersion.current + 1
-    requestVersion.current = currentVersion
-    activeController.current?.abort()
-    downloadController.current?.abort()
-    downloadController.current = null
-    setIsDownloading(false)
-
-    const controller = new AbortController()
-    activeController.current = controller
-    setError(null)
-    setPendingFileName(null)
-    setDataset(item)
-    setMetadata(null)
-    setPhase('reading')
-
-    try {
-      const result = await getDatasetMetadata(
-        item.dataset_id,
-        controller.signal,
-      )
-      if (requestVersion.current !== currentVersion) {
-        return
-      }
-      setMetadata(result)
-    } catch (caught) {
-      if (
-        requestVersion.current !== currentVersion ||
-        isAbortError(caught)
-      ) {
-        return
-      }
-      setError(toDatasetError(caught))
-    } finally {
-      if (requestVersion.current === currentVersion) {
-        setPhase('idle')
-        if (activeController.current === controller) {
-          activeController.current = null
-        }
-      }
-    }
+    if (phase !== 'idle' || isDeleting) return
+    if (dataset?.dataset_id === item.dataset_id && metadata) return
+    await loadDataset(item)
   }
 
   async function refreshMetadata(): Promise<void> {
-    if (!dataset || phase !== 'idle' || isDeleting) {
-      return
+    if (dataset && phase === 'idle' && !isDeleting) {
+      await loadDataset(dataset)
+    }
+  }
+
+  async function loadDataset(source: File | DatasetItem): Promise<void> {
+    const signal = reading.start()
+    setError(null)
+    // 同一数据集刷新时保留旧结构和分析输入，直到新结构返回。
+    if (source instanceof File || source.dataset_id !== dataset?.dataset_id) {
+      downloading.cancel()
+      setIsDownloading(false)
+      setMetadata(null)
     }
 
-    const currentVersion = requestVersion.current + 1
-    requestVersion.current = currentVersion
-    activeController.current?.abort()
-    const controller = new AbortController()
-    activeController.current = controller
-
-    setError(null)
-    setMetadata(null)
-    setPhase('reading')
-
     try {
-      const result = await getDatasetMetadata(
-        dataset.dataset_id,
-        controller.signal,
-      )
-      if (requestVersion.current !== currentVersion) {
-        return
+      let item: DatasetItem
+      if (source instanceof File) {
+        setDataset(null)
+        setPendingFileName(source.name)
+        setPhase('uploading')
+        item = await uploadDataset(source, signal)
+        if (signal.aborted) return
+        void fetchDatasetList()
+      } else {
+        item = source
       }
-      setMetadata(result)
+      setPendingFileName(null)
+      setDataset(item)
+      setPhase('reading')
+      const result = await getDatasetMetadata(item.dataset_id, signal)
+      if (!signal.aborted) setMetadata(result)
     } catch (caught) {
-      if (
-        requestVersion.current !== currentVersion ||
-        isAbortError(caught)
-      ) {
-        return
-      }
-      setError(toDatasetError(caught))
+      reportError(signal, caught)
     } finally {
-      if (requestVersion.current === currentVersion) {
+      if (!signal.aborted) {
+        setPendingFileName(null)
         setPhase('idle')
-        if (activeController.current === controller) {
-          activeController.current = null
-        }
       }
     }
   }
 
   async function downloadDataset(): Promise<void> {
-    if (!dataset || isDownloading || isDeleting) {
-      return
-    }
-
-    downloadController.current?.abort()
-    const controller = new AbortController()
-    downloadController.current = controller
+    if (!dataset || isDownloading || isDeleting) return
+    const signal = downloading.start()
     setIsDownloading(true)
     setError(null)
-
     try {
-      const blob = await downloadDatasetFile(
-        dataset.dataset_id,
-        controller.signal,
-      )
-      if (downloadController.current === controller) {
-        triggerBrowserDownload(blob, dataset.filename)
-      }
+      const blob = await downloadDatasetFile(dataset.dataset_id, signal)
+      if (!signal.aborted) triggerBrowserDownload(blob, dataset.filename)
     } catch (caught) {
-      if (!isAbortError(caught)) {
-        setError(toDatasetError(caught))
-      }
+      reportError(signal, caught)
     } finally {
-      if (downloadController.current === controller) {
-        downloadController.current = null
-        setIsDownloading(false)
-      }
+      if (!signal.aborted) setIsDownloading(false)
     }
   }
 
@@ -351,46 +236,24 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
       return false
     }
 
-    const controller = new AbortController()
-    deleteController.current = controller
+    const signal = deleting.start()
     setIsDeleting(true)
     setError(null)
-
     try {
-      await deleteDatasetRequest(datasetId, controller.signal)
-      if (deleteController.current !== controller) {
-        return false
-      }
-
+      await deleteDatasetRequest(datasetId, signal)
+      if (signal.aborted) return false
       if (dataset?.dataset_id === datasetId) {
-        requestVersion.current += 1
-        activeController.current?.abort()
-        activeController.current = null
-        downloadController.current?.abort()
-        downloadController.current = null
-        setIsDownloading(false)
         setDataset(null)
         setMetadata(null)
-        setPendingFileName(null)
-        setPhase('idle')
       }
-
+      setDatasets((items) => items.filter((item) => item.dataset_id !== datasetId))
       await fetchDatasetList()
       return true
     } catch (caught) {
-      if (
-        deleteController.current !== controller ||
-        isAbortError(caught)
-      ) {
-        return false
-      }
-      setError(toDatasetError(caught))
+      reportError(signal, caught)
       return false
     } finally {
-      if (deleteController.current === controller) {
-        deleteController.current = null
-        setIsDeleting(false)
-      }
+      if (!signal.aborted) setIsDeleting(false)
     }
   }
 

@@ -79,6 +79,7 @@ function parseRangePair(
 }
 
 export interface SelectionBuildResult {
+  mappingErrors: string[]
   selection: SelectionRequest | null
   errors: string[]
 }
@@ -102,8 +103,8 @@ export function buildSelectionRequest({
     errors.push('请先选择数据变量。')
   }
 
-  const mappingValidation = validateRoleMapping(mapping, dimensions)
-  errors.push(...mappingValidation.errors)
+  const { errors: mappingErrors } = validateRoleMapping(mapping, dimensions)
+  errors.push(...mappingErrors)
 
   const timePair = parseRangePair(
     ranges.timeStart,
@@ -135,16 +136,12 @@ export function buildSelectionRequest({
   }
 
   if (errors.length > 0 || !variable) {
-    return { selection: null, errors }
+    return { selection: null, errors, mappingErrors }
   }
 
   const selection: SelectionRequest = {
     variable,
-    dimensions: {
-      time: mapping.time ?? null,
-      lat: mapping.lat ?? null,
-      lon: mapping.lon ?? null,
-    },
+    dimensions: mapping,
   }
   if (timePair.value) {
     selection.time_range = timePair.value
@@ -158,5 +155,5 @@ export function buildSelectionRequest({
       selection.spatial_range.lon = lonPair.value as [number, number]
     }
   }
-  return { selection, errors: [] }
+  return { selection, errors, mappingErrors }
 }

@@ -221,7 +221,7 @@ describe('API client', () => {
 
     await expect(getVariableData('dataset-id', body)).resolves.toEqual(payload)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/v1/datasets/dataset-id/variable-data')
+    expect(url).toBe('/api/v1/datasets/dataset-id/variable-data?include_aliases=false')
     expect(JSON.parse(String(init.body))).toEqual(body)
   })
 

@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 
+from app.api.datasets import STORAGE_ERRORS, storage_error_handler
 from app.api.datasets import router as datasets_router
 from app.api.health import router as health_router
 from app.core.errors import (
@@ -35,6 +36,8 @@ app = FastAPI(
 )
 app.add_exception_handler(ApiError, api_error_handler)
 app.add_exception_handler(RequestValidationError, validation_error_handler)
+for error_type in STORAGE_ERRORS:
+    app.add_exception_handler(error_type, storage_error_handler)
 app.include_router(health_router)
 app.include_router(datasets_router)
 

@@ -1,17 +1,13 @@
-import { useMemo } from 'react'
-
 import { getRegionalMean, getVariableData } from '../../api/client'
 import { EChartBox } from '../../components/charts/EChartBox'
 import { EmptyState } from '../../components/common/EmptyState'
-import { buildSelectionRequest } from './analysisSelection'
 import { buildLineOption, formatNumberValue } from './chartOptions'
 import { useDatasetSession } from './DatasetSessionContext'
 import { useAbortableQuery } from './useAbortableQuery'
 import {
   asNumericVector,
-  getRoleForDimension,
+  dimensionLabel,
   getVariableCoordinate,
-  getVariableDataDims,
 } from './variableData'
 import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
 import {
@@ -23,49 +19,19 @@ import styles from './workspace.module.css'
 
 export function WorkspaceChartView({ active = true }: { active?: boolean }) {
   const { dataset } = useDatasetSession()
-  const { selectedVariable, roleMapping, ranges, branch } =
+  const { selectedVariable, roleMapping, selectionResult, branch } =
     useWorkspaceAnalysis()
 
-  const built = useMemo(
-    () =>
-      buildSelectionRequest({
-        variable: selectedVariable?.name ?? null,
-        dimensions: selectedVariable?.dimensions ?? [],
-        mapping: roleMapping,
-        ranges,
-      }),
-    [selectedVariable, roleMapping, ranges],
+  const seriesQuery = useAbortableQuery(
+    dataset?.dataset_id,
+    active && branch?.kind === 'series' ? selectionResult.selection : null,
+    getVariableData,
   )
-  const selectionKey = built.selection ? JSON.stringify(built.selection) : null
-  const seriesKey =
-    active &&
-    dataset &&
-    selectedVariable &&
-    branch?.kind === 'series' &&
-    built.selection
-      ? `series:${dataset.dataset_id}:${selectedVariable.name}:${selectionKey}`
-      : null
-  const regionalKey =
-    active &&
-    dataset &&
-    selectedVariable &&
-    branch?.kind === 'spatial-3d' &&
-    built.selection
-      ? `regional:${dataset.dataset_id}:${selectedVariable.name}:${selectionKey}`
-      : null
-
-  const seriesQuery = useAbortableQuery(seriesKey, (signal) => {
-    if (!dataset || !built.selection) {
-      return Promise.reject(new Error('缺少序列请求参数。'))
-    }
-    return getVariableData(dataset.dataset_id, built.selection, signal)
-  })
-  const regionalQuery = useAbortableQuery(regionalKey, (signal) => {
-    if (!dataset || !built.selection) {
-      return Promise.reject(new Error('缺少区域平均请求参数。'))
-    }
-    return getRegionalMean(dataset.dataset_id, built.selection, signal)
-  })
+  const regionalQuery = useAbortableQuery(
+    dataset?.dataset_id,
+    active && branch?.kind === 'spatial-3d' ? selectionResult.selection : null,
+    getRegionalMean,
+  )
 
   if (!dataset) {
     return (
@@ -122,10 +88,10 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
       </div>
     )
   }
-  if (!built.selection) {
+  if (!selectionResult.selection) {
     return (
       <div className={styles.reservedView}>
-        <RequestError message={built.errors[0] ?? '图表视图参数无效。'} />
+        <RequestError message={selectionResult.errors[0] ?? '图表视图参数无效。'} />
       </div>
     )
   }
@@ -161,19 +127,12 @@ export function WorkspaceChartView({ active = true }: { active?: boolean }) {
       )
     }
     const response = query.data
-    const dims = getVariableDataDims(response)
-    const xDim = dims[0] ?? 'index'
-    let xValues = getVariableCoordinate(response, xDim, roleMapping)
-    const yValues = asNumericVector(response.values)
-    if (xValues.length === 0) {
-      xValues = yValues.map((_, index) => index)
-    }
+    const [xDim] = response.dims
     const title = response.long_name || selectedVariable.name
-    const role = getRoleForDimension(roleMapping, xDim)
     const option = buildLineOption({
-      xValues,
-      yValues,
-      xName: role && role !== xDim ? `${xDim} (${role})` : xDim,
+      xValues: getVariableCoordinate(response, xDim),
+      yValues: asNumericVector(response.values),
+      xName: dimensionLabel(roleMapping, xDim),
       seriesName: selectedVariable.name,
       title,
       subtitle: `变量序列${response.units ? ` · 单位: ${response.units}` : ''}`,

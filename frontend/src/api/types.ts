@@ -54,8 +54,8 @@ export interface VariableDataRequest extends SelectionRequest {
 export interface VariableDataResponse {
   variable: string
   dimensions: Record<string, string | null>
-  dims?: string[]
-  coordinates?: Record<string, JsonValue[]>
+  dims: string[]
+  coordinates: Record<string, JsonValue[]>
   values: JsonValue
   units: string | null
   long_name: string | null

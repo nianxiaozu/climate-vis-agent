@@ -1,6 +1,5 @@
 import re
 import shutil
-from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -8,8 +7,6 @@ import pytest
 import xarray as xr
 from fastapi.testclient import TestClient
 
-from app.api.datasets import get_dataset_store
-from app.main import app
 from app.services.dataset_store import DatasetStore
 
 EXPECTED_METADATA = {
@@ -48,24 +45,6 @@ EXPECTED_METADATA = {
         "version": 2,
     },
 }
-
-
-@pytest.fixture
-def store(tmp_path: Path) -> DatasetStore:
-    return DatasetStore(
-        update_dir=tmp_path / "data" / "update",
-        output_dir=tmp_path / "data" / "output",
-    )
-
-
-@pytest.fixture
-def client(store: DatasetStore) -> Iterator[TestClient]:
-    app.dependency_overrides[get_dataset_store] = lambda: store
-    try:
-        with TestClient(app) as test_client:
-            yield test_client
-    finally:
-        app.dependency_overrides.pop(get_dataset_store, None)
 
 
 @pytest.fixture
@@ -402,3 +381,29 @@ def test_dataset_routes_are_documented(client: TestClient) -> None:
     assert list_schema["items"] == {
         "$ref": "#/components/schemas/DatasetItem"
     }
+
+
+def test_cache_write_failure_is_not_a_bad_upload(client, store, sample_netcdf, monkeypatch):
+    import easyclimate as ecl
+
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+
+    def fail_write(self, path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ecl.DataNode, "to_zarr", fail_write)
+    response = client.get(f"/api/v1/datasets/{dataset_id}")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "DATANODE_WRITE_ERROR"
+    assert not (store.output_dir / dataset_id).exists()
+    assert store.get_download_file(dataset_id).read_bytes() == sample_netcdf.read_bytes()
+
+
+def test_corrupt_cache_is_reported_as_read_failure(client, store, sample_netcdf):
+    dataset_id = _upload_sample(client, sample_netcdf)["dataset_id"]
+    url = f"/api/v1/datasets/{dataset_id}"
+    assert client.get(url).status_code == 200
+    (store.output_dir / dataset_id / "metadata.json").write_text("{", encoding="utf-8")
+    response = client.get(url)
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "DATANODE_READ_ERROR"

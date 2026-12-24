@@ -10,3 +10,5 @@ logging:
     enable: true
     level: INFO
 
+# 单次交互查询允许返回的最大数据值数量（不含坐标）
+max_result_values: 1000000

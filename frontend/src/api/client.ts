@@ -173,7 +173,7 @@ export async function deleteDataset(
 
 function postDatasetJson<T>(
   datasetId: string,
-  action: 'variable-data' | 'climatology' | 'regional-mean',
+  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean',
   body: SelectionRequest | VariableDataRequest,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -195,7 +195,7 @@ export function getVariableData(
 ): Promise<VariableDataResponse> {
   return postDatasetJson<VariableDataResponse>(
     datasetId,
-    'variable-data',
+    'variable-data?include_aliases=false',
     body,
     signal,
   )

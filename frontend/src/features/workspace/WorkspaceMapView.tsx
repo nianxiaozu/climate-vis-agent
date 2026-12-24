@@ -3,7 +3,6 @@ import { useMemo } from 'react'
 import { getClimatology } from '../../api/client'
 import { EChartBox } from '../../components/charts/EChartBox'
 import { EmptyState } from '../../components/common/EmptyState'
-import { buildSelectionRequest } from './analysisSelection'
 import { buildSpatialFieldOption, countFiniteMatrixValues } from './chartOptions'
 import { useDatasetSession } from './DatasetSessionContext'
 import { useAbortableQuery } from './useAbortableQuery'
@@ -17,37 +16,14 @@ import styles from './workspace.module.css'
 
 export function WorkspaceMapView({ active = true }: { active?: boolean }) {
   const { dataset } = useDatasetSession()
-  const { selectedVariable, roleMapping, ranges, branch } =
+  const { selectedVariable, selectionResult, branch } =
     useWorkspaceAnalysis()
 
-  const built = useMemo(
-    () =>
-      buildSelectionRequest({
-        variable: selectedVariable?.name ?? null,
-        dimensions: selectedVariable?.dimensions ?? [],
-        mapping: roleMapping,
-        ranges,
-      }),
-    [selectedVariable, roleMapping, ranges],
+  const query = useAbortableQuery(
+    dataset?.dataset_id,
+    active && branch?.kind === 'spatial-3d' ? selectionResult.selection : null,
+    getClimatology,
   )
-
-  const canRequest =
-    active &&
-    dataset !== null &&
-    selectedVariable !== null &&
-    branch?.kind === 'spatial-3d' &&
-    built.selection !== null
-  const requestKey =
-    canRequest && dataset && selectedVariable && built.selection
-      ? `climatology:${dataset.dataset_id}:${selectedVariable.name}:${JSON.stringify(built.selection)}`
-      : null
-
-  const query = useAbortableQuery(requestKey, (signal) => {
-    if (!dataset || !built.selection) {
-      return Promise.reject(new Error('缺少地图请求参数。'))
-    }
-    return getClimatology(dataset.dataset_id, built.selection, signal)
-  })
 
   const fieldOption = useMemo(() => {
     const data = query.data
@@ -130,10 +106,10 @@ export function WorkspaceMapView({ active = true }: { active?: boolean }) {
       </div>
     )
   }
-  if (!built.selection) {
+  if (!selectionResult.selection) {
     return (
       <div className={styles.reservedView}>
-        <RequestError message={built.errors[0] ?? '地图视图参数无效。'} />
+        <RequestError message={selectionResult.errors[0] ?? '地图视图参数无效。'} />
       </div>
     )
   }

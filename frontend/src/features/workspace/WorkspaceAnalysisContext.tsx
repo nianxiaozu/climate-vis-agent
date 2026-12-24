@@ -4,14 +4,15 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
 
 import type { RoleKey, VariableMetadata } from '../../api/types'
 import {
+  buildSelectionRequest,
   EMPTY_RANGE_FORM,
+  type SelectionBuildResult,
   type RangeFormValues,
 } from './analysisSelection'
 import { useDatasetSession } from './DatasetSessionContext'
@@ -19,7 +20,6 @@ import {
   determineVariableBranch,
   emptyRoleMapping,
   inferDimensionMapping,
-  validateRoleMapping,
   type DimensionInferenceResult,
   type VariableBranchInfo,
 } from './dimensionMapping'
@@ -33,6 +33,7 @@ interface WorkspaceAnalysisValue {
   inference: DimensionInferenceResult | null
   mappingErrors: string[]
   branch: VariableBranchInfo | null
+  selectionResult: SelectionBuildResult
   ranges: RangeFormValues
   selectVariable: (name: string | null) => void
   setRoleDimension: (role: RoleKey, dimension: string | null) => void
@@ -56,30 +57,18 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
     Record<RoleKey, string | null>
   >(emptyRoleMapping)
   const [ranges, setRanges] = useState<RangeFormValues>(EMPTY_RANGE_FORM)
-  const lastDatasetIdRef = useRef<string | null>(null)
+  const datasetId = dataset?.dataset_id ?? null
 
-  const variables = metadata?.variables ?? []
-  const selectedVariable = useMemo(
-    () =>
-      selectionDatasetId === (dataset?.dataset_id ?? null) &&
-      selectedVariableName
-        ? (variables.find(
-            (variable) => variable.name === selectedVariableName,
-          ) ?? null)
-        : null,
-    [dataset?.dataset_id, selectedVariableName, selectionDatasetId, variables],
-  )
+  const selectedVariable =
+    selectionDatasetId === datasetId && selectedVariableName
+      ? metadata?.variables.find((item) => item.name === selectedVariableName) ?? null
+      : null
   const inference = useMemo(
     () =>
       selectedVariable
         ? inferDimensionMapping(selectedVariable.dimensions)
         : null,
     [selectedVariable],
-  )
-  const mappingValidation = useMemo(
-    () =>
-      validateRoleMapping(roleMapping, selectedVariable?.dimensions ?? []),
-    [roleMapping, selectedVariable],
   )
   const branch = useMemo(
     () =>
@@ -89,28 +78,26 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
     [selectedVariable, roleMapping],
   )
 
-  // 数据集切换或 metadata 中已不存在当前变量时重置角色映射与范围；
-  // 不自动替用户选变量，同一数据集刷新 metadata 且变量仍存在时保留输入。
+  const selectionResult = useMemo(
+    () => buildSelectionRequest({
+      variable: selectedVariable?.name ?? null,
+      dimensions: selectedVariable?.dimensions ?? [],
+      mapping: roleMapping,
+      ranges,
+    }),
+    [selectedVariable, roleMapping, ranges],
+  )
+
   useEffect(() => {
-    const datasetId = dataset?.dataset_id ?? null
-    const list = metadata?.variables ?? []
-    if (lastDatasetIdRef.current !== datasetId) {
-      lastDatasetIdRef.current = datasetId
-      setSelectedVariableName(null)
+    const switched = selectionDatasetId !== datasetId
+    const removed = metadata && selectedVariableName && !selectedVariable
+    if (switched || removed) {
       setSelectionDatasetId(datasetId)
-      setRoleMapping(emptyRoleMapping())
-      setRanges(EMPTY_RANGE_FORM)
-      return
-    }
-    if (
-      selectedVariableName !== null &&
-      !list.some((variable) => variable.name === selectedVariableName)
-    ) {
       setSelectedVariableName(null)
       setRoleMapping(emptyRoleMapping())
       setRanges(EMPTY_RANGE_FORM)
     }
-  }, [dataset?.dataset_id, metadata, selectedVariableName])
+  }, [datasetId, selectionDatasetId, metadata, selectedVariableName, selectedVariable])
 
   const selectVariable = useCallback(
     (name: string | null) => {
@@ -119,7 +106,7 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
           null
         : null
       setSelectedVariableName(variable?.name ?? null)
-      setSelectionDatasetId(variable ? (dataset?.dataset_id ?? null) : null)
+      setSelectionDatasetId(datasetId)
       setRoleMapping(
         variable
           ? inferDimensionMapping(variable.dimensions).mapping
@@ -127,7 +114,7 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       )
       setRanges(EMPTY_RANGE_FORM)
     },
-    [dataset?.dataset_id, metadata],
+    [datasetId, metadata],
   )
 
   const setRoleDimension = useCallback(
@@ -152,8 +139,9 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       selectedVariable,
       roleMapping,
       inference,
-      mappingErrors: mappingValidation.errors,
+      mappingErrors: selectionResult.mappingErrors,
       branch,
+      selectionResult,
       ranges,
       selectVariable,
       setRoleDimension,
@@ -165,8 +153,8 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       selectedVariable,
       roleMapping,
       inference,
-      mappingValidation.errors,
       branch,
+      selectionResult,
       ranges,
       selectVariable,
       setRoleDimension,

@@ -126,11 +126,10 @@ export function validateRoleMapping(
     roles.push(role)
     used.set(dimension, roles)
   }
-  const duplicateDimensions = Array.from(used.entries())
-    .filter(([, roles]) => roles.length > 1)
-    .map(([dimension]) => dimension)
+  const duplicateDimensions: string[] = []
   for (const [dimension, roles] of used.entries()) {
     if (roles.length > 1) {
+      duplicateDimensions.push(dimension)
       errors.push(`维度“${dimension}”不能同时映射到多个角色（${roles.join('、')}）。`)
     }
   }
@@ -218,11 +217,6 @@ export function determineVariableBranch(
   }
 
   const validation = validateRoleMapping(mapping, dimensions)
-  const mapped = new Set(
-    ROLE_KEYS.map((role) => mapping[role]).filter(
-      (dimension): dimension is string => dimension !== null,
-    ),
-  )
   if (validation.errors.length > 0) {
     return {
       kind: 'mapping-required',
@@ -233,21 +227,7 @@ export function determineVariableBranch(
       message: validation.errors[0],
     }
   }
-  if (
-    mapped.size !== 3 ||
-    mapped.size !== dimensions.length ||
-    dimensions.some((dimension) => !mapped.has(dimension))
-  ) {
-    return {
-      kind: 'mapping-required',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: false,
-      missingRoles: [],
-      message: 'time、lat、lon 必须三个角色互不重复地覆盖该变量的全部三个维度。',
-    }
-  }
-
+  // 角色齐全且映射合法、互异，已经覆盖该变量的三个维度。
   return {
     kind: 'spatial-3d',
     canRenderMap: true,

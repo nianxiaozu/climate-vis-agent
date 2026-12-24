@@ -39,6 +39,13 @@
 
 ## 4. 已验证经验
 
+### B2-01 复核（E-008，2026-12-23）
+
+- datetime64 强转微秒丢失纳秒，强转纳秒又可能把古代日期回绕到其他年份。用时间索引的精度做比较，缓存键使用完整 ISO 表示。非标准日历由 cftime 原日历判断日期合法性。
+- 区域序列可直接命中缓存，测试记录打开的 DataNode 路径，确认跳过气候态空间场。缺测时平均次序影响标量结果。
+- 同一个数据集在刷新期间仍然有效。用延迟返回的请求验证表单保留及旧响应丢弃，避免只测即时返回。
+
+
 - **EXP-001 / 2026-12-22 / CTX-01 / 环境与测试基线**：后端虚拟环境 Python 3.12.16，uv 0.13.14；当时 `uv run pytest -q` 实测 **22 passed**（2026-12-23 日志任务后为 23 passed，见 EXP-006/E-002）。前端 Node v22.24.0、npm 10.9.9；`npm test` 实测 **37 passed**（6 个测试文件），`npm run build` 成功（Vite 提示主 JS chunk 约 1.11 MB，仅警告）。证据：E-001、E-002、E-003。
 - **EXP-002 / 2026-12-21 / B1 / easyclimate 读取边界**：锁定版 easyclimate 2026.12.0 的 `open_datanode(filepath)` 经源码阅读和最小实验验证为 `DataNode.load()`，读取 `to_zarr()` 保存的目录（`metadata.json` + `dataset.zarr`），直接传 `.nc` 文件报 `NotADirectoryError`；读取 NetCDF 用 `xarray.open_dataset(..., engine="netcdf4")`（xarray 2026.12.0 / netcdf4 1.7.6）。证据：用户确认、`backend/app/services/files.py`、`dataset_store.py`、`tests/test_datasets.py`。
 - **EXP-003 / 2026-12-21 / B1 / DataNode 与元数据**：`DataNode` 持有 `xr.Dataset` 后可往返保存/读取缓存；缓存命中时不依赖 `data/update` 原文件；原始 NetCDF 与 Zarr 读回后变量/坐标顺序可能不同，`extract_dataset_metadata()` 需对维度/变量/坐标按名称排序保持响应稳定。证据：`backend/app/services/files.py`、测试 `test_dataset_builds_datanode_and_returns_metadata` 与 `test_dataset_reads_cached_datanode_without_update_file`。

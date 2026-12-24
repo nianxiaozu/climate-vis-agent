@@ -1,8 +1,12 @@
-from fastapi import APIRouter, Depends, File, Response, UploadFile, status
-from fastapi.responses import FileResponse
+"""数据集 HTTP 接口与存储异常映射。"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
-from app.core.errors import ApiError, ErrorResponse
+from app.core.errors import ApiError, ErrorResponse, api_error_handler
 from app.schemas.datasets import (
     ClimatologyResponse,
     DatasetItem,
@@ -14,66 +18,56 @@ from app.schemas.datasets import (
 )
 from app.services import spatial_analysis
 from app.services.dataset_store import (
-    DatasetNodeReadError,
     DatasetNotFoundError,
     DatasetStore,
     UnsupportedDatasetFileError,
 )
 from app.services.files import NetCDFReadError
+from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
+from core.log import logger
 
 router = APIRouter(prefix="/api/v1/datasets", tags=["datasets"])
-
 dataset_store = DatasetStore(UPDATE_DIR, OUTPUT_DIR)
 
 
 def get_dataset_store() -> DatasetStore:
-    """提供进程级存储的 DatasetStore 实例。"""
     return dataset_store
 
 
-def _convert_analysis_error(exc: Exception, dataset_id: str) -> ApiError:
-    """把分析服务的数据集/缓存异常转换为统一 ApiError。"""
-    if isinstance(exc, DatasetNotFoundError):
-        return ApiError(
-            status_code=404,
-            code="DATASET_NOT_FOUND",
-            message="数据集不存在。",
-            details={"dataset_id": dataset_id},
-        )
-    if isinstance(exc, NetCDFReadError):
-        return ApiError(
-            status_code=422,
-            code="INVALID_NETCDF_FILE",
-            message="上传文件不是可读取的 NetCDF 文件。",
-            details={"dataset_id": dataset_id},
-        )
-    if isinstance(exc, DatasetNodeReadError):
-        return ApiError(
-            status_code=500,
-            code="DATANODE_READ_ERROR",
-            message="DataNode 缓存无法读取或写入。",
-            details={"dataset_id": dataset_id},
-        )
-    raise exc
+Store = Annotated[DatasetStore, Depends(get_dataset_store)]
+NOT_FOUND = {404: {"model": ErrorResponse, "description": "数据集不存在"}}
+INVALID_INPUT = {422: {"model": ErrorResponse, "description": "参数或文件无效"}}
+DATA_ERRORS = {
+    **NOT_FOUND,
+    **INVALID_INPUT,
+    500: {"model": ErrorResponse, "description": "DataNode 缓存读写失败"},
+}
+STORAGE_ERRORS = {
+    DatasetNotFoundError: (404, "DATASET_NOT_FOUND", "数据集不存在。"),
+    NetCDFReadError: (422, "INVALID_NETCDF_FILE", "上传文件不是可读取的 NetCDF 文件。"),
+    DatasetNodeReadError: (500, "DATANODE_READ_ERROR", "DataNode 缓存无法读取。"),
+    DatasetNodeWriteError: (500, "DATANODE_WRITE_ERROR", "DataNode 缓存无法写入。"),
+}
+
+
+async def storage_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    status_code, code, message = STORAGE_ERRORS[type(exc)]
+    dataset_id = request.path_params["dataset_id"]
+    if status_code >= 500:
+        logger.opt(exception=exc).error("{} dataset_id={}", code, dataset_id)
+    error = ApiError(
+        status_code=status_code, code=code, message=message, details={"dataset_id": dataset_id}
+    )
+    return await api_error_handler(request, error)
 
 
 @router.post(
     "/upload",
-    response_model=DatasetItem,
     status_code=status.HTTP_201_CREATED,
     summary="上传并保存 NetCDF 文件",
-    responses={
-        422: {
-            "model": ErrorResponse,
-            "description": "请求校验失败或文件后缀不受支持",
-        }
-    },
+    responses=INVALID_INPUT,
 )
-def upload_dataset(
-    file: UploadFile = File(...),
-    store: DatasetStore = Depends(get_dataset_store),
-) -> DatasetItem:
-    """Save an uploaded file in data/update and return its dataset ID."""
+def upload_dataset(file: UploadFile, store: Store) -> DatasetItem:
     try:
         return store.save_upload(file.file, file.filename)
     except UnsupportedDatasetFileError as exc:
@@ -81,199 +75,80 @@ def upload_dataset(
             status_code=422,
             code="UNSUPPORTED_FILE_TYPE",
             message="仅支持 .nc、.nc4 或 .cdf 格式的 NetCDF 文件。",
-            details={"filename": exc.filename},
+            details={"filename": str(exc)},
         ) from exc
-    finally:
-        file.file.close()
 
 
-@router.get(
-    "/datalist",
-    response_model=list[DatasetItem],
-    summary="列出已上传的 NetCDF 文件",
-)
-def list_datasets(
-    store: DatasetStore = Depends(get_dataset_store),
-) -> list[DatasetItem]:
-    """列出 data/update 中所有已上传的 NetCDF 文件。"""
+@router.get("/datalist", summary="列出已上传的 NetCDF 文件")
+def list_datasets(store: Store) -> list[DatasetItem]:
     return store.list_update_files()
 
 
 @router.get(
     "/download/{dataset_id}",
     summary="下载原始 NetCDF 文件",
+    response_class=FileResponse,
     responses={
+        **NOT_FOUND,
         200: {
-            "description": "data/update 中保存的原始 NetCDF 文件",
             "content": {
-                "application/x-netcdf": {
-                    "schema": {"type": "string", "format": "binary"}
-                }
-            },
+                "application/x-netcdf": {"schema": {"type": "string", "format": "binary"}}
+            }
         },
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
     },
 )
-def download_dataset(
-    dataset_id: str,
-    store: DatasetStore = Depends(get_dataset_store),
-) -> FileResponse:
-    """从 data/update 中下载原始 NetCDF 文件."""
-    try:
-        file_path = store.get_download_file(dataset_id)
-    except DatasetNotFoundError as exc:
-        raise ApiError(
-            status_code=404,
-            code="DATASET_NOT_FOUND",
-            message="数据集不存在。",
-            details={"dataset_id": dataset_id},
-        ) from exc
-
-    return FileResponse(
-        path=file_path,
-        filename=file_path.name,
-        media_type="application/x-netcdf",
-    )
+def download_dataset(dataset_id: str, store: Store) -> FileResponse:
+    path = store.get_download_file(dataset_id)
+    return FileResponse(path, filename=path.name, media_type="application/x-netcdf")
 
 
 @router.delete(
     "/delete/{dataset_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="删除已上传的数据集",
-    responses={
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
-    },
+    responses=NOT_FOUND,
 )
-def delete_dataset(
-    dataset_id: str,
-    store: DatasetStore = Depends(get_dataset_store),
-) -> Response:
-    """从 data/update 中删除指定的数据集."""
-    try:
-        store.delete_dataset(dataset_id)
-    except DatasetNotFoundError as exc:
-        raise ApiError(
-            status_code=404,
-            code="DATASET_NOT_FOUND",
-            message="数据集不存在。",
-            details={"dataset_id": dataset_id},
-        ) from exc
+def delete_dataset(dataset_id: str, store: Store) -> Response:
+    store.delete_dataset(dataset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
-    "/{dataset_id}/variable-data",
-    response_model=VariableDataResponse,
-    summary="按选择切片单个数据变量",
-    responses={
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
-        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
-        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
-    },
+    "/{dataset_id}/variable-data", summary="按选择切片单个数据变量", responses=DATA_ERRORS
 )
 def variable_data(
-    dataset_id: str,
-    request: VariableDataRequest,
-    store: DatasetStore = Depends(get_dataset_store),
+    dataset_id: str, request: VariableDataRequest, store: Store, include_aliases: bool = True
 ) -> VariableDataResponse:
-    """按维度角色映射、时间/空间范围切片单个变量，可选 reduce_dims 求平均。"""
-    try:
-        return spatial_analysis.get_variable_data(store, dataset_id, request)
-    except (
-        DatasetNotFoundError,
-        NetCDFReadError,
-        DatasetNodeReadError,
-    ) as exc:
-        raise _convert_analysis_error(exc, dataset_id) from exc
+    """v1 默认保留顶层坐标。新客户端可只读取 dims 与 coordinates。"""
+    result = spatial_analysis.get_variable_data(store, dataset_id, request)
+    if not include_aliases:
+        return result
+
+    aliases = dict(result.coordinates)
+    for role, dim in result.dimensions.items():
+        if dim in result.coordinates:
+            aliases.setdefault(role, result.coordinates[dim])
+    for key in VariableDataResponse.model_fields:
+        aliases.pop(key, None)
+    return result.model_copy(update=aliases)
 
 
 @router.post(
-    "/{dataset_id}/climatology",
-    response_model=ClimatologyResponse,
-    summary="计算单个变量的气候态空间场",
-    responses={
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
-        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
-        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
-    },
+    "/{dataset_id}/climatology", summary="计算单个变量的气候态空间场", responses=DATA_ERRORS
 )
-def climatology(
-    dataset_id: str,
-    selection: Selection,
-    store: DatasetStore = Depends(get_dataset_store),
-) -> ClimatologyResponse:
-    """按时间/空间范围切片后对真实时间维度求平均，返回 [lat][lon] 空间场。"""
-    try:
-        return spatial_analysis.get_climatology(store, dataset_id, selection)
-    except (
-        DatasetNotFoundError,
-        NetCDFReadError,
-        DatasetNodeReadError,
-    ) as exc:
-        raise _convert_analysis_error(exc, dataset_id) from exc
+def climatology(dataset_id: str, selection: Selection, store: Store) -> ClimatologyResponse:
+    return spatial_analysis.get_climatology(store, dataset_id, selection)
 
 
 @router.post(
     "/{dataset_id}/regional-mean",
-    response_model=RegionalMeanResponse,
-    summary="计算空间平均时间序列与全时段区域平均",
-    responses={
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
-        422: {"model": ErrorResponse, "description": "选择参数校验失败"},
-        500: {"model": ErrorResponse, "description": "DataNode/派生缓存无法读取"},
-    },
+    summary="计算空间平均序列与全时段区域平均",
+    responses=DATA_ERRORS,
 )
-def regional_mean(
-    dataset_id: str,
-    selection: Selection,
-    store: DatasetStore = Depends(get_dataset_store),
-) -> RegionalMeanResponse:
-    """返回逐时间步的 lat/lon 无权重平均序列及全时段区域平均标量。"""
-    try:
-        return spatial_analysis.get_regional_mean(store, dataset_id, selection)
-    except (
-        DatasetNotFoundError,
-        NetCDFReadError,
-        DatasetNodeReadError,
-    ) as exc:
-        raise _convert_analysis_error(exc, dataset_id) from exc
+def regional_mean(dataset_id: str, selection: Selection, store: Store) -> RegionalMeanResponse:
+    return spatial_analysis.get_regional_mean(store, dataset_id, selection)
 
 
-@router.get(
-    "/{dataset_id}",
-    response_model=DatasetMetadata,
-    summary="读取 NetCDF 元数据并缓存 DataNode",
-    responses={
-        404: {"model": ErrorResponse, "description": "数据集不存在"},
-        422: {"model": ErrorResponse, "description": "文件不是可读取的 NetCDF"},
-        500: {"model": ErrorResponse, "description": "DataNode 缓存无法读取"},
-    },
-)
-def get_dataset(
-    dataset_id: str,
-    store: DatasetStore = Depends(get_dataset_store),
-) -> DatasetMetadata:
-    """从 data/update 中读取指定的数据集的元数据并缓存 DataNode."""
-    try:
-        return store.get_metadata(dataset_id)
-    except DatasetNotFoundError as exc:
-        raise ApiError(
-            status_code=404,
-            code="DATASET_NOT_FOUND",
-            message="数据集不存在。",
-            details={"dataset_id": dataset_id},
-        ) from exc
-    except NetCDFReadError as exc:
-        raise ApiError(
-            status_code=422,
-            code="INVALID_NETCDF_FILE",
-            message="上传文件不是可读取的 NetCDF 文件。",
-            details={"dataset_id": dataset_id},
-        ) from exc
-    except DatasetNodeReadError as exc:
-        raise ApiError(
-            status_code=500,
-            code="DATANODE_READ_ERROR",
-            message="DataNode 缓存无法读取。",
-            details={"dataset_id": dataset_id},
-        ) from exc
+@router.get("/{dataset_id}", summary="读取 NetCDF 元数据并缓存 DataNode", responses=DATA_ERRORS)
+def get_dataset(dataset_id: str, store: Store) -> DatasetMetadata:
+    return store.get_metadata(dataset_id)

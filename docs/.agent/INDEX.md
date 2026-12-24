@@ -1,6 +1,6 @@
 # INDEX.md — 项目资料与证据索引
 
-> 路径相对仓库根目录。**2026-12-22 实核：本仓库的上下文文档实际位于 `docs/.agent/`（原文中的 `.agent/` 在本仓库均指此目录）；`docs/` 当前被 `.gitignore` 忽略，因此这些上下文文件的改动不会出现在 Git status。** 下列路径按实核结果区分已存在与未建立。
+> 路径相对仓库根目录。**2026-12-22 实核：本仓库的上下文文档实际位于 `docs/.agent/`（原文中的 `.agent/` 在本仓库均指此目录）；2026-12-23 已复核，这些文档已纳入 Git 跟踪。** 下列路径按实核结果区分已存在与未建立。
 
 ## 1. 常驻与工作记忆
 
@@ -96,6 +96,7 @@
 | E-005 | `docs/screenshots/` 历史真实 Chromium 截图 | 存在：工作台数据视图、Chat 壳、数据集选择弹框、删除确认、Toolbar 溢出等；非本次重跑 |
 | E-006 | 日志配置与接入：`backend/config/app_config.py`、`backend/core/log.py`、`config/app_config.yaml`、`backend/app/main.py`、`backend/app/services/{files,dataset_store}.py`、`backend/tests/test_health.py` | 2026-12-23 已阅读、修复并实际验证（已提交 4b3f0af）：配置导入成功；uvicorn 18000 端口冒烟；`logs/app.log` 样本；详见 STATE S-002 |
 | E-007 | 单变量计算功能：`backend/app/processing/spatial.py`、`backend/app/services/spatial_analysis.py`、`backend/app/api/datasets.py`、`backend/app/schemas/datasets.py`、`backend/tests/test_spatial.py`、`README.md` | 2026-12-23 精简重构及追加调整后已实际运行完整 pytest → 51 passed（5.00s）；覆盖自定义维度映射、手工数值对照、独立派生结果 DataNode（`derived/{operation}_{key}/metadata.json + result.zarr`）与 metadata provenance、缓存命中/失效、纯切片不缓存、降序/无序坐标排序选择、规范化键、JSON 安全、datetime64/cftime 范围、17 组 422 错误码、4 线程并发、原始 dataset/filename 完整性；详见 STATE S-005 |
+| E-008 | B2-01 复核重构。README、backend/app/processing/、backend/app/services/、backend/tests/、frontend/src/features/workspace/、frontend/src/test/app-shell.test.tsx | 2026-12-23，69 个后端测试和 74 个前端测试通过。覆盖时间精度、360_day、负年份、非数值平均、并发、缓存错误、结果上限、刷新保留输入与过期响应。验证命令见 S-006。 |
 
 新增证据格式：ID / 关联任务 / 日期 / 类型 / 实际相对路径或 commit / 行号、章节、测试名或日志定位 / 简述 / 可访问性 / 验证状态。
 

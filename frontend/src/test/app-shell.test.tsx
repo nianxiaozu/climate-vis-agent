@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -498,6 +499,26 @@ describe('Application shell', () => {
     })
     expect(createObjectURL).toHaveBeenCalledWith(blob)
     expect(anchorClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores stale metadata when a second upload replaces the first', async () => {
+    let finishFirst!: (data: DatasetMetadata) => void
+    mocks.uploadDataset
+      .mockResolvedValueOnce({ dataset_id: 'a'.repeat(32), filename: 'old.nc' })
+      .mockResolvedValueOnce({ dataset_id: DATASET_ID, filename: METADATA.filename })
+    mocks.getDatasetMetadata
+      .mockReturnValueOnce(new Promise<DatasetMetadata>((resolve) => { finishFirst = resolve }))
+      .mockResolvedValueOnce(METADATA)
+    const { container } = renderAt()
+    chooseFile(container, netcdfFile('old.nc'))
+    await screen.findByText('正在读取数据集结构')
+    const signal = mocks.getDatasetMetadata.mock.calls[0][1] as AbortSignal
+    chooseFile(container, netcdfFile())
+    await screen.findByText('temperature')
+    expect(signal.aborted).toBe(true)
+    await act(async () => finishFirst({ ...METADATA, filename: 'old.nc', variables: [] }))
+    expect(screen.getByText('temperature')).toBeInTheDocument()
+    expect(screen.queryByText('old.nc')).not.toBeInTheDocument()
   })
 
   it('shows a backend error, keeps the dataset, and retries metadata loading', async () => {

@@ -1,6 +1,6 @@
 # Cliemt Vis Agent
 
-古气候数据分析可视化平台。当前包含 FastAPI 后端与一个最小 React 数据工作台，可完成 NetCDF 上传、下载、数据集结构查看以及单变量数据切片/气候态/区域平均计算。
+古气候数据分析可视化平台。当前包含 FastAPI 后端与React 数据工作台，可完成 NetCDF 上传、下载、数据集结构查看以及单变量数据切片/气候态/区域平均计算。
 
 ## 当前范围
 
@@ -17,7 +17,7 @@
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
 
-`/chat` 已建立独立的页面骨架，但 Agent 工作流尚未接入。ECharts 依赖已加入，目前只预留图表区域，不展示示例图或分析结果；其他分析入口在 Feature Registry 中标记为“计划中”。
+`/chat` 已建立独立的页面骨架，但 Agent 工作流尚未接入。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
 
 ## 后端环境准备
 
@@ -149,7 +149,13 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 }
 ```
 
-以上为数值型 `year` 坐标示例；若时间坐标是 `datetime64`/`cftime`，则 `time_range` 边界使用 ISO 时间字符串（如 `["2000-01-01", "2001-12-31"]`）。范围选择前后端会先把参与筛选的坐标维度按升序排序，因此降序或无序列坐标也可以正确按闭区间切片（升序排序后的坐标/数值顺序会体现在响应中）。`POST /api/v1/datasets/{dataset_id}/variable-data` 支持额外字段 `reduce_dims: ["latitude"]`，对指定维度求平均后返回；**只有带 `reduce_dims` 的平均结果会写入派生 DataNode 缓存**，纯切片直接从原始数据实时计算，不写派生缓存且 `cache_hit` 为 `false`。响应中的 `dimensions` 是角色映射，`dims` 是输出轴顺序，`coordinates` 按实际维度名保存坐标，顶层同时给出实际维度名与角色别名（如 `year`/`time`、`latitude`/`lat`）的坐标数组：
+上例使用数值型 `year` 坐标。数值边界请传 JSON 数字，布尔值不能作为 0 或 1 使用。对于日期坐标，请使用完整 ISO 日期，如 `["2000-01-01", "2001-12-31"]`，可附加时间和 UTC 偏移。只写日期表示当天零点。公历时间支持到纳秒，超出可表示范围的时间会被拒绝。`cftime` 坐标按原始日历校验，支持微秒精度。例如 `2000-02-30` 在 `360_day` 日历中有效。
+
+后端只对参与范围筛选且尚未升序排列的轴排序。切片为闭区间，输出坐标与数值的顺序保持一致。
+
+`POST /api/v1/datasets/{dataset_id}/variable-data` 可传入 `reduce_dims` 对指定维度求平均。只有非空 `reduce_dims` 产生的平均结果会写入派生缓存。纯切片允许字符串变量，`cache_hit` 始终为 `false`。
+
+`dimensions` 表示角色映射，`dims` 表示输出轴顺序，`coordinates` 按实际维度名保存坐标。工作台使用 `?include_aliases=false` 获取精简响应。为兼容已有客户端，默认响应还保留顶层实际维度名与角色别名。下面是请求及默认响应示例。
 
 ```json
 {
@@ -206,7 +212,20 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 }
 ```
 
-计算参数校验失败返回 HTTP 422 和统一错误体，常见错误码包括 `VARIABLE_NOT_FOUND`、`INVALID_DIMENSION_MAPPING`、`MISSING_ROLE_DIMENSION`、`INVALID_RANGE`（另有 `INVALID_REDUCE_DIMS`、`MISSING_COORDINATE`），`details.field` 指明出错字段并给出可用维度/变量/范围。派生结果采用“原始 DataNode + 独立派生结果 DataNode”结构：不修改原始 DataNode 的根 `metadata.json`/`dataset.zarr`，而是在 `backend/data/output/{dataset_id}/derived/{operation}_{cache_key}/` 下写入由 easyclimate `DataNode` 保存的 `metadata.json`（含 `metadata` 说明：变量、维度映射、规范化范围、方法、时间步数、`overall_mean`、`computed_at` 等 provenance）与 `result.zarr`（底层由 xarray 的 `DataArray.to_zarr` 写入 Zarr v2、未启用 consolidated metadata）。气候态、区域平均序列与带 `reduce_dims` 的变量平均结果使用确定性的 SHA-256 缓存键（由变量、角色映射、规范化范围生成，变量切片还包含 `reduce_dims`），相同选择第二次请求会命中缓存；纯切片不写缓存；`NaN`/`Inf` 在响应中转换为 `null`。当前区域平均不做面积加权（未引入 `cos(lat)` 权重）。
+### 计算边界与错误
+
+- 三个计算接口根据切片和降维之后的形状限制 JSON 输出。默认最多返回 1,000,000 个数据值，坐标不计入。修改 [配置文件](config/app_config.yaml) 的 `max_result_values` 后重启后端即可调整。它不限制文件大小或中间计算量。
+- 参数不合法时返回 HTTP 422。类型错误使用 `VALIDATION_ERROR`，业务错误的 `details.field` 指明字段。常见错误包括 `VARIABLE_NOT_FOUND`、`INVALID_DIMENSION_MAPPING`、`MISSING_ROLE_DIMENSION`、`INVALID_RANGE`、`INVALID_REDUCE_DIMS`、`MISSING_COORDINATE`。非实数求平均返回 `UNSUPPORTED_VARIABLE_TYPE`，结果超限返回 `RESULT_TOO_LARGE`。
+- 原文件无法打开时返回 HTTP 422 和 `INVALID_NETCDF_FILE`。缓存读写失败分别返回 HTTP 500 和 `DATANODE_READ_ERROR`、`DATANODE_WRITE_ERROR`。
+- 空间平均对格点等权。存在缺测值时，先计算每个格点的时间平均再做空间平均，结果可能与对区域时间序列再取均值不同。JSON 中的 `NaN` 与 `Inf` 会转为 `null`。
+
+### 后端调用链与缓存
+
+1. [数据集路由](backend/app/api/datasets.py) 接收 Pydantic 模型，处理 v1 坐标别名及存储异常。
+2. [DatasetStore.open_dataset](backend/app/services/dataset_store.py) 在同一进程内按数据集 ID 协调构建、分析和删除。不同数据集可并发处理。共享写入目录时应使用单个后端进程。
+3. [选择解析](backend/app/processing/selection.py) 负责维度、类型、范围和切片。[空间统计](backend/app/processing/spatial.py) 使用已切片的数据，不读写文件。
+4. [分析服务](backend/app/services/spatial_analysis.py) 先查询目标结果。区域平均序列命中时直接返回，`climatology_cache_hit` 反映对应气候态缓存文件是否存在，不加载整张空间场。
+5. [派生缓存](backend/app/services/derived_cache.py) 将计算结果及其来源保存在 `backend/data/output/{dataset_id}/derived/{operation}_{cache_key}/` 下的 `result.zarr` 和 `metadata.json`。原始 DataNode 独立保留。缓存键纳入版本、变量、维度映射、规范化范围及平均维度。版本 2 保留纳秒精度，旧版派生缓存不会命中，也不会被自动删除。
 
 ## 前端环境准备
 
@@ -234,7 +253,7 @@ npm run dev
 
 全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
 
-当前真实接通的业务功能只有：
+工作台当前支持以下操作。
 
 - 通过工具栏“文件 → 上传数据集”选择 `.nc`、`.nc4`、`.cdf` 文件，上传后自动读取结构；侧边栏和工作台空状态不再重复提供上传/下载按钮。
 - 进入应用时自动调用 `/api/v1/datasets/datalist` 读取已上传文件并显示在侧边栏；上传新文件成功后会自动刷新该列表。
@@ -244,6 +263,7 @@ npm run dev
 - 展示后端返回的维度、数据变量、坐标、可展开属性与全局属性；支持刷新结构和重新上传。
 - 通过工具栏“文件 → 下载原文件”下载当前选中的原文件。
 - 处理上传中、读取中、错误重试、下载失败和无权限文件后缀；不展示 mock 数据。
+- 选择变量并确认维度映射后，可在图表视图查看一维序列，在分析视图查看二维场并求平均，或在地图和图表视图查看三维变量的气候态和区域平均。刷新同一数据集结构时保留仍有效的变量选择和范围。
 
 其余业务入口在 [Feature Registry](frontend/src/features/registry.ts) 中统一登记为 `planned`。工具类、按钮、侧边栏和输入区未接入时会明确禁用并标注状态。
 
@@ -252,10 +272,10 @@ npm run dev
 - `src/theme/`：`tokens.ts`、`antd-theme.ts`、`global.css` 统一颜色、字号、间距、圆角和 Ant Design 主题。
 - `src/components/layout|navigation|common/`：Header、Toolbar 溢出、Sidebar、按钮、状态标签与空状态组件。
 - `src/features/registry.ts`：Toolbar 分组、功能入口、状态与可用性约定。
-- `src/features/workspace/`：上传/下载会话 Context、工作台侧栏、真实数据集结构视图与预留视图。
+- `src/features/workspace/`：上传/下载会话 Context、工作台侧栏、数据结构、地图、图表与分析视图。
 - `src/features/chat/`：Chat 侧栏、空状态与禁用输入区。
 - `src/pages/` 与 `src/router.tsx`：`WorkspacePage`、`ChatPage` 和双路由配置。
-- `src/api/`：集中封装 health、文件列表、上传、元数据与下载接口。
+- `src/api/`：集中封装健康检查、数据集管理和计算接口。
 
 ## 运行测试与构建
 

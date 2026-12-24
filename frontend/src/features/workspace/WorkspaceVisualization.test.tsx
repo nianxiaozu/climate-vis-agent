@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -142,6 +142,53 @@ beforeEach(() => {
 })
 
 describe('workspace ECharts views with real API requests', () => {
+  it('keeps the variable, mapping and range while refreshing the current dataset', async () => {
+    const user = userEvent.setup()
+    await openDataset(user, 'temperature')
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2001')
+
+    let complete!: (metadata: DatasetMetadata) => void
+    mocks.getDatasetMetadata.mockReturnValueOnce(
+      new Promise<DatasetMetadata>((resolve) => { complete = resolve }),
+    )
+    await user.click(screen.getByRole('button', { name: '刷新结构' }))
+    await screen.findByText('正在读取数据集结构')
+    await act(async () => complete({ ...BASE_METADATA }))
+    expect(await screen.findByLabelText('时间范围起始')).toHaveValue('2000')
+
+    mocks.getRegionalMean.mockResolvedValue(REGIONAL)
+    await user.click(screen.getByRole('tab', { name: '图表视图' }))
+    await waitFor(() => expect(mocks.getRegionalMean).toHaveBeenCalledWith(
+      DATASET_ID,
+      {
+        variable: 'temperature',
+        dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+        time_range: [2000, 2001],
+      },
+      expect.any(AbortSignal),
+    ))
+  })
+
+  it('ignores a late response after a map request is superseded', async () => {
+    const user = userEvent.setup()
+    let finishOld!: (data: typeof CLIMATOLOGY) => void
+    mocks.getClimatology
+      .mockReturnValueOnce(new Promise<typeof CLIMATOLOGY>((resolve) => { finishOld = resolve }))
+      .mockResolvedValue(CLIMATOLOGY)
+    await openDataset(user, 'temperature')
+    await user.click(screen.getByRole('tab', { name: '地图视图' }))
+    await screen.findByText('正在计算气候态空间场…')
+    const signal = mocks.getClimatology.mock.calls[0][2] as AbortSignal
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2001')
+    expect(signal.aborted).toBe(true)
+    await screen.findByText(/时间步 2/)
+    await act(async () => finishOld({ ...CLIMATOLOGY, time_count: 99 }))
+    expect(screen.queryByText(/时间步 99/)).not.toBeInTheDocument()
+    expect(screen.getByText(/时间步 2/)).toBeInTheDocument()
+  })
+
   it('draws a 1D variable series via variable-data and does not offer a map view', async () => {
     const user = userEvent.setup()
     mocks.getDatasetMetadata.mockResolvedValue({

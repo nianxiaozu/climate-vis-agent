@@ -1,8 +1,9 @@
 from typing import TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt
 
-RangeBound: TypeAlias = int | float | str
+Number: TypeAlias = StrictInt | StrictFloat
+RangeBound: TypeAlias = Number | str
 
 
 class DatasetItem(BaseModel):
@@ -35,12 +36,12 @@ class DatasetMetadata(BaseModel):
 class Selection(BaseModel):
     """单个数据变量的计算选择；dimensions 仅允许 time / lat / lon 角色键。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     variable: str = Field(min_length=1)
     dimensions: dict[str, str | None] = Field(default_factory=dict)
     time_range: tuple[RangeBound, RangeBound] | None = None
-    spatial_range: dict[str, tuple[float, float] | None] | None = None
+    spatial_range: dict[str, tuple[Number, Number] | None] | None = None
 
 
 class VariableDataRequest(Selection):

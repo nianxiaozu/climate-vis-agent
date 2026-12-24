@@ -5,7 +5,6 @@ import { getVariableData } from '../../api/client'
 import { EChartBox } from '../../components/charts/EChartBox'
 import { AppButton } from '../../components/common/AppButton'
 import { EmptyState } from '../../components/common/EmptyState'
-import { buildSelectionRequest } from './analysisSelection'
 import {
   buildLineOption,
   buildMatrixFieldOption,
@@ -18,9 +17,8 @@ import { useAbortableQuery } from './useAbortableQuery'
 import {
   asNumericMatrix,
   asNumericVector,
-  getRoleForDimension,
+  dimensionLabel,
   getVariableCoordinate,
-  getVariableDataDims,
   transposeMatrix,
 } from './variableData'
 import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
@@ -37,7 +35,7 @@ export function WorkspaceAnalysisView({
   active?: boolean
 }) {
   const { dataset } = useDatasetSession()
-  const { selectedVariable, roleMapping, ranges, branch } =
+  const { selectedVariable, roleMapping, selectionResult, branch } =
     useWorkspaceAnalysis()
   const [reduceDims, setReduceDims] = useState<string[]>([])
   const [submittedDims, setSubmittedDims] = useState<string[] | null>(null)
@@ -51,59 +49,23 @@ export function WorkspaceAnalysisView({
     setSubmittedDims(null)
   }, [dimensionKey])
 
-  const built = useMemo(
-    () =>
-      buildSelectionRequest({
-        variable: selectedVariable?.name ?? null,
-        dimensions: selectedVariable?.dimensions ?? [],
-        mapping: roleMapping,
-        ranges,
-      }),
-    [selectedVariable, roleMapping, ranges],
+  const fieldRequest =
+    active && branch?.kind === 'field-2d' ? selectionResult.selection : null
+  const averageRequest = useMemo(
+    () => fieldRequest && submittedDims
+      ? { ...fieldRequest, reduce_dims: submittedDims }
+      : null,
+    [fieldRequest, submittedDims],
   )
-  const selectionKey = built.selection ? JSON.stringify(built.selection) : null
-  const fieldKey =
-    active &&
-    dataset &&
-    selectedVariable &&
-    branch?.kind === 'field-2d' &&
-    built.selection
-      ? `field:${dataset.dataset_id}:${selectedVariable.name}:${selectionKey}`
-      : null
-  const averageRequest = useMemo(() => {
-    if (!built.selection || !submittedDims || submittedDims.length === 0) {
-      return null
-    }
-    return { ...built.selection, reduce_dims: submittedDims }
-  }, [built.selection, submittedDims])
-  const averageKey =
-    active &&
-    dataset &&
-    selectedVariable &&
-    branch?.kind === 'field-2d' &&
-    averageRequest
-      ? `average:${dataset.dataset_id}:${selectedVariable.name}:${JSON.stringify(averageRequest)}`
-      : null
-
-  const fieldQuery = useAbortableQuery(fieldKey, (signal) => {
-    if (!dataset || !built.selection) {
-      return Promise.reject(new Error('缺少二维场请求参数。'))
-    }
-    return getVariableData(dataset.dataset_id, built.selection, signal)
-  })
-  const averageQuery = useAbortableQuery(averageKey, (signal) => {
-    if (!dataset || !averageRequest) {
-      return Promise.reject(new Error('缺少平均序列请求参数。'))
-    }
-    return getVariableData(dataset.dataset_id, averageRequest, signal)
-  })
+  const fieldQuery = useAbortableQuery(dataset?.dataset_id, fieldRequest, getVariableData)
+  const averageQuery = useAbortableQuery(dataset?.dataset_id, averageRequest, getVariableData)
 
   const fieldChart = useMemo(() => {
     const response = fieldQuery.data
     if (!response || !selectedVariable) {
       return { option: null, hasData: false }
     }
-    const dims = getVariableDataDims(response)
+    const dims = response.dims
     const numeric = asNumericMatrix(response.values)
     const hasData = countFiniteMatrixValues(numeric) > 0
     if (dims.length !== 2 || !hasData) {
@@ -121,18 +83,11 @@ export function WorkspaceAnalysisView({
       ((dim0 === latDim && dim1 === lonDim) ||
         (dim0 === lonDim && dim1 === latDim))
     ) {
-      const coordinate0 = getVariableCoordinate(response, dim0, roleMapping)
-      const coordinate1 = getVariableCoordinate(response, dim1, roleMapping)
-      const lat = dim0 === latDim ? coordinate0 : coordinate1
-      const lon = dim0 === lonDim ? coordinate0 : coordinate1
-      const values =
-        dim0 === latDim && dim1 === lonDim
-          ? numeric
-          : transposeMatrix(
-              numeric,
-              dim1 === latDim ? coordinate1.length : coordinate0.length,
-              dim0 === lonDim ? coordinate0.length : coordinate1.length,
-            )
+      const lat = getVariableCoordinate(response, latDim)
+      const lon = getVariableCoordinate(response, lonDim)
+      const values = dim0 === latDim
+        ? numeric
+        : transposeMatrix(numeric, lat.length, lon.length)
       return {
         hasData,
         option: buildSpatialFieldOption({
@@ -145,17 +100,11 @@ export function WorkspaceAnalysisView({
         }),
       }
     }
-    const xValues = getVariableCoordinate(response, dim1, roleMapping)
-    const yValues = getVariableCoordinate(response, dim0, roleMapping)
     return {
       hasData,
       option: buildMatrixFieldOption({
-        xValues:
-          xValues.length > 0
-            ? xValues
-            : numeric[0]?.map((_, index) => index) ?? [],
-        yValues:
-          yValues.length > 0 ? yValues : numeric.map((_, index) => index),
+        xValues: getVariableCoordinate(response, dim1),
+        yValues: getVariableCoordinate(response, dim0),
         values: numeric,
         xName: dim1,
         yName: dim0,
@@ -231,10 +180,10 @@ export function WorkspaceAnalysisView({
       </div>
     )
   }
-  if (!built.selection) {
+  if (!selectionResult.selection) {
     return (
       <div className={styles.reservedView}>
-        <RequestError message={built.errors[0] ?? '分析视图参数无效。'} />
+        <RequestError message={selectionResult.errors[0] ?? '分析视图参数无效。'} />
       </div>
     )
   }
@@ -244,17 +193,8 @@ export function WorkspaceAnalysisView({
     value: dimension,
   }))
   const averageResponse = averageQuery.data
-  const averageDims = averageResponse
-    ? getVariableDataDims(averageResponse)
-    : []
-  const averageIsVector =
-    averageResponse !== null &&
-    Array.isArray(averageResponse.values) &&
-    averageResponse.shape.length >= 1 &&
-    averageDims.length >= 1
-  const averageTitle = averageResponse
-    ? averageResponse.long_name || selectedVariable.name
-    : selectedVariable.name
+  const averageDimension = averageResponse?.dims[0]
+  const averageTitle = averageResponse?.long_name || selectedVariable.name
 
   return (
     <section className={styles.chartPanel} aria-label="二维空间场与平均序列">
@@ -330,7 +270,7 @@ export function WorkspaceAnalysisView({
               onRetry={averageQuery.reload}
             />
           ) : averageResponse ? (
-            averageIsVector ? (
+            averageDimension ? (
               <div className={styles.averageResult}>
                 <ResultHeader
                   title={`${averageTitle} · 平均序列`}
@@ -339,34 +279,9 @@ export function WorkspaceAnalysisView({
                 />
                 <EChartBox
                   option={buildLineOption({
-                    xValues: (() => {
-                      const xDimension = averageDims[0]
-                      const values = getVariableCoordinate(
-                        averageResponse,
-                        xDimension,
-                        roleMapping,
-                      )
-                      return values.length > 0
-                        ? values
-                        : asNumericVector(averageResponse.values).map(
-                            (_, index) => index,
-                          )
-                    })(),
-                    yValues: asNumericVector(
-                      Array.isArray(averageResponse.values)
-                        ? averageResponse.values
-                        : [],
-                    ),
-                    xName: (() => {
-                      const xDimension = averageDims[0]
-                      const role = getRoleForDimension(
-                        roleMapping,
-                        xDimension,
-                      )
-                      return role && role !== xDimension
-                        ? `${xDimension} (${role})`
-                        : xDimension
-                    })(),
+                    xValues: getVariableCoordinate(averageResponse, averageDimension),
+                    yValues: asNumericVector(averageResponse.values),
+                    xName: dimensionLabel(roleMapping, averageDimension),
                     seriesName: selectedVariable.name,
                     title: `${averageTitle} · 平均序列`,
                     subtitle: `对 ${submittedDims.join('、')} 求平均${averageResponse.units ? ` · 单位: ${averageResponse.units}` : ''}`,
