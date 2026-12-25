@@ -90,5 +90,6 @@ def save_preprocess(
         [operation.model_dump(mode="json") for operation in operations],
         ensure_ascii=False,
     )
-    filename = f"preprocess_{selected.variable}.nc"
+    source_filename = store.get_filename(dataset_id)
+    filename = f"preprocess_{source_filename}.nc"
     return store.save_derived_dataset(dataset, filename)

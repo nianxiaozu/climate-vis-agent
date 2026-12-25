@@ -88,6 +88,11 @@ class DatasetStore:
             raise DatasetNotFoundError(dataset_id)
         return files[0]
 
+    def get_filename(self, dataset_id: str) -> str:
+        """获取指定数据集的源文件名。"""
+        _validate_id(dataset_id)
+        return self._source_file(dataset_id).name
+
     def get_download_file(self, dataset_id: str) -> Path:
         _validate_id(dataset_id)
         return self._source_file(dataset_id)
