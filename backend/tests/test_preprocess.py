@@ -1,5 +1,6 @@
 """预处理管线 API 与算子测试（真实合成 NetCDF）。"""
 
+import json
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -644,3 +645,66 @@ def test_nonexistent_dataset_returns_404(client):
     )
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "DATASET_NOT_FOUND"
+
+
+def test_save_preprocess_as_dataset(client, uploaded):
+    dataset_id, dataset = uploaded
+    save = client.post(
+        f"/api/v1/datasets/{dataset_id}/preprocess/save",
+        json={
+            "selection": {"variable": "noisy", "dimensions": SERIES_DIMS},
+            "operations": [{"op": "detrend", "params": {"dim": "year"}}],
+        },
+    )
+    assert save.status_code == 201
+    new_id = save.json()["dataset_id"]
+    assert len(new_id) == 32
+    assert save.json()["filename"] == "preprocess_noisy.nc"
+
+    # 出现在数据集列表
+    datalist = client.get("/api/v1/datasets/datalist").json()
+    assert new_id in [item["dataset_id"] for item in datalist]
+
+    # 可下载
+    download = client.get(f"/api/v1/datasets/download/{new_id}")
+    assert download.status_code == 200
+
+    # 元数据可读，变量名保持
+    meta = client.get(f"/api/v1/datasets/{new_id}").json()
+    assert meta["variables"][0]["name"] == "noisy"
+
+    # 可作为后续分析输入，读回的值等于去趋势结果
+    expected = dataset["noisy"] - xr.polyval(
+        dataset["year"], dataset["noisy"].polyfit(dim="year", deg=1).polyfit_coefficients
+    )
+    followup = client.post(
+        f"/api/v1/datasets/{new_id}/variable-data",
+        json={"variable": "noisy", "dimensions": SERIES_DIMS},
+    )
+    assert followup.status_code == 200
+    np.testing.assert_allclose(followup.json()["values"], expected.values, atol=1e-6)
+
+
+def test_save_preprocess_stores_history(client, uploaded):
+    dataset_id, _ = uploaded
+    save = client.post(
+        f"/api/v1/datasets/{dataset_id}/preprocess/save",
+        json={
+            "selection": {"variable": "noisy", "dimensions": SERIES_DIMS},
+            "operations": [
+                {"op": "detrend", "params": {"dim": "year"}},
+                {"op": "standardize", "params": {"dim": "year"}},
+            ],
+        },
+    )
+    assert save.status_code == 201
+    new_id = save.json()["dataset_id"]
+
+    meta = client.get(f"/api/v1/datasets/{new_id}").json()
+    history = json.loads(meta["attributes"]["preprocess_history"])
+    # 次序与操作名一致，参数为补齐默认值后的完整参数。
+    assert [op["op"] for op in history] == ["detrend", "standardize"]
+    assert history[0]["params"]["dim"] == "year"
+    assert history[0]["params"]["order"] == 1
+    assert history[1]["params"]["dim"] == "year"
+    assert history[1]["params"]["method"] == "zscore"

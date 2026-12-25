@@ -13,6 +13,8 @@
 - `POST /api/v1/datasets/{dataset_id}/variable-data` 返回单个变量的真实数据切片（可选维度平均）
 - `POST /api/v1/datasets/{dataset_id}/climatology` 返回时间平均气候态空间场
 - `POST /api/v1/datasets/{dataset_id}/regional-mean` 返回空间平均时间序列与全场平均标量
+- `POST /api/v1/datasets/{dataset_id}/preprocess` 按管线预处理单个变量（时序 + 空间算子）
+- `POST /api/v1/datasets/{dataset_id}/preprocess/save` 预处理并另存为新数据集
 - pytest + FastAPI `TestClient` 接口测试
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
@@ -47,6 +49,8 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
 - 变量切片接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/variable-data`
 - 气候态接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/climatology`
 - 区域平均接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/regional-mean`
+- 预处理接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/preprocess`
+- 预处理另存接口：`POST http://127.0.0.1:8000/api/v1/datasets/{dataset_id}/preprocess/save`
 - Swagger 文档：`http://127.0.0.1:8000/docs`
 - OpenAPI 描述：`http://127.0.0.1:8000/openapi.json`
 
@@ -226,6 +230,84 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 3. [选择解析](backend/app/processing/selection.py) 负责维度、类型、范围和切片。[空间统计](backend/app/processing/spatial.py) 使用已切片的数据，不读写文件。
 4. [分析服务](backend/app/services/spatial_analysis.py) 先查询目标结果。区域平均序列命中时直接返回，`climatology_cache_hit` 反映对应气候态缓存文件是否存在，不加载整张空间场。
 5. [派生缓存](backend/app/services/derived_cache.py) 将计算结果及其来源保存在 `backend/data/output/{dataset_id}/derived/{operation}_{cache_key}/` 下的 `result.zarr` 和 `metadata.json`。原始 DataNode 独立保留。缓存键纳入版本、变量、维度映射、规范化范围及平均维度。版本 2 保留纳秒精度，旧版派生缓存不会命中，也不会被自动删除。
+
+## 数据预处理 API
+
+预处理以「管线」为单位：一次请求对一个变量按顺序执行若干操作。两个接口共用同一个 `PreprocessRequest`，它由 `selection`（沿用上面的 `Selection`）和有序的 `operations` 组成：
+
+```json
+{
+  "selection": {
+    "variable": "temperature",
+    "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+    "time_range": [2000, 2001],
+    "spatial_range": {"lat": [10, 20], "lon": [100, 120]}
+  },
+  "operations": [
+    {"op": "detrend", "params": {"dim": "year"}},
+    {"op": "standardize", "params": {"dim": "year", "method": "zscore"}},
+    {"op": "filter", "params": {"dim": "year", "pass_type": "low", "period": 10}}
+  ]
+}
+```
+
+操作按 `operations` 的顺序依次执行，前一步的输出是后一步的输入。算子参数里引用的 `dim`/`lat_dim`/`lon_dim` 是**实际维度名**（与 `selection.dimensions` 的角色映射一致，不硬编码 `time`/`lat`/`lon`）。
+
+### 计算接口
+
+- `POST /api/v1/datasets/{dataset_id}/preprocess`：按管线预处理并返回结果。响应结构与 `variable-data` 相同（`dims`、`coordinates`、`values`、`units`、`long_name`、`shape`），额外返回 `operations`（回显）与 `cache_key`。相同管线（选择 + 操作 + 参数 + 顺序）会命中派生缓存，`cache_hit` 为 `true`。
+- `POST /api/v1/datasets/{dataset_id}/preprocess/save`：按管线预处理，并把结果**另存为新数据集**，返回 HTTP 201 与 `DatasetItem`（新 `dataset_id`、`filename`）。新数据集会出现在 `datalist`，可下载、可读取元数据、可作为后续计算的输入。
+
+### 算子
+
+时序算子沿单个 `dim` 执行：
+
+| 算子 | 说明 | 关键参数 |
+|---|---|---|
+| `detrend` | 多项式去趋势（默认线性） | `dim`、`order`（默认 1） |
+| `standardize` | 标准化（zscore / minmax / robust / mean），结果单位为 `1` | `dim`、`method`（默认 zscore）、`ddof`、`feature_range`、`q_low`、`q_high` |
+| `deseasonalize` | 减去季节气候态，去除季节循环 | `dim`、`cycle`（默认 month） |
+| `filter` | 滤波（巴特沃斯 / Lanczos × 低通 / 高通 / 带通） | `dim`、`method`（默认 butter）、`pass_type`（默认 low）、`period`、`sampling_frequency`、`order`、`window_length` |
+| `smooth` | 滑动平均平滑 | `dim`、`window`、`center`（默认 true） |
+| `interp` | 沿 `dim` 插值填补缺测 | `dim`、`method`（默认 linear） |
+
+空间算子作用于经纬度场：
+
+| 算子 | 说明 | 关键参数 |
+|---|---|---|
+| `weighted_mean` / `weighted_std` | 沿 `(lat, lon)` 做 `cos(lat)` 面积加权平均 / 标准差 | `lat_dim`、`lon_dim` |
+| `std_field` | 沿 `dim` 求标准差，得到标准差场 | `dim`（默认 time） |
+| `anomaly` | 距平（减去沿 `dim` 的平均） | `dim`（默认 time） |
+| `regrid` | 网格插值（linear / nearest / cubic / conservative） | `method`、`target_lat`、`target_lon` |
+| `spatial_smooth` | 空间平滑（高斯 / 矩形 / 5 点或 9 点） | `method`、`n`、`times` |
+| `mask` | 矩形区域掩膜，区域外置为缺测 | `lon1`、`lon2`、`lat1`、`lat2` |
+
+滤波优先使用 easyclimate 现有函数（`calc_butter_*`、`calc_lanczos_*`、`calc_spatial_smooth_*`、`interp_mesh2mesh`、`mask_custom_rectangular_box`、`timeseries_normalize_*`）。easyclimate 没有时间序列平滑/插值，这两项落到 xarray 原生接口（`rolling` / `interpolate_na`）。区域加权使用 `cos(lat)`（纬度余弦，不做球面面积积分）。
+
+### 逐点滤波 / 去趋势 / 标准化
+
+时序算子（`detrend`、`standardize`、`filter`、`smooth`、`interp`、`deseasonalize`）沿单个 `dim` 执行。对多维场（如 `(time, lat, lon)`）把 `dim` 指定为时间轴时，算子会对每个 `(lat, lon)` 格点**独立**执行——这就是「逐点滤波 / 逐点去趋势 / 逐点标准化」，**无需单独的逐点算子**。例如对三维温度场逐点去趋势：
+
+```json
+{"op": "detrend", "params": {"dim": "year"}}
+```
+
+### 另存与溯源
+
+`preprocess/save` 把结果序列化为 NetCDF 并注册为新数据集，同时把「执行了哪些操作、次序、补齐默认值后的参数」写入该数据集的全局属性 `preprocess_history`（JSON 字符串）。前端通过 `GET /api/v1/datasets/{新id}` 的 `attributes.preprocess_history` 读取并 `JSON.parse` 展示：
+
+```json
+[
+  {"op": "detrend",     "params": {"dim": "year", "order": 1}},
+  {"op": "standardize", "params": {"dim": "year", "method": "zscore", "ddof": 1, "feature_range": [0.0, 1.0], "q_low": 0.25, "q_high": 0.75}}
+]
+```
+
+### 预处理边界与错误
+
+- 输入与中间网格的值数受 `max_preprocess_values` 限制（默认 20,000,000），输出受 `max_result_values` 限制（默认 1,000,000）。先归约再返回较小结果是允许的。
+- 未知算子返回 `UNKNOWN_OPERATION`；参数不合法返回 `INVALID_PREPROCESS_PARAMS`；输入规模超限返回 `PREPROCESS_TOO_LARGE`，输出超限返回 `RESULT_TOO_LARGE`。错误 `details` 含 `operation_index` 与 `op`，指明出错的第几步。
+- 派生缓存键纳入 `preprocess_version`，算法、参数默认值或结果语义改变时递增，旧缓存不会命中也不会被自动删除。
 
 ## 前端环境准备
 

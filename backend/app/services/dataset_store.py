@@ -68,6 +68,16 @@ class DatasetStore:
             Path(staging).rename(self.update_dir / dataset_id)
         return DatasetItem(dataset_id=dataset_id, filename=name)
 
+    def save_derived_dataset(self, dataset: xr.Dataset, filename: str) -> DatasetItem:
+        """把派生结果序列化为 NetCDF 并注册为新数据集（可列表、可下载、可继续处理）。"""
+        name = Path(filename).name
+        dataset_id = uuid4().hex
+        self.update_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=self.update_dir) as staging:
+            dataset.to_netcdf(Path(staging) / name, engine="netcdf4")
+            Path(staging).rename(self.update_dir / dataset_id)
+        return DatasetItem(dataset_id=dataset_id, filename=name)
+
     def _source_file(self, dataset_id: str) -> Path:
         directory = self.update_dir / dataset_id
         try:

@@ -157,6 +157,18 @@ def preprocess(dataset_id: str, request: PreprocessRequest, store: Store) -> Pre
     return preprocess_service.get_preprocess(store, dataset_id, request)
 
 
+@router.post(
+    "/{dataset_id}/preprocess/save",
+    summary="预处理并另存为新数据集",
+    status_code=status.HTTP_201_CREATED,
+    responses=DATA_ERRORS,
+)
+def save_preprocess_dataset(
+    dataset_id: str, request: PreprocessRequest, store: Store
+) -> DatasetItem:
+    return preprocess_service.save_preprocess(store, dataset_id, request)
+
+
 @router.get("/{dataset_id}", summary="读取 NetCDF 元数据并缓存 DataNode", responses=DATA_ERRORS)
 def get_dataset(dataset_id: str, store: Store) -> DatasetMetadata:
     return store.get_metadata(dataset_id)
