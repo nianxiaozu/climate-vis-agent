@@ -53,6 +53,8 @@ class AppConfig:
 
     logging: LoggingConfig
     max_result_values: int = 1_000_000
+    # 预处理输入和中间网格的值数上限，允许先归约再返回较小的结果。
+    max_preprocess_values: int = 20_000_000
     # 当前只配置日志时，允许 LLM 配置缺省，后续接入模型时再填写
     llm: LLMConfig = field(default_factory=LLMConfig)
 

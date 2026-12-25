@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,13 @@ from app.services.nodes import DatasetNodeReadError, open_node, write_node
 
 
 class DerivedCache:
-    def __init__(self, node_dir: Path, selection: ResolvedSelection) -> None:
+    def __init__(
+        self,
+        node_dir: Path,
+        selection: ResolvedSelection,
+        *,
+        extra_parameters: dict[str, Any] | None = None,
+    ) -> None:
         self.directory = node_dir / "derived"
         self.variable = selection.variable
         self.parameters = {
@@ -23,6 +30,8 @@ class DerivedCache:
             "spatial_range": {k: v for k, v in selection.ranges.items() if k != "time"} or None,
             "reduce_dims": sorted(selection.reduce_dims),
         }
+        if extra_parameters:
+            self.parameters.update(extra_parameters)
         encoded = json.dumps(self.parameters, sort_keys=True, ensure_ascii=False)
         self.key = hashlib.sha256(encoded.encode()).hexdigest()[:32]
 
@@ -33,7 +42,9 @@ class DerivedCache:
         directory = self.path(operation)
         return (directory / "metadata.json").is_file() and (directory / "result.zarr").is_dir()
 
-    def read(self, operation: str) -> tuple[xr.DataArray, dict[str, Any]] | None:
+    def read(
+        self, operation: str, *, validate: Callable[[xr.DataArray], None] | None = None
+    ) -> tuple[xr.DataArray, dict[str, Any]] | None:
         directory = self.path(operation)
         if not (directory / "metadata.json").is_file():
             return None
@@ -43,7 +54,10 @@ class DerivedCache:
                 metadata = node["metadata"]
                 if not isinstance(metadata, dict) or self.variable not in dataset.data_vars:
                     raise DatasetNodeReadError(directory)
-                return dataset[self.variable].load(), metadata
+                result = dataset[self.variable]
+                if validate is not None:
+                    validate(result)
+                return result.load(), metadata
             except (KeyError, OSError, ValueError) as exc:
                 raise DatasetNodeReadError(directory) from exc
 

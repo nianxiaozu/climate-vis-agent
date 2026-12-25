@@ -316,12 +316,14 @@ dependencies = [
     { name = "python-multipart" },
     { name = "uvicorn" },
     { name = "xarray" },
+    { name = "xarray-regrid" },
 ]
 
 [package.dev-dependencies]
 dev = [
     { name = "httpx2" },
     { name = "pytest" },
+    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -339,12 +341,14 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.37" },
     { name = "uvicorn" },
     { name = "xarray", specifier = ">=2026.12.0" },
+    { name = "xarray-regrid", specifier = ">=0.4.2" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "pytest" },
+    { name = "scipy" },
 ]
 
 [[package]]

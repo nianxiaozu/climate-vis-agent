@@ -16,7 +16,8 @@ from app.schemas.datasets import (
     VariableDataRequest,
     VariableDataResponse,
 )
-from app.services import spatial_analysis
+from app.schemas.preprocess import PreprocessRequest, PreprocessResponse
+from app.services import preprocess_service, spatial_analysis
 from app.services.dataset_store import (
     DatasetNotFoundError,
     DatasetStore,
@@ -147,6 +148,13 @@ def climatology(dataset_id: str, selection: Selection, store: Store) -> Climatol
 )
 def regional_mean(dataset_id: str, selection: Selection, store: Store) -> RegionalMeanResponse:
     return spatial_analysis.get_regional_mean(store, dataset_id, selection)
+
+
+@router.post(
+    "/{dataset_id}/preprocess", summary="按管线预处理单个数据变量", responses=DATA_ERRORS
+)
+def preprocess(dataset_id: str, request: PreprocessRequest, store: Store) -> PreprocessResponse:
+    return preprocess_service.get_preprocess(store, dataset_id, request)
 
 
 @router.get("/{dataset_id}", summary="读取 NetCDF 元数据并缓存 DataNode", responses=DATA_ERRORS)
