@@ -51,6 +51,21 @@ export interface VariableDataRequest extends SelectionRequest {
   reduce_dims?: string[] | null
 }
 
+export interface PreprocessOperation {
+  op: string
+  params: Record<string, JsonValue>
+}
+
+export interface PreprocessRequest {
+  selection: SelectionRequest
+  operations: PreprocessOperation[]
+}
+
+export interface PreprocessResponse extends VariableDataResponse {
+  operations: PreprocessOperation[]
+  cache_key: string
+}
+
 export interface VariableDataResponse {
   variable: string
   dimensions: Record<string, string | null>

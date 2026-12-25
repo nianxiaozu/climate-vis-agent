@@ -10,6 +10,8 @@ import {
   getDatasetMetadata,
   getRegionalMean,
   getVariableData,
+  previewPreprocess,
+  savePreprocess,
   uploadDataset,
 } from './client'
 import type { DatasetItem, DatasetMetadata } from './types'
@@ -27,6 +29,21 @@ afterEach(() => {
 })
 
 describe('API client', () => {
+  it.each([
+    [previewPreprocess, 'preprocess', 200],
+    [savePreprocess, 'preprocess/save', 201],
+  ] as const)('posts an ordered pipeline to its own action', async (action, path, status) => {
+    const body = {
+      selection: { variable: 'tas', dimensions: { time: 'date' } },
+      operations: [{ op: 'detrend', params: { dim: 'date' } }, { op: 'anomaly', params: { dim: 'date' } }],
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(status, {}))
+    vi.stubGlobal('fetch', fetchMock)
+    await action('a/b', body)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/v1/datasets/a%2Fb/${path}`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(body) }))
+  })
+
   it('checks the real health endpoint', async () => {
     const fetchMock = vi
       .fn()

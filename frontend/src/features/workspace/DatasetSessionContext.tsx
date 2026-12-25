@@ -15,11 +15,13 @@ import {
   getDatasetList,
   getDatasetMetadata,
   isAbortError,
+  savePreprocess,
   uploadDataset,
 } from '../../api/client'
 import type {
   DatasetItem,
   DatasetMetadata,
+  PreprocessRequest,
 } from '../../api/types'
 
 const ALLOWED_SUFFIXES = ['.nc', '.nc4', '.cdf']
@@ -46,6 +48,7 @@ interface DatasetSessionValue {
   closeDatasetPicker: () => void
   openFilePicker: () => void
   uploadFile: (file: File) => Promise<void>
+  savePreprocessedDataset: (datasetId: string, body: PreprocessRequest) => Promise<DatasetItem>
   selectDataset: (item: DatasetItem) => Promise<void>
   refreshMetadata: () => Promise<void>
   downloadDataset: () => Promise<void>
@@ -144,6 +147,13 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
 
   function openFilePicker(): void {
     fileInputRef.current?.click()
+  }
+
+  async function savePreprocessedDataset(datasetId: string, body: PreprocessRequest) {
+    const item = await savePreprocess(datasetId, body)
+    setDatasets((items) => [item, ...items.filter(({ dataset_id }) => dataset_id !== item.dataset_id)])
+    void fetchDatasetList()
+    return item
   }
 
   function openDatasetPicker(): void {
@@ -280,6 +290,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     closeDatasetPicker: () => setIsDatasetPickerOpen(false),
     openFilePicker,
     uploadFile,
+    savePreprocessedDataset,
     selectDataset,
     refreshMetadata,
     downloadDataset,

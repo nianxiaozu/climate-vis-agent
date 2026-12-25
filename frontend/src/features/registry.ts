@@ -17,7 +17,7 @@ export type FeatureAction =
   | 'data.list'
   | 'data.refresh'
 
-export type WorkspaceView = 'data' | 'map' | 'chart'
+export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess'
 export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
 
 export interface FeatureDefinition {
@@ -116,7 +116,8 @@ const FEATURES: FeatureDefinition[] = [
     group: 'timeseries',
     label: '预处理',
     description: '去趋势、滤波和标准化。',
-    status: 'planned',
+    status: 'active',
+    route: '/workspace?view=preprocess',
   },
   {
     id: 'timeseries.summary',

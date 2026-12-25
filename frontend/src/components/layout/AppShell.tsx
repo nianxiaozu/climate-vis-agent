@@ -62,6 +62,7 @@ export function AppShell() {
         : { available: true },
     'data.series': analysisAvailability,
     'data.field': analysisAvailability,
+    'timeseries.preprocess': analysisAvailability,
   }
 
   function handleFeatureSelect(feature: FeatureDefinition): void {

@@ -4,6 +4,8 @@ import type {
   DatasetMetadata,
   HealthResponse,
   JsonValue,
+  PreprocessRequest,
+  PreprocessResponse,
   RegionalMeanResponse,
   SelectionRequest,
   VariableDataRequest,
@@ -173,8 +175,8 @@ export async function deleteDataset(
 
 function postDatasetJson<T>(
   datasetId: string,
-  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean',
-  body: SelectionRequest | VariableDataRequest,
+  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean' | 'preprocess' | 'preprocess/save',
+  body: SelectionRequest | VariableDataRequest | PreprocessRequest,
   signal?: AbortSignal,
 ): Promise<T> {
   return requestJson<T>(
@@ -186,6 +188,14 @@ function postDatasetJson<T>(
       signal,
     },
   )
+}
+
+export function previewPreprocess(datasetId: string, body: PreprocessRequest, signal?: AbortSignal) {
+  return postDatasetJson<PreprocessResponse>(datasetId, 'preprocess', body, signal)
+}
+
+export function savePreprocess(datasetId: string, body: PreprocessRequest) {
+  return postDatasetJson<DatasetItem>(datasetId, 'preprocess/save', body)
 }
 
 export function getVariableData(

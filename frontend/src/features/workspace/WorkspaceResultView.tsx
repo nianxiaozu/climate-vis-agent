@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 
 import { getClimatology, getRegionalMean, getVariableData } from '../../api/client'
-import type { RoleKey, SelectionRequest } from '../../api/types'
+import type { RoleKey, SelectionRequest, VariableDataResponse } from '../../api/types'
 import { EChartBox } from '../../components/charts/EChartBox'
 import { EmptyState } from '../../components/common/EmptyState'
 import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from './chartOptions'
@@ -200,6 +200,23 @@ function ResultPlot({
       )
     }
   }
+}
+
+/** 渲染已经计算好的预处理切片，无需再向数据接口发起请求。 */
+export function VariablePreviewPlot({ data, mapping }: {
+  data: VariableDataResponse
+  mapping: Record<RoleKey, string | null>
+}) {
+  const result = useMemo(() => ({ kind: 'variable' as const, data, reduceDims: [] }), [data])
+  const spatial = useMemo(() => prepareSpatialPlot(result, mapping), [result, mapping])
+  if (data.dims.length === 1) return <ResultPlot result={result} mapping={mapping} variable={data.variable} />
+  if (!spatial) return <EmptyState title="没有可绘制的数值" />
+  return (
+    <FieldAppearance range={spatial.range}>
+      {(scale) => <ResultPlot result={result} mapping={mapping} variable={data.variable}
+        spatialPlot={scale && spatial.render(scale)} />}
+    </FieldAppearance>
+  )
 }
 
 export function WorkspaceResultView({ view }: { view: ResultView }) {

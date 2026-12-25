@@ -53,6 +53,7 @@ describe('Feature Registry', () => {
       'file.delete',
       'file.download',
       'file.upload',
+      'timeseries.preprocess',
     ])
     expect(
       FEATURE_REGISTRY.filter((feature) => feature.status !== 'active').every(

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   getVariableData: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
+  previewPreprocess: vi.fn(),
+  savePreprocess: vi.fn(),
   uploadDataset: vi.fn(),
   downloadDatasetFile: vi.fn(),
   deleteDataset: vi.fn(),
@@ -140,6 +142,8 @@ beforeEach(() => {
   mocks.getVariableData.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
+  mocks.previewPreprocess.mockReset()
+  mocks.savePreprocess.mockReset()
   mocks.uploadDataset.mockReset()
   mocks.downloadDatasetFile.mockReset()
   mocks.deleteDataset.mockReset().mockResolvedValue(undefined)
@@ -148,6 +152,93 @@ beforeEach(() => {
   chartMocks.chart.resize.mockClear()
   chartMocks.chart.dispose.mockClear()
   chartMocks.chart.clear.mockClear()
+})
+
+describe('preprocessing workspace', () => {
+  async function openEditor(user: ReturnType<typeof userEvent.setup>) {
+    await openDataset(user, 'temperature')
+    await user.click(screen.getByRole('button', { name: '时序分析功能菜单' }))
+    await user.click(await screen.findByRole('menuitem', { name: '预处理' }))
+    expect(screen.getByRole('heading', { name: '预处理' })).toBeVisible()
+  }
+
+  it('saves a reordered pipeline directly, updates the catalog and keeps the source selected', async () => {
+    const user = userEvent.setup()
+    await openEditor(user)
+    await user.click(screen.getByRole('button', { name: '添加标准化' }))
+    await user.selectOptions(screen.getByLabelText('标准化方法'), 'minmax')
+    expect(screen.queryByLabelText('自由度修正')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('输出下限'), { target: { value: '-1' } })
+    await user.click(screen.getByRole('button', { name: '添加去趋势' }))
+    const list = screen.getByRole('region', { name: '处理步骤' })
+    const [first, second] = within(list).getAllByRole('listitem')
+    const dataTransfer = { setData: vi.fn() }
+    fireEvent.dragStart(within(second).getByTitle('拖动调整顺序'), { dataTransfer })
+    fireEvent.dragOver(first, { dataTransfer })
+    fireEvent.drop(first, { dataTransfer })
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2001')
+
+    const saved = { dataset_id: 'derived', filename: 'preprocess_temperature.nc' }
+    mocks.savePreprocess.mockResolvedValue(saved)
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, saved])
+    await user.click(screen.getByRole('button', { name: '另存为数据集' }))
+    expect(mocks.savePreprocess).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      selection: { variable: 'temperature', dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' }, time_range: [2000, 2001] },
+      operations: [
+        { op: 'detrend', params: { dim: 'year', order: 1 } },
+        { op: 'standardize', params: { dim: 'year', method: 'minmax', feature_range: [-1, 1] } },
+      ],
+    })
+    expect(await screen.findByRole('button', { name: /preprocess_temperature.nc/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /climate3d.nc/ })).toHaveAttribute('aria-pressed', 'true')
+    expect(mocks.previewPreprocess).not.toHaveBeenCalled()
+    expect(chartMocks.init).not.toHaveBeenCalled()
+  })
+
+  it('blocks invalid steps and identifies a failed operation without discarding its card', async () => {
+    const user = userEvent.setup()
+    await openEditor(user)
+    await user.click(screen.getByRole('button', { name: '添加标准化' }))
+    await user.selectOptions(screen.getByLabelText('标准化方法'), 'robust')
+    fireEvent.change(screen.getByLabelText('下分位数'), { target: { value: '0.9' } })
+    expect(screen.getByRole('button', { name: '运行预览' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '另存为数据集' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('下分位数'), { target: { value: '0.2' } })
+    mocks.savePreprocess.mockRejectedValueOnce(new ApiError('请缩小范围。', {
+      code: 'PREPROCESS_TOO_LARGE', status: 422, details: { operation_index: 0 },
+    }))
+    await user.click(screen.getByRole('button', { name: '另存为数据集' }))
+    expect(await screen.findByText('第 1 步：请缩小范围。')).toBeVisible()
+    expect(screen.getByLabelText('下分位数')).toHaveValue(0.2)
+    expect(screen.getByRole('button', { name: '另存为数据集' })).toBeEnabled()
+  })
+
+  it('previews on demand and drops an obsolete result when parameters change', async () => {
+    const user = userEvent.setup()
+    await openEditor(user)
+    await user.click(screen.getByRole('button', { name: '添加标准化' }))
+    let complete!: (data: unknown) => void
+    mocks.previewPreprocess.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
+    await user.click(screen.getByRole('button', { name: '运行预览' }))
+    const signal = mocks.previewPreprocess.mock.calls[0][2] as AbortSignal
+    await user.selectOptions(screen.getByLabelText('标准化方法'), 'mean')
+    expect(signal.aborted).toBe(true)
+    await act(async () => complete({}))
+    expect(screen.queryByRole('region', { name: '预处理结果' })).not.toBeInTheDocument()
+    mocks.previewPreprocess.mockResolvedValue({
+      variable: 'temperature', dims: ['year', 'latitude', 'longitude'], shape: [2, 2, 2], units: '1',
+      coordinates: { year: [2000, 2001], latitude: [10, 20], longitude: [100, 110] },
+      values: [[[1, 2], [3, 4]], [[5, 6], [7, 8]]], cache_key: 'preview',
+    })
+    await user.click(screen.getByRole('button', { name: '运行预览' }))
+    const preview = await screen.findByRole('region', { name: '预处理结果' })
+    const slice = within(preview).getByRole('spinbutton', { name: /year 切片索引/ })
+    fireEvent.change(slice, { target: { value: '1' } })
+    expect(within(preview).getByText('2001')).toBeVisible()
+    expect(mocks.previewPreprocess).toHaveBeenCalledTimes(2)
+    expect(mocks.savePreprocess).not.toHaveBeenCalled()
+  })
 })
 
 describe('workspace ECharts views with real API requests', () => {

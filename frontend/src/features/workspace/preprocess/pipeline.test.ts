@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest'
+
+import type { VariableMetadata } from '../../../api/types'
+import { inputShape, isAvailable, newStep, operatorNames, planPipeline, type Operator } from './pipeline'
+
+const mapping = { time: 'date', lat: 'y', lon: 'x' }
+const variable: VariableMetadata = {
+  name: 'tas', dimensions: ['date', 'y', 'x'], shape: [120, 4, 5], dtype: 'float32', attributes: {},
+}
+const coords = variable.dimensions.map((name, i) => ({
+  name, dimensions: [name], shape: [variable.shape[i]], dtype: i === 0 ? 'datetime64[ns]' : 'float64', attributes: {},
+}))
+const source = inputShape(variable, coords, mapping)
+function draft(op: Operator, values: Record<string, string> = {}) {
+  const step = newStep(1, op, source)
+  return { ...step, values: { ...step.values, ...values } }
+}
+function params(op: Operator, values: Record<string, string> = {}) {
+  return planPipeline([draft(op, values)], source).operations?.[0].params
+}
+
+describe('preprocessing pipeline', () => {
+  it('uses real axes, coordinate types and variable dtype to offer backend operators', () => {
+    expect(operatorNames.filter((op) => isAvailable(op, source))).toHaveLength(13)
+    const series = inputShape({ ...variable, shape: [120, 1, 1] }, [], mapping)
+    expect(isAvailable('filter', series)).toBe(true)
+    expect(isAvailable('regrid', series)).toBe(false)
+    expect(isAvailable('deseasonalize', series)).toBe(false)
+    const strings = inputShape({ ...variable, dtype: 'object' }, coords, mapping)
+    expect(operatorNames.filter((op) => isAvailable(op, strings))).toEqual(['mask'])
+    expect(isAvailable('deseasonalize', inputShape(variable, [{ ...coords[0], dtype: 'object' }], mapping))).toBe(true)
+  })
+
+  it.each([
+    ['zscore', { ddof: 1 }], ['minmax', { feature_range: [-1, 2] }],
+    ['robust', { q_low: 0.2, q_high: 0.8 }], ['mean', {}],
+  ] as const)('only submits parameters used by %s', (method, expected) => {
+    expect(params('standardize', { method, rangeLow: '-1', rangeHigh: '2', q_low: '0.2', q_high: '0.8' }))
+      .toEqual({ dim: 'date', method, ...expected })
+  })
+
+  it('changes filter parameters with the method and pass type', () => {
+    expect(params('filter')).toEqual({ dim: 'date', method: 'butter', pass_type: 'low', sampling_frequency: 1, order: 3, period: 6 })
+    expect(params('filter', { method: 'lanczos', pass_type: 'band', shortPeriod: '4', longPeriod: '9' }))
+      .toEqual({ dim: 'date', method: 'lanczos', pass_type: 'band', window_length: 21, period: [4, 9] })
+    expect(params('filter', { pass_type: 'high', period: '3', sampling_frequency: '2' })?.period).toBe(3)
+  })
+
+  it('keeps coordinate lists, booleans and smoothing options typed', () => {
+    expect(params('regrid', { target_lat: '10, 20', target_lon: '-20，0 20' })).toEqual({
+      lat_dim: 'y', lon_dim: 'x', method: 'linear', target_lat: [10, 20], target_lon: [-20, 0, 20],
+    })
+    expect(params('spatial_smooth', { method: '5or9', points: '9', times: '2' }))
+      .toEqual({ method: '5or9', n: 9, times: 2, lat_dim: 'y', lon_dim: 'x' })
+    expect(params('spatial_smooth', { times: '2' })).not.toHaveProperty('times')
+    expect(params('smooth', { center: 'false' })?.center).toBe(false)
+  })
+
+  it.each<[Operator, Record<string, string>]>([
+    ['filter', { pass_type: 'band', shortPeriod: '10', longPeriod: '4' }],
+    ['filter', { method: 'lanczos', window_length: '4' }],
+    ['standardize', { method: 'robust', q_high: '0.1' }],
+    ['regrid', { target_lat: '91', target_lon: '0' }],
+    ['smooth', { window: '' }],
+  ])('blocks invalid parameters for %s', (op, values) => {
+    const plan = planPipeline([draft(op, values)], source)
+    expect(plan.operations).toBeNull()
+    expect(plan.cards[0].error).toBeTruthy()
+  })
+
+  it('updates subsequent candidates and detects invalid axes after reordering', () => {
+    const removeSpace = draft('weighted_mean')
+    const alongLon = draft('smooth', { dim: 'x' })
+    const valid = planPipeline([alongLon, removeSpace], source)
+    expect(valid.operations?.map(({ op }) => op)).toEqual(['smooth', 'weighted_mean'])
+    expect(valid.output.axes.map((axis) => axis.name)).toEqual(['date'])
+    expect(isAvailable('weighted_std', valid.output)).toBe(false)
+    const invalid = planPipeline([removeSpace, alongLon], source)
+    expect(invalid.operations).toBeNull()
+    expect(invalid.cards[1].error).toContain('维度')
+    expect(planPipeline([removeSpace, draft('std_field')], source).output.axes).toEqual([])
+  })
+
+  it('uses target grid lengths for the next step', () => {
+    const { output } = planPipeline([draft('regrid', { target_lat: '10', target_lon: '0, 20' })], source)
+    expect(output.axes.map((a) => a.size)).toEqual([120, 1, 2])
+    expect(isAvailable('weighted_mean', output)).toBe(false)
+  })
+})
