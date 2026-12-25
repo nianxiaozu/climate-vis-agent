@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  determineVariableBranch,
   emptyRoleMapping,
   inferDimensionMapping,
+  planVariableResult,
   validateRoleMapping,
 } from './dimensionMapping'
 
@@ -88,69 +88,68 @@ describe('role mapping validation', () => {
   })
 })
 
-describe('variable branch determination', () => {
-  it('routes 1D variables to the chart branch without a map', () => {
-    const branch = determineVariableBranch(['year'], {
-      time: 'year',
-      lat: null,
-      lon: null,
+describe('variable result planning', () => {
+  const mapping = { time: 'year', lat: 'latitude', lon: 'longitude' }
+
+  function plan(
+    view: Parameters<typeof planVariableResult>[0],
+    dimensions: string[],
+    roles: ReturnType<typeof emptyRoleMapping>,
+  ) {
+    return planVariableResult(view, { dimensions, shape: dimensions.map(() => 2) }, roles)
+  }
+
+  it('requires the series view for both one-dimensional and singleton-expanded variables', () => {
+    const timeOnly = { ...emptyRoleMapping(), time: 'year' }
+    expect(plan('map', ['year'], timeOnly)).toMatchObject({
+      kind: 'unavailable',
+      title: '一维数据无法查看空间场',
     })
-    expect(branch.kind).toBe('series')
-    expect(branch.canRenderChart).toBe(true)
-    expect(branch.canRenderMap).toBe(false)
-  })
+    expect(plan('chart', ['year'], timeOnly)).toMatchObject({ kind: 'variable', reduceDims: [] })
 
-  it('routes 2D variables to the analysis branch', () => {
-    const branch = determineVariableBranch(['year', 'latitude'], {
-      time: 'year',
-      lat: 'latitude',
-      lon: null,
+    const variable = { dimensions: ['year', 'mode'], shape: [9901, 1] }
+    expect(planVariableResult('map', variable, timeOnly).kind).toBe('unavailable')
+    expect(planVariableResult('chart', variable, timeOnly)).toEqual({
+      kind: 'variable',
+      reduceDims: [],
+      singletonDims: ['mode'],
     })
-    expect(branch.kind).toBe('field-2d')
-    expect(branch.canRenderAnalysis).toBe(true)
-    expect(branch.canRenderMap).toBe(false)
   })
 
-  it('enables map and chart for a 3D variable with a complete distinct mapping', () => {
-    const branch = determineVariableBranch(
-      ['year', 'latitude', 'longitude'],
-      { time: 'year', lat: 'latitude', lon: 'longitude' },
-    )
-    expect(branch.kind).toBe('spatial-3d')
-    expect(branch.canRenderMap).toBe(true)
-    expect(branch.canRenderChart).toBe(true)
-    expect(branch.message).toBeNull()
+  it('uses a raw two-dimensional field and prefers time when reducing to a series', () => {
+    const axes = ['year', 'latitude']
+    const timeAndLat = { ...mapping, lon: null }
+    expect(plan('map', axes, timeAndLat)).toMatchObject({ kind: 'variable', reduceDims: [] })
+    expect(plan('chart', axes, timeAndLat)).toMatchObject({ kind: 'variable', reduceDims: ['latitude'] })
+    expect(plan('chart', ['row', 'column'], emptyRoleMapping())).toMatchObject({
+      kind: 'variable',
+      reduceDims: ['row'],
+    })
   })
 
-  it('requires manual mapping when a 3D variable is missing roles', () => {
-    const branch = determineVariableBranch(
-      ['year', 'latitude', 'longitude'],
-      { time: null, lat: 'latitude', lon: 'longitude' },
-    )
-    expect(branch.kind).toBe('mapping-required')
-    expect(branch.missingRoles).toEqual(['time'])
-    expect(branch.canRenderMap).toBe(false)
-    expect(branch.canRenderChart).toBe(false)
+  it('uses the dedicated climate and regional mean endpoints for time, latitude and longitude', () => {
+    const axes = Object.values(mapping)
+    expect(plan('map', axes, mapping).kind).toBe('climatology')
+    expect(plan('chart', axes, mapping).kind).toBe('regional-mean')
   })
 
-  it('rejects duplicate mappings on a 3D variable', () => {
-    const branch = determineVariableBranch(
-      ['year', 'latitude', 'longitude'],
-      { time: 'year', lat: 'year', lon: 'longitude' },
-    )
-    expect(branch.kind).toBe('mapping-required')
-    expect(branch.message).toContain('不能同时映射')
+  it('reduces extra dimensions while keeping the relevant spatial or time axes', () => {
+    const axes = ['level', ...Object.values(mapping)]
+    expect(plan('map', axes, mapping)).toMatchObject({
+      kind: 'variable',
+      reduceDims: ['level', 'year'],
+    })
+    expect(plan('chart', axes, mapping)).toMatchObject({
+      kind: 'variable',
+      reduceDims: ['level', 'latitude', 'longitude'],
+    })
   })
 
-  it('rejects variables with more than three dimensions or scalar variables', () => {
-    expect(
-      determineVariableBranch(
-        ['year', 'lat', 'lon', 'depth'],
-        { time: 'year', lat: 'lat', lon: 'lon' },
-      ).kind,
-    ).toBe('unsupported')
-    expect(determineVariableBranch([], emptyRoleMapping()).kind).toBe(
-      'unsupported',
-    )
+  it('prompts for missing axes and reports scalar variables', () => {
+    const axes = ['a', 'b', 'c']
+    const unmapped = emptyRoleMapping()
+    expect(plan('map', axes, unmapped).kind).toBe('unavailable')
+    expect(plan('chart', axes, unmapped).kind).toBe('unavailable')
+    expect(plan('map', [], unmapped).kind).toBe('unavailable')
   })
 })

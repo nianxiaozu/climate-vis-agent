@@ -45,13 +45,14 @@ describe('Feature Registry', () => {
       .sort()
     expect(activeIds).toEqual([
       'agent.open',
+      'data.field',
       'data.list',
       'data.refresh',
       'data.series',
+      'data.structure',
       'file.delete',
       'file.download',
       'file.upload',
-      'spatial.climatology',
     ])
     expect(
       FEATURE_REGISTRY.filter((feature) => feature.status !== 'active').every(

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createColorScale } from './colorScale'
 import { paintBands, pick, prepareField, ticks } from './field'
 
 describe('geographic field', () => {
@@ -19,7 +20,7 @@ describe('geographic field', () => {
       values: [[1, null], [3, 4]],
     })!
     const image = { data: new Uint8ClampedArray(40), width: 5, height: 2 } as ImageData
-    paintBands(grid, image)
+    paintBands(grid, image, createColorScale(grid, 'Viridis', 16))
     expect(image.data.slice(0, 4)).not.toEqual(image.data.slice(8, 12))
     expect(image.data.slice(8, 12)).not.toEqual(image.data.slice(16, 20))
     expect(image.data[19]).toBe(255)

@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   buildLineOption,
   buildMatrixFieldOption,
-  countFiniteMatrixValues,
   formatNumberValue,
   isGregorianIsoDate,
 } from './chartOptions'
+import { createColorScale } from './map/colorScale'
 
 describe('chart options', () => {
   it('detects Gregorian ISO dates but not non-standard calendar dates', () => {
@@ -87,6 +87,7 @@ describe('chart options', () => {
       yName: 'latitude',
       title: '二维场',
       units: 'K',
+      scale: createColorScale({ min: 1, max: 4 }, 'Plasma', 3),
     })
     const series = (option.series as Array<Record<string, unknown>>)[0]
     expect(series.type).toBe('heatmap')
@@ -95,6 +96,9 @@ describe('chart options', () => {
       [1, 0, 2],
       [1, 1, 4],
     ])
-    expect(countFiniteMatrixValues([[1, null], [3, 4]])).toBe(3)
+    expect(option.visualMap).toMatchObject({
+      type: 'piecewise',
+      pieces: [{ lt: 2 }, { gte: 2, lt: 3 }, { gte: 3 }],
+    })
   })
 })

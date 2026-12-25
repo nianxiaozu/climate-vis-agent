@@ -7,6 +7,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { ConfigProvider } from 'antd'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -95,7 +96,11 @@ function renderAt(initialPath = '/workspace') {
   const router = createMemoryRouter(appRoutes, { initialEntries: [initialPath] })
   return {
     router,
-    ...render(<RouterProvider router={router} />),
+    ...render(
+      <ConfigProvider theme={{ token: { motion: false } }}>
+        <RouterProvider router={router} />
+      </ConfigProvider>,
+    ),
   }
 }
 
@@ -112,7 +117,7 @@ beforeEach(() => {
 })
 
 describe('Application shell', () => {
-  it('renders header, all toolbar groups, workspace sidebar regions and view tabs', async () => {
+  it('renders the toolbar, workspace sidebar and current view name', async () => {
     renderAt('/workspace')
 
     expect(await screen.findByText('API 在线')).toBeInTheDocument()
@@ -121,7 +126,7 @@ describe('Application shell', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('PaleoVis 2.0')).toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+      screen.getByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
       'href',
@@ -150,9 +155,7 @@ describe('Application shell', () => {
       screen.queryByRole('button', { name: '下载原文件' }),
     ).not.toBeInTheDocument()
 
-    for (const view of ['数据视图', '地图视图', '图表视图', '分析视图']) {
-      expect(screen.getByRole('tab', { name: view })).toBeInTheDocument()
-    }
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
   })
 
   it('marks planned toolbar entries as disabled and keeps active entries distinct', async () => {
@@ -175,7 +178,7 @@ describe('Application shell', () => {
     ).toHaveAttribute('aria-disabled', 'true')
 
     await user.click(
-      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+      screen.getByRole('heading', { name: '数据视图', level: 1 }),
     )
     await user.click(
       screen.getByRole('button', { name: '时序分析功能菜单' }),
@@ -184,30 +187,29 @@ describe('Application shell', () => {
       name: /描述统计/,
     })
     expect(plannedItem).toHaveAttribute('aria-disabled', 'true')
-    expect(plannedItem).toHaveTextContent('计划中')
-    expect(plannedItem).not.toHaveTextContent('开发中')
+    expect(plannedItem).toHaveTextContent(/^描述统计$/)
   })
 
-  it('switches to an analysis view and asks for a dataset instead of drawing fake results', async () => {
+  it('keeps direct view links usable and returns to data through the toolbar', async () => {
     const user = userEvent.setup()
-    renderAt('/workspace')
+    const { router } = renderAt('/workspace?view=chart')
     await screen.findByText('API 在线')
 
-    await user.click(screen.getByRole('tab', { name: '图表视图' }))
-
-    expect((await screen.findAllByText('请先选择数据集')).length).toBeGreaterThan(0)
-    expect(
-      screen.queryByText(/使用真实后端结果显示 ECharts 折线图/),
-    ).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '图表视图', level: 1 })).toBeVisible()
+    const chartView = screen.getByRole('region', { name: '图表视图' })
+    expect(within(chartView).getByText('请先选择数据集')).toBeVisible()
     expect(
       screen.queryByRole('img', { name: /ECharts/ }),
     ).not.toBeInTheDocument()
     expect(mocks.getVariableData).not.toHaveBeenCalled()
     expect(mocks.getRegionalMean).not.toHaveBeenCalled()
-    expect(screen.getByRole('tab', { name: '数据视图' })).toHaveAttribute(
-      'aria-selected',
-      'false',
-    )
+    await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).getByRole('menuitem', { name: '查看空间场' }))
+      .toHaveAttribute('aria-disabled', 'true')
+    await user.click(within(menu).getByRole('menuitem', { name: '查看数据集结构' }))
+    expect(screen.getByRole('heading', { name: '数据视图', level: 1 })).toBeVisible()
+    expect(router.state.location.search).toBe('?view=data')
   })
 
   it('loads datasets on entry, shows them in the sidebar, and opens the clicked dataset', async () => {
@@ -350,10 +352,8 @@ describe('Application shell', () => {
       within(dialog).getByRole('button', { name: /first_dataset\.nc/ }),
     )
 
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
-    )
     expect(await screen.findByText('salinity')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
       firstDataset.dataset_id,
       expect.any(AbortSignal),
@@ -364,12 +364,13 @@ describe('Application shell', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('refreshes the dataset list from the Data toolbar menu', async () => {
+  it('opens a searchable dataset catalog and loads the selected file', async () => {
     const user = userEvent.setup()
     mocks.getDatasetList.mockResolvedValue([
       { dataset_id: DATASET_ID, filename: 'sample_climate.nc' },
     ])
-    renderAt('/workspace')
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    const { router } = renderAt('/workspace?view=chart')
     await screen.findByRole('button', { name: /sample_climate\.nc/ })
 
     await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
@@ -380,7 +381,13 @@ describe('Application shell', () => {
     expect(listItem).not.toHaveAttribute('aria-disabled', 'true')
     await user.click(listItem)
 
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByText('选择已有数据集')).toBeVisible())
+    await user.type(within(dialog).getByRole('textbox', { name: '搜索已有数据集' }), 'sample')
     await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(2))
+    await user.click(await within(dialog).findByRole('button', { name: /sample_climate\.nc/ }))
+    expect(await screen.findByText('xarray.Dataset')).toBeVisible()
+    expect(router.state.location.search).toBe('?view=data')
   })
 
   it('deletes the selected dataset after confirmation, clears selection and refreshes the list', async () => {
@@ -637,7 +644,7 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('button', { name: '返回工作台' }))
 
     expect(
-      await screen.findByRole('heading', { name: '专业分析工作台', level: 1 }),
+      await screen.findByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/workspace')
   })
@@ -660,7 +667,7 @@ describe('Application shell', () => {
       screen.queryByRole('heading', { name: '变量选择', level: 2 }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('heading', { name: '专业分析工作台', level: 1 }),
+      screen.getByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '展开侧边栏' }))

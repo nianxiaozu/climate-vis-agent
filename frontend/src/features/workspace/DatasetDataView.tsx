@@ -5,12 +5,10 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons'
 import { Spin, Typography } from 'antd'
-import { useState } from 'react'
 
 import { AppButton } from '../../components/common/AppButton'
 import { EmptyState } from '../../components/common/EmptyState'
 import { useDatasetSession } from './DatasetSessionContext'
-import { DatasetPickerModal } from './DatasetPickerModal'
 import { DatasetStructure } from './DatasetStructure'
 import styles from './workspace.module.css'
 
@@ -21,11 +19,9 @@ export function DatasetDataView() {
     datasets,
     metadata,
     pendingFileName,
-    isDatasetListLoading,
-    selectDataset,
+    openDatasetPicker,
     refreshMetadata,
   } = useDatasetSession()
-  const [isPickerOpen, setIsPickerOpen] = useState(false)
 
   if (phase !== 'idle') {
     const title =
@@ -76,24 +72,13 @@ export function DatasetDataView() {
               size="small"
               icon={<FolderOpenOutlined />}
               aria-haspopup="dialog"
-              onClick={() => setIsPickerOpen(true)}
+              onClick={openDatasetPicker}
             >
               更换文件
             </AppButton>
           </div>
         </div>
         <DatasetStructure key={dataset.dataset_id} metadata={metadata} datasetId={dataset.dataset_id} />
-        <DatasetPickerModal
-          open={isPickerOpen}
-          datasets={datasets}
-          currentDatasetId={dataset.dataset_id}
-          loading={isDatasetListLoading}
-          onClose={() => setIsPickerOpen(false)}
-          onSelect={(item) => {
-            setIsPickerOpen(false)
-            void selectDataset(item)
-          }}
-        />
       </div>
     )
   }

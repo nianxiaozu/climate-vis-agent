@@ -3,7 +3,7 @@ import { Input, Select, Spin } from 'antd'
 
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from './DatasetSessionContext'
-import { ROLE_KEYS, ROLE_LABELS } from './dimensionMapping'
+import { ROLE_KEYS, ROLE_LABELS, varyingDimensions } from './dimensionMapping'
 import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
 import styles from './workspace.module.css'
 
@@ -57,7 +57,7 @@ export function WorkspaceSidebar() {
       value: variable.name,
     })) ?? []
   const dimensionOptions = selectedVariable
-    ? selectedVariable.dimensions.map((dimension) => ({
+    ? varyingDimensions(selectedVariable).map((dimension) => ({
         label: dimension,
         value: dimension,
       }))

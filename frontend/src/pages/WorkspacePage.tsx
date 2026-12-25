@@ -1,30 +1,32 @@
 import { useSearchParams } from 'react-router-dom'
 
-import { WorkspaceViewTabs } from '../features/workspace/WorkspaceViewTabs'
+import type { WorkspaceView } from '../features/registry'
+import { DatasetDataView } from '../features/workspace/DatasetDataView'
+import { WorkspaceResultView } from '../features/workspace/WorkspaceResultView'
 import styles from '../features/workspace/workspace.module.css'
 
-const VIEW_KEYS = new Set(['data', 'map', 'chart', 'analysis'])
+function getView(value: string | null): WorkspaceView {
+  if (value === 'map' || value === 'analysis') return 'map'
+  return value === 'chart' ? 'chart' : 'data'
+}
 
 export function WorkspacePage() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const requestedView = searchParams.get('view')
-  const activeView =
-    requestedView && VIEW_KEYS.has(requestedView) ? requestedView : 'data'
-
-  function handleViewChange(nextView: string): void {
-    const nextParams = new URLSearchParams(searchParams)
-    nextParams.set('view', nextView)
-    setSearchParams(nextParams, { replace: true })
-  }
+  const [searchParams] = useSearchParams()
+  const view = getView(searchParams.get('view'))
+  const dataVisible = view === 'data'
+  const title = dataVisible ? '数据视图' : view === 'chart' ? '图表视图' : '空间场'
 
   return (
     <div className={styles.page}>
-      <header className={styles.pageHeader}>
-        <div>
-          <h1>专业分析工作台</h1>
-        </div>
-      </header>
-      <WorkspaceViewTabs value={activeView} onChange={handleViewChange} />
+      <h1 id="workspace-view-title" className={styles.viewTitle}>{title}</h1>
+      <section hidden={!dataVisible} aria-labelledby={dataVisible ? 'workspace-view-title' : undefined}>
+        <DatasetDataView />
+      </section>
+      {view !== 'data' && (
+        <section aria-labelledby="workspace-view-title">
+          <WorkspaceResultView view={view} />
+        </section>
+      )}
     </div>
   )
 }

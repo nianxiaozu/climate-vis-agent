@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 
 import { formatNumberValue } from '../chartOptions'
 import coastline from './coastline.json'
-import { colors, paintBands, pick, prepareField, ticks, type Grid, type SpatialField } from './field'
+import type { ColorScale } from './colorScale'
+import { paintBands, pick, ticks, type Grid } from './field'
+import { FieldColorbar } from './FieldAppearance'
 import styles from './map.module.css'
 
-function FieldCanvas({ grid }: { grid: Grid }) {
+function FieldCanvas({ grid, scale }: { grid: Grid; scale: ColorScale }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = ref.current!
@@ -16,38 +18,18 @@ function FieldCanvas({ grid }: { grid: Grid }) {
       canvas.height = canvas.clientHeight * 2
       const context = canvas.getContext('2d')!
       const image = context.createImageData(canvas.width, canvas.height)
-      paintBands(grid, image)
+      paintBands(grid, image, scale)
       context.putImageData(image, 0, 0)
     }
     const observer = new ResizeObserver(draw)
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [grid])
+  }, [grid, scale])
 
   return <canvas ref={ref} aria-hidden="true" />
 }
 
-function Colorbar({ grid, width }: { grid: Grid; width: number }) {
-  const { min, max } = grid
-  const divisions = width < 230 ? 1 : width < 470 ? 2 : 4
-  const stops = min === max ? [0.5] : Array.from({ length: divisions + 1 }, (_, i) => i / divisions)
-  return (
-    <div className={styles.scale} aria-label="色标">
-      <div className={styles.bands}>
-        {(min === max ? [colors[colors.length / 2]] : colors).map((color) => (
-          <span key={color} style={{ background: color }} />
-        ))}
-      </div>
-      {stops.map((t) => (
-        <span className={styles.level} key={t} style={{ left: `${t * 100}%` }}>
-          {formatNumberValue(min + t * (max - min))}
-        </span>
-      ))}
-    </div>
-  )
-}
-
-function MapPlot({ grid, units }: { grid: Grid; units?: string | null }) {
+function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?: string | null }) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [cursor, setCursor] = useState<{ u: number; v: number } | null>(null)
@@ -76,7 +58,7 @@ function MapPlot({ grid, units }: { grid: Grid; units?: string | null }) {
     <div className={styles.figure}>
       <div className={styles.frame} ref={ref}
         style={{ aspectRatio: String(ratio), maxWidth: `${ratio * 660}px` }}>
-        <FieldCanvas grid={grid} />
+        <FieldCanvas grid={grid} scale={scale} />
         <svg aria-hidden="true" viewBox={`${x.min} ${-y.max} ${x.span} ${y.span}`}>
           {[origin, origin + 360].map((shift) => (
             <path key={shift} transform={`translate(${shift} 0)`} d={coastline.path}
@@ -104,17 +86,20 @@ function MapPlot({ grid, units }: { grid: Grid; units?: string | null }) {
           </div>
         )}
       </div>
-      <Colorbar grid={grid} width={width} />
+      <FieldColorbar scale={scale} width={width} />
     </div>
   )
 }
 
-export function ContourMap({ field, label }: { field: SpatialField; label: string }) {
-  const grid = useMemo(() => prepareField(field), [field])
-  if (!grid) return <p role="status">没有可绘制的数值</p>
+export function ContourMap({ grid, label, scale, units }: {
+  grid: Grid
+  label: string
+  scale: ColorScale
+  units?: string | null
+}) {
   return (
     <div role="img" aria-label={label}>
-      <MapPlot grid={grid} units={field.units} />
+      <MapPlot grid={grid} scale={scale} units={units} />
     </div>
   )
 }

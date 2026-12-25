@@ -103,11 +103,6 @@
   font-size: var(--font-size-md);
 }
 
-.menuLabelText {
-  flex: 1;
-  min-width: 0;
-}
-
 .menuLabelCurrent {
   color: var(--color-primary);
   font-weight: 500;

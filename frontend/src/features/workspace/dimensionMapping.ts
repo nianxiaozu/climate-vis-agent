@@ -1,4 +1,4 @@
-import type { RoleKey } from '../../api/types'
+import type { RoleKey, VariableMetadata } from '../../api/types'
 
 export const ROLE_KEYS: readonly RoleKey[] = ['time', 'lat', 'lon']
 
@@ -136,104 +136,66 @@ export function validateRoleMapping(
   return { errors, duplicateDimensions, invalidDimensions }
 }
 
-export type VariableBranchKind =
-  | 'series'
-  | 'field-2d'
-  | 'spatial-3d'
-  | 'mapping-required'
-  | 'unsupported'
+export type ResultView = 'map' | 'chart'
 
-export interface VariableBranchInfo {
-  kind: VariableBranchKind
-  canRenderMap: boolean
-  canRenderChart: boolean
-  canRenderAnalysis: boolean
-  missingRoles: RoleKey[]
-  message: string | null
+type VariableShape = Pick<VariableMetadata, 'dimensions' | 'shape'>
+
+export function varyingDimensions({ dimensions, shape }: VariableShape) {
+  return dimensions.filter((_, index) => shape[index] !== 1)
 }
 
-/**
- * 仅基于当前选中变量的维度列表判定可用视图。
- * - 1D：图表视图序列（无地图）
- * - 2D：分析视图空间场 + 可选 reduce_dims 平均序列
- * - 3D：必须完整映射 time/lat/lon 且三者覆盖全部维度 → 地图/图表
- * - >3D 或标量：暂不支持当前后端分析接口
- */
-export function determineVariableBranch(
-  dimensions: readonly string[],
+export type VariableResultPlan =
+  | { kind: 'climatology' }
+  | { kind: 'regional-mean' }
+  | { kind: 'variable'; reduceDims: string[]; singletonDims: string[] }
+  | { kind: 'unavailable'; title: string; description?: string }
+
+export function planVariableResult(
+  view: ResultView,
+  variable: VariableShape,
   mapping: Record<RoleKey, string | null>,
-): VariableBranchInfo {
+): VariableResultPlan {
+  const dimensions = varyingDimensions(variable)
+  const singletonDims = variable.dimensions.filter((_, index) => variable.shape[index] === 1)
   if (dimensions.length === 0) {
-    return {
-      kind: 'unsupported',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: false,
-      missingRoles: [],
-      message: '标量变量没有可展开的维度，暂不支持绘图。',
-    }
+    return { kind: 'unavailable', title: '变量没有可绘制的维度' }
   }
   if (dimensions.length === 1) {
+    return view === 'map'
+      ? { kind: 'unavailable', title: '一维数据无法查看空间场', description: '可通过「数据 → 查看序列」查看。' }
+      : { kind: 'variable', reduceDims: [], singletonDims }
+  }
+  if (view === 'map' && dimensions.length === 2) {
+    return { kind: 'variable', reduceDims: [], singletonDims }
+  }
+
+  const availableAxis = (role: RoleKey) => {
+    const axis = mapping[role]
+    return axis && dimensions.includes(axis) ? axis : null
+  }
+  const time = availableAxis('time')
+  const lat = availableAxis('lat')
+  const lon = availableAxis('lon')
+  if (dimensions.length === 3 && singletonDims.length === 0 && time && lat && lon) {
+    return { kind: view === 'map' ? 'climatology' : 'regional-mean' }
+  }
+  if (view === 'map' && (!lat || !lon)) {
     return {
-      kind: 'series',
-      canRenderMap: false,
-      canRenderChart: true,
-      canRenderAnalysis: false,
-      missingRoles: [],
-      message: null,
+      kind: 'unavailable',
+      title: '请完成维度角色映射',
+      description: '在侧边栏指定纬度和经度对应的维度。',
     }
   }
-  if (dimensions.length === 2) {
+  if (view === 'chart' && dimensions.length > 2 && !time) {
     return {
-      kind: 'field-2d',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: true,
-      missingRoles: [],
-      message: null,
-    }
-  }
-  if (dimensions.length > 3) {
-    return {
-      kind: 'unsupported',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: false,
-      missingRoles: [],
-      message: `当前变量有 ${dimensions.length} 个维度；气候态/区域平均接口仅支持恰好由 time、lat、lon 三个维度组成的变量。`,
+      kind: 'unavailable',
+      title: '请完成维度角色映射',
+      description: '在侧边栏指定时间对应的维度。',
     }
   }
 
-  const missingRoles = ROLE_KEYS.filter((role) => !mapping[role])
-  if (missingRoles.length > 0) {
-    return {
-      kind: 'mapping-required',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: false,
-      missingRoles,
-      message: `请在侧边栏完成 time / lat / lon 维度角色映射（尚未映射：${missingRoles.join('、')}）。`,
-    }
-  }
-
-  const validation = validateRoleMapping(mapping, dimensions)
-  if (validation.errors.length > 0) {
-    return {
-      kind: 'mapping-required',
-      canRenderMap: false,
-      canRenderChart: false,
-      canRenderAnalysis: false,
-      missingRoles: [],
-      message: validation.errors[0],
-    }
-  }
-  // 角色齐全且映射合法、互异，已经覆盖该变量的三个维度。
-  return {
-    kind: 'spatial-3d',
-    canRenderMap: true,
-    canRenderChart: true,
-    canRenderAnalysis: false,
-    missingRoles: [],
-    message: null,
-  }
+  // 二维序列优先沿时间展示，其次选经度或数据的末维。
+  const seriesAxis = time ?? lon ?? dimensions.at(-1)
+  const axes = view === 'map' ? [lat, lon] : [seriesAxis]
+  return { kind: 'variable', reduceDims: dimensions.filter((dim) => !axes.includes(dim)), singletonDims }
 }

@@ -16,9 +16,9 @@ export type FeatureAction =
   | 'file.delete'
   | 'data.list'
   | 'data.refresh'
-  | 'data.series'
-  | 'spatial.climatology'
-export type FeatureRoute = '/chat'
+
+export type WorkspaceView = 'data' | 'map' | 'chart'
+export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
 
 export interface FeatureDefinition {
   id: string
@@ -72,6 +72,14 @@ const FEATURES: FeatureDefinition[] = [
     action: 'file.delete',
   },
   {
+    id: 'data.structure',
+    group: 'data',
+    label: '查看数据集结构',
+    description: '查看当前数据集的维度、坐标、变量与属性。',
+    status: 'active',
+    route: '/workspace?view=data',
+  },
+  {
     id: 'data.refresh',
     group: 'data',
     label: '刷新数据集结构',
@@ -83,17 +91,25 @@ const FEATURES: FeatureDefinition[] = [
     id: 'data.list',
     group: 'data',
     label: '数据集目录',
-    description: '重新读取后端当前保存的数据集目录。',
+    description: '搜索和打开已上传的数据集。',
     status: 'active',
     action: 'data.list',
   },
   {
     id: 'data.series',
     group: 'data',
-    label: '提取序列',
-    description: '按统一 Selection 提取时序或局部空间数据。',
+    label: '查看序列',
+    description: '查看变量序列，自动对其余维度求平均。',
     status: 'active',
-    action: 'data.series',
+    route: '/workspace?view=chart',
+  },
+  {
+    id: 'data.field',
+    group: 'data',
+    label: '查看空间场',
+    description: '查看二维空间场，或按维度计算平均后的经纬度场。',
+    status: 'active',
+    route: '/workspace?view=map',
   },
   {
     id: 'timeseries.preprocess',
@@ -143,14 +159,6 @@ const FEATURES: FeatureDefinition[] = [
     label: '区域聚合',
     description: '按区域计算 mean、sum 或 std。',
     status: 'planned',
-  },
-  {
-    id: 'spatial.climatology',
-    group: 'spatial',
-    label: '气候态与区域平均',
-    description: '查看气候态空间场与空间平均时间序列。',
-    status: 'active',
-    action: 'spatial.climatology',
   },
   {
     id: 'spatial.hovmoller',
@@ -247,7 +255,13 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
   {
     id: 'data',
     label: '数据',
-    featureIds: ['data.refresh', 'data.list', 'data.series'],
+    featureIds: [
+      'data.structure',
+      'data.refresh',
+      'data.list',
+      'data.field',
+      'data.series',
+    ],
   },
   {
     id: 'timeseries',
@@ -266,7 +280,6 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
     featureIds: [
       'spatial.selection',
       'spatial.aggregate',
-      'spatial.climatology',
       'spatial.hovmoller',
     ],
   },

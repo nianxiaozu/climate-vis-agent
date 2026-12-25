@@ -111,6 +111,15 @@ async function chooseVariable(
   await user.click(options[options.length - 1])
 }
 
+async function selectDataFeature(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
+  const menu = await screen.findByRole('menu')
+  await user.click(within(menu).getByRole('menuitem', { name }))
+}
+
 async function openDataset(
   user: ReturnType<typeof userEvent.setup>,
   variableName: string,
@@ -158,7 +167,7 @@ describe('workspace ECharts views with real API requests', () => {
     expect(await screen.findByLabelText('时间范围起始')).toHaveValue('2000')
 
     mocks.getRegionalMean.mockResolvedValue(REGIONAL)
-    await user.click(screen.getByRole('tab', { name: '图表视图' }))
+    await selectDataFeature(user, '查看序列')
     await waitFor(() => expect(mocks.getRegionalMean).toHaveBeenCalledWith(
       DATASET_ID,
       {
@@ -177,7 +186,7 @@ describe('workspace ECharts views with real API requests', () => {
       .mockReturnValueOnce(new Promise<typeof CLIMATOLOGY>((resolve) => { finishOld = resolve }))
       .mockResolvedValue(CLIMATOLOGY)
     await openDataset(user, 'temperature')
-    await user.click(screen.getByRole('tab', { name: '地图视图' }))
+    await selectDataFeature(user, '查看空间场')
     await screen.findByText('正在计算气候态空间场…')
     const signal = mocks.getClimatology.mock.calls[0][2] as AbortSignal
     await user.type(screen.getByLabelText('时间范围起始'), '2000')
@@ -189,16 +198,18 @@ describe('workspace ECharts views with real API requests', () => {
     expect(screen.getByText(/时间步 2/)).toBeInTheDocument()
   })
 
-  it('draws a 1D variable series via variable-data and does not offer a map view', async () => {
+  it.each([false, true])('keeps a 1D variable in the requested view (singleton axis: %s)', async (singleton) => {
     const user = userEvent.setup()
+    const dims = singleton ? ['year', 'mode'] : ['year']
+    const shape = singleton ? [3, 1] : [3]
     mocks.getDatasetMetadata.mockResolvedValue({
       ...BASE_METADATA,
-      dimensions: { year: 3 },
+      dimensions: singleton ? { year: 3, mode: 1 } : { year: 3 },
       variables: [
         {
           name: 'yearly',
-          dimensions: ['year'],
-          shape: [3],
+          dimensions: dims,
+          shape,
           dtype: 'float64',
           attributes: { units: 'K', long_name: 'Yearly series' },
         },
@@ -208,12 +219,12 @@ describe('workspace ECharts views with real API requests', () => {
     mocks.getVariableData.mockResolvedValue({
       variable: 'yearly',
       dimensions: { time: 'year' },
-      dims: ['year'],
-      coordinates: { year: [2000, 2001, 2002] },
-      values: [1, 2, 3],
+      dims,
+      coordinates: { year: [2000, 2001, 2002], ...(singleton ? { mode: [1] } : {}) },
+      values: singleton ? [[1], [2], [3]] : [1, 2, 3],
       units: 'K',
       long_name: 'Yearly series',
-      shape: [3],
+      shape,
       cache_hit: false,
       year: [2000, 2001, 2002],
     })
@@ -222,18 +233,15 @@ describe('workspace ECharts views with real API requests', () => {
     await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
     const dataMenu = await screen.findByRole('menu')
     const seriesItem = within(dataMenu).getByRole('menuitem', {
-      name: /提取序列/,
+      name: '查看序列',
     })
     expect(seriesItem).not.toHaveAttribute('aria-disabled', 'true')
     await user.click(seriesItem)
 
     expect(
-      await screen.findByRole('img', { name: '一维变量序列 ECharts 图' }),
+      await screen.findByRole('img', { name: '变量序列 ECharts 图' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: '图表视图' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
+    expect(screen.getByRole('heading', { name: '图表视图', level: 1 })).toBeVisible()
     expect(mocks.getVariableData).toHaveBeenCalledWith(
       DATASET_ID,
       {
@@ -254,10 +262,11 @@ describe('workspace ECharts views with real API requests', () => {
       [2002, 3],
     ])
 
-    await user.click(screen.getByRole('tab', { name: '地图视图' }))
-    expect(
-      await screen.findByText('一维变量不提供地图视图'),
-    ).toBeInTheDocument()
+    await selectDataFeature(user, '查看空间场')
+    expect(screen.getByRole('heading', { name: '空间场', level: 1 })).toBeVisible()
+    expect(screen.getByText('一维数据无法查看空间场')).toBeVisible()
+    expect(screen.queryByRole('img', { name: '变量序列 ECharts 图' })).not.toBeInTheDocument()
+    expect(mocks.getVariableData).toHaveBeenCalledTimes(1)
     expect(mocks.getClimatology).not.toHaveBeenCalled()
   })
 
@@ -267,21 +276,12 @@ describe('workspace ECharts views with real API requests', () => {
     mocks.getRegionalMean.mockResolvedValue(REGIONAL)
 
     await openDataset(user, 'temperature')
-    await user.click(screen.getByRole('button', { name: '空间分析功能菜单' }))
-    const spatialMenu = await screen.findByRole('menu')
-    const climatologyItem = within(spatialMenu).getByRole('menuitem', {
-      name: /气候态与区域平均/,
-    })
-    expect(climatologyItem).not.toHaveAttribute('aria-disabled', 'true')
-    await user.click(climatologyItem)
+    await selectDataFeature(user, '查看空间场')
 
     expect(
       await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: '地图视图' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
+    expect(screen.getByRole('heading', { name: '空间场', level: 1 })).toBeVisible()
     expect(screen.getByText(/时间步 2/)).toBeInTheDocument()
     expect(mocks.getClimatology).toHaveBeenCalledTimes(1)
     expect(mocks.getClimatology).toHaveBeenCalledWith(
@@ -302,6 +302,31 @@ describe('workspace ECharts views with real API requests', () => {
     expect(within(map).getByLabelText('色标')).toHaveTextContent('1')
     expect(within(map).getByLabelText('色标')).toHaveTextContent('4')
 
+    const settings = within(screen.getByRole('form', { name: '空间场绘图设置' }))
+    const colorbar = within(map).getByLabelText('色标')
+    const lower = settings.getByRole('textbox', { name: '色标下限' })
+    const upper = settings.getByRole('textbox', { name: '色标上限' })
+    const levels = settings.getByRole('spinbutton', { name: '色阶数' })
+    await user.selectOptions(settings.getByRole('combobox', { name: '色标配色' }), 'Plasma')
+    await user.clear(levels)
+    await user.type(levels, '3')
+    await user.type(lower, '1e-8')
+    await user.type(upper, '2')
+    await user.click(settings.getByRole('button', { name: '应用' }))
+    expect(colorbar).toHaveTextContent('1e-8')
+    expect(colorbar.firstElementChild?.children).toHaveLength(3)
+    expect(colorbar.firstElementChild?.firstElementChild).toHaveStyle('background-color: #0d0887')
+    expect(mocks.getClimatology).toHaveBeenCalledTimes(1)
+
+    await user.clear(lower)
+    await user.type(lower, '3')
+    await user.click(settings.getByRole('button', { name: '应用' }))
+    expect(settings.getByRole('alert')).toHaveTextContent('色标下限须小于上限')
+    expect(colorbar).toHaveTextContent('1e-8')
+    await user.click(settings.getByRole('button', { name: '重置' }))
+    expect(colorbar).toHaveTextContent('4')
+    expect(colorbar.firstElementChild?.children).toHaveLength(16)
+
     const startInput = screen.getByLabelText('时间范围起始')
     const endInput = screen.getByLabelText('时间范围结束')
     await user.type(startInput, '2000')
@@ -317,7 +342,7 @@ describe('workspace ECharts views with real API requests', () => {
       expect.any(AbortSignal),
     )
 
-    await user.click(screen.getByRole('tab', { name: '图表视图' }))
+    await selectDataFeature(user, '查看序列')
     expect(
       await screen.findByRole('img', { name: '区域平均序列 ECharts 图' }),
     ).toBeInTheDocument()
@@ -344,6 +369,65 @@ describe('workspace ECharts views with real API requests', () => {
     ])
   })
 
+  it('preserves applied appearance and pending inputs while the map range is reloaded', async () => {
+    const user = userEvent.setup()
+    mocks.getClimatology.mockResolvedValue(CLIMATOLOGY)
+    await openDataset(user, 'temperature')
+    await selectDataFeature(user, '查看空间场')
+    await screen.findByRole('img', { name: '气候态空间场等值图' })
+
+    const form = screen.getByRole('form', { name: '空间场绘图设置' })
+    const settings = within(form)
+    const palette = settings.getByRole('combobox', { name: '色标配色' })
+    const levels = settings.getByRole('spinbutton', { name: '色阶数' })
+    const lower = settings.getByRole('textbox', { name: '色标下限' })
+    const upper = settings.getByRole('textbox', { name: '色标上限' })
+    await user.selectOptions(palette, 'Plasma')
+    await user.clear(levels)
+    await user.type(levels, '3')
+    await user.type(lower, '0')
+    await user.type(upper, '5')
+    await user.click(settings.getByRole('button', { name: '应用' }))
+    await user.clear(upper)
+    await user.type(upper, '6')
+
+    const ranges = [
+      { start: '时间范围起始', end: '时间范围结束', min: '2000', max: '2001', timeCount: 6 },
+      { start: '纬度范围最小值', end: '纬度范围最大值', min: '10', max: '20', timeCount: 7 },
+    ]
+    for (const { start, end, min, max, timeCount } of ranges) {
+      let finish!: (data: typeof CLIMATOLOGY) => void
+      mocks.getClimatology.mockReturnValueOnce(
+        new Promise<typeof CLIMATOLOGY>((resolve) => { finish = resolve }),
+      )
+      await user.type(screen.getByLabelText(start), min)
+      expect(form).toBeVisible()
+      expect(upper).toHaveValue('6')
+      await user.type(screen.getByLabelText(end), max)
+      await screen.findByText('正在计算气候态空间场…')
+      expect(form).toBeVisible()
+      expect(lower).toHaveValue('0')
+
+      await act(async () => finish({ ...CLIMATOLOGY, time_count: timeCount, values: [[8, 9], [10, 12]] }))
+      expect(await screen.findByText(new RegExp(`时间步 ${timeCount}`))).toBeVisible()
+      expect(palette).toHaveValue('Plasma')
+      expect(levels).toHaveValue(3)
+      expect(upper).toHaveValue('6')
+      const field = screen.getByRole('img', { name: '气候态空间场等值图' })
+      const legend = within(field).getByLabelText('色标')
+      expect(within(legend).getByText('5', { exact: true })).toBeVisible()
+      expect(within(legend).queryByText('6', { exact: true })).not.toBeInTheDocument()
+      expect(legend.firstElementChild?.children).toHaveLength(3)
+      expect(legend.firstElementChild?.firstElementChild).toHaveStyle('background-color: #0d0887')
+    }
+
+    expect(mocks.getClimatology).toHaveBeenLastCalledWith(
+      DATASET_ID,
+      expect.objectContaining({ time_range: [2000, 2001], spatial_range: { lat: [10, 20] } }),
+      expect.any(AbortSignal),
+    )
+  })
+
   it('shows backend error and retries the failed chart request', async () => {
     const user = userEvent.setup()
     mocks.getClimatology
@@ -356,7 +440,7 @@ describe('workspace ECharts views with real API requests', () => {
       .mockResolvedValueOnce(CLIMATOLOGY)
 
     await openDataset(user, 'temperature')
-    await user.click(screen.getByRole('tab', { name: '地图视图' }))
+    await selectDataFeature(user, '查看空间场')
 
     expect(await screen.findByText('范围参数无效。')).toBeInTheDocument()
     expect(screen.getByText('INVALID_RANGE')).toBeInTheDocument()
@@ -372,7 +456,7 @@ describe('workspace ECharts views with real API requests', () => {
     expect(mocks.getClimatology).toHaveBeenCalledTimes(2)
   })
 
-  it('draws a 2D lat/lon spatial field and computes an average series with reduce_dims', async () => {
+  it('shows the original 2D field and automatically reduces latitude for the series', async () => {
     const user = userEvent.setup()
     mocks.getDatasetMetadata.mockResolvedValue({
       ...BASE_METADATA,
@@ -418,7 +502,7 @@ describe('workspace ECharts views with real API requests', () => {
       })
 
     await openDataset(user, 'temperature_2d')
-    await user.click(screen.getByRole('tab', { name: '分析视图' }))
+    await selectDataFeature(user, '查看空间场')
 
     expect(
       await screen.findByRole('img', { name: '二维空间场等值图' }),
@@ -437,21 +521,9 @@ describe('workspace ECharts views with real API requests', () => {
     expect(within(map).getByLabelText('色标')).toHaveTextContent('1')
     expect(within(map).getByLabelText('色标')).toHaveTextContent('4')
 
-    const averageSelect = screen.getByRole('combobox', {
-      name: '平均维度选择',
-    })
-    await user.click(averageSelect)
-    const option = await screen.findByText('latitude', {
-      selector: '.ant-select-item-option-content',
-    })
-    await user.click(option)
-    await user.click(
-      screen.getByRole('button', { name: '计算平均序列' }),
-    )
-
-    expect(
-      await screen.findByRole('img', { name: '平均序列 ECharts 图' }),
-    ).toBeInTheDocument()
+    await selectDataFeature(user, '查看序列')
+    expect(await screen.findByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(screen.getByText(/对 latitude 求平均/)).toBeVisible()
     expect(mocks.getVariableData).toHaveBeenCalledTimes(2)
     expect(mocks.getVariableData).toHaveBeenLastCalledWith(
       DATASET_ID,
@@ -472,6 +544,56 @@ describe('workspace ECharts views with real API requests', () => {
     ])
   })
 
+  it('reduces extra dimensions through the existing variable-data endpoint', async () => {
+    const user = userEvent.setup()
+    const variable = BASE_METADATA.variables[0]
+    mocks.getDatasetMetadata.mockResolvedValue({
+      ...BASE_METADATA,
+      dimensions: { ...BASE_METADATA.dimensions, level: 3 },
+      variables: [{
+        ...variable,
+        dimensions: ['level', ...variable.dimensions],
+        shape: [3, ...variable.shape],
+      }],
+    })
+    const dimensions = { time: 'year', lat: 'latitude', lon: 'longitude' }
+    mocks.getVariableData.mockResolvedValueOnce({
+      variable: variable.name,
+      dimensions,
+      dims: ['latitude', 'longitude'],
+      coordinates: { latitude: CLIMATOLOGY.lat, longitude: CLIMATOLOGY.lon },
+      values: CLIMATOLOGY.values,
+      units: 'K',
+      shape: [2, 2],
+    }).mockResolvedValueOnce({
+      variable: variable.name,
+      dimensions,
+      dims: ['year'],
+      coordinates: { year: REGIONAL.time },
+      values: REGIONAL.values,
+      units: 'K',
+      shape: [2],
+    })
+
+    await openDataset(user, variable.name)
+    await selectDataFeature(user, '查看空间场')
+    expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
+    expect(mocks.getVariableData).toHaveBeenLastCalledWith(
+      DATASET_ID,
+      { variable: variable.name, dimensions, reduce_dims: ['level', 'year'] },
+      expect.any(AbortSignal),
+    )
+    await selectDataFeature(user, '查看序列')
+    expect(await screen.findByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(mocks.getVariableData).toHaveBeenLastCalledWith(
+      DATASET_ID,
+      { variable: variable.name, dimensions, reduce_dims: ['level', 'latitude', 'longitude'] },
+      expect.any(AbortSignal),
+    )
+    expect(mocks.getClimatology).not.toHaveBeenCalled()
+    expect(mocks.getRegionalMean).not.toHaveBeenCalled()
+  })
+
   it('shows manual mapping controls for unknown 3D dimensions and requests after mapping', async () => {
     const user = userEvent.setup()
     mocks.getDatasetMetadata.mockResolvedValue({
@@ -490,11 +612,10 @@ describe('workspace ECharts views with real API requests', () => {
     mocks.getClimatology.mockResolvedValue(CLIMATOLOGY)
 
     await openDataset(user, 'mystery')
-    await user.click(screen.getByRole('tab', { name: '地图视图' }))
+    await selectDataFeature(user, '查看空间场')
 
-    expect(
-      await screen.findByText('请完成维度角色映射'),
-    ).toBeInTheDocument()
+    const mapView = screen.getByRole('region', { name: '空间场' })
+    expect(within(mapView).getByText('请完成维度角色映射')).toBeVisible()
     expect(mocks.getClimatology).not.toHaveBeenCalled()
 
     const chooseRole = async (role: 'time' | 'lat' | 'lon', dimension: string) => {

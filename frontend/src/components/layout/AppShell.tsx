@@ -8,6 +8,7 @@ import {
   type FeatureDefinition,
 } from '../../features/registry'
 import { useDatasetSession } from '../../features/workspace/DatasetSessionContext'
+import { DatasetPickerModal } from '../../features/workspace/DatasetPickerModal'
 import { DeleteDatasetModal } from '../../features/workspace/DeleteDatasetModal'
 import { Toolbar } from '../navigation/Toolbar'
 import { AppHeader } from './AppHeader'
@@ -19,6 +20,13 @@ export function AppShell() {
   const session = useDatasetSession()
   const [deleteTarget, setDeleteTarget] = useState<DatasetItem | null>(null)
   const hasDataset = session.dataset !== null
+  const analysisAvailability = session.isDeleting
+    ? { available: false, reason: '正在删除数据集。' }
+    : session.phase !== 'idle'
+      ? { available: false, reason: '当前操作尚未完成。' }
+      : !session.metadata
+        ? { available: false, reason: '请先选择数据集。' }
+        : { available: true }
 
   const availabilityByFeature: FeatureAvailabilityMap = {
     'file.upload': session.isDeleting
@@ -49,26 +57,11 @@ export function AppShell() {
           : { available: true },
     'data.list': session.isDeleting
       ? { available: false, reason: '正在删除数据集。' }
-      : session.isDatasetListLoading
-        ? { available: false, reason: '正在读取数据集目录。' }
+      : session.phase !== 'idle'
+        ? { available: false, reason: '当前操作尚未完成。' }
         : { available: true },
-    'data.series':
-      !session.dataset || !session.metadata
-        ? { available: false, reason: '请先加载数据集与数据变量。' }
-        : session.isDeleting
-          ? { available: false, reason: '正在删除数据集。' }
-          : session.phase !== 'idle'
-            ? { available: false, reason: '当前操作尚未完成。' }
-            : { available: true },
-    'spatial.climatology':
-      !session.dataset || !session.metadata
-        ? { available: false, reason: '请先加载数据集与数据变量。' }
-        : session.isDeleting
-          ? { available: false, reason: '正在删除数据集。' }
-          : session.phase !== 'idle'
-            ? { available: false, reason: '当前操作尚未完成。' }
-            : { available: true },
-    'agent.open': { available: true },
+    'data.series': analysisAvailability,
+    'data.field': analysisAvailability,
   }
 
   function handleFeatureSelect(feature: FeatureDefinition): void {
@@ -101,13 +94,7 @@ export function AppShell() {
         void session.refreshMetadata()
         break
       case 'data.list':
-        void session.refreshDatasetList()
-        break
-      case 'data.series':
-        navigate('/workspace?view=chart')
-        break
-      case 'spatial.climatology':
-        navigate('/workspace?view=map')
+        session.openDatasetPicker()
         break
       default:
         break
@@ -126,7 +113,7 @@ export function AppShell() {
     <div className={styles.appShell}>
       <AppHeader />
       <Toolbar
-        currentPath={location.pathname}
+        currentRoute={location.pathname + location.search}
         availabilityByFeature={availabilityByFeature}
         onFeatureSelect={handleFeatureSelect}
       />
@@ -149,6 +136,18 @@ export function AppShell() {
       <div className={styles.routeArea}>
         <Outlet />
       </div>
+      <DatasetPickerModal
+        open={session.isDatasetPickerOpen}
+        datasets={session.datasets}
+        currentDatasetId={session.dataset?.dataset_id ?? null}
+        loading={session.isDatasetListLoading}
+        onClose={session.closeDatasetPicker}
+        onSelect={(item) => {
+          session.closeDatasetPicker()
+          navigate('/workspace?view=data')
+          void session.selectDataset(item)
+        }}
+      />
       <DeleteDatasetModal
         dataset={deleteTarget}
         deleting={session.isDeleting}

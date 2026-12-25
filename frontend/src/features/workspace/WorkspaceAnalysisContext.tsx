@@ -17,11 +17,10 @@ import {
 } from './analysisSelection'
 import { useDatasetSession } from './DatasetSessionContext'
 import {
-  determineVariableBranch,
   emptyRoleMapping,
   inferDimensionMapping,
+  varyingDimensions,
   type DimensionInferenceResult,
-  type VariableBranchInfo,
 } from './dimensionMapping'
 
 export type { RangeFormValues }
@@ -32,7 +31,6 @@ interface WorkspaceAnalysisValue {
   roleMapping: Record<RoleKey, string | null>
   inference: DimensionInferenceResult | null
   mappingErrors: string[]
-  branch: VariableBranchInfo | null
   selectionResult: SelectionBuildResult
   ranges: RangeFormValues
   selectVariable: (name: string | null) => void
@@ -66,22 +64,14 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
   const inference = useMemo(
     () =>
       selectedVariable
-        ? inferDimensionMapping(selectedVariable.dimensions)
+        ? inferDimensionMapping(varyingDimensions(selectedVariable))
         : null,
     [selectedVariable],
   )
-  const branch = useMemo(
-    () =>
-      selectedVariable
-        ? determineVariableBranch(selectedVariable.dimensions, roleMapping)
-        : null,
-    [selectedVariable, roleMapping],
-  )
-
   const selectionResult = useMemo(
     () => buildSelectionRequest({
       variable: selectedVariable?.name ?? null,
-      dimensions: selectedVariable?.dimensions ?? [],
+      dimensions: selectedVariable ? varyingDimensions(selectedVariable) : [],
       mapping: roleMapping,
       ranges,
     }),
@@ -109,7 +99,7 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       setSelectionDatasetId(datasetId)
       setRoleMapping(
         variable
-          ? inferDimensionMapping(variable.dimensions).mapping
+          ? inferDimensionMapping(varyingDimensions(variable)).mapping
           : emptyRoleMapping(),
       )
       setRanges(EMPTY_RANGE_FORM)
@@ -140,7 +130,6 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       roleMapping,
       inference,
       mappingErrors: selectionResult.mappingErrors,
-      branch,
       selectionResult,
       ranges,
       selectVariable,
@@ -153,7 +142,6 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
       selectedVariable,
       roleMapping,
       inference,
-      branch,
       selectionResult,
       ranges,
       selectVariable,

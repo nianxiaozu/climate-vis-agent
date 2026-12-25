@@ -1,4 +1,5 @@
 import type { CoordinateValue } from '../../../api/types'
+import { bandColor, type ColorScale } from './colorScale'
 
 export interface SpatialField {
   lat: CoordinateValue[]
@@ -80,23 +81,14 @@ export function pick(grid: Grid, u: number, v: number) {
   return { lon: col.coord, lat: row.coord, value: grid.values[row.index][col.index] }
 }
 
-// Viridis 分级填色，等值带与图例共用相同的边界。
-export const colors = [
-  '#440154', '#481a6c', '#472f7d', '#414487',
-  '#39568c', '#31688e', '#2a788e', '#23888e',
-  '#1f988b', '#22a884', '#35b779', '#54c568',
-  '#7ad151', '#a5db36', '#d2e21b', '#fde725',
-]
-const palette = colors.map((color) => parseInt(color.slice(1), 16))
-
 function mix(a: number | null, b: number | null, t: number) {
   if (a == null) return b
   if (b == null) return a
   return a + (b - a) * t
 }
 
-export function paintBands(grid: Grid, image: ImageData) {
-  const { x, y, min, max, values } = grid
+export function paintBands(grid: Grid, image: ImageData, scale: ColorScale) {
+  const { x, y, values } = grid
   const { width, height, data } = image
   const columns = Array.from({ length: width }, (_, i) =>
     locate(x.points, x.min + ((i + 0.5) / width) * x.span),
@@ -113,8 +105,7 @@ export function paintBands(grid: Grid, image: ImageData) {
       const top = mix(upper[col.a], upper[col.b], col.weight)
       const value = mix(bottom, top, row.weight)
       if (value == null) continue
-      const t = min === max ? 0.5 : (value - min) / (max - min)
-      const color = palette[Math.min(palette.length - 1, Math.max(0, Math.floor(t * palette.length)))]
+      const color = bandColor(value, scale)
       const offset = 4 * (j * width + i)
       data[offset] = color >> 16
       data[offset + 1] = (color >> 8) & 255

@@ -52,12 +52,6 @@ export const antdTheme: ThemeConfig = {
     Select: {
       optionSelectedBg: colors.primaryLight,
     },
-    Tabs: {
-      inkBarColor: colors.primary,
-      itemSelectedColor: colors.primary,
-      itemHoverColor: colors.primaryHover,
-      titleFontSize: fontSizes.md,
-    },
     Table: {
       headerBg: colors.backgroundSecondary,
       headerColor: colors.textSecondary,
@@ -66,7 +60,9 @@ export const antdTheme: ThemeConfig = {
       headerSplitColor: 'transparent',
     },
     Dropdown: {
-      controlItemBgHover: colors.backgroundHover,
+      colorBgElevated: colors.backgroundHover,
+      boxShadowSecondary: `0 0 0 1px ${colors.borderStrong}, 0 5px 16px rgb(36 38 51 / 12%)`,
+      controlItemBgHover: colors.primaryLight,
       controlItemBgActive: colors.primaryLight,
     },
     Tooltip: {

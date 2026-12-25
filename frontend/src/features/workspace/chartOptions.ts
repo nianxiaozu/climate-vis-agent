@@ -2,16 +2,11 @@ import type { EChartsOption, LineSeriesOption } from 'echarts'
 
 import type { CoordinateValue } from '../../api/types'
 import { chart as chartTokens, colors } from '../../theme/tokens'
+import type { ColorScale } from './map/colorScale'
 
 const AXIS_LABEL = { color: chartTokens.label, fontSize: 11, hideOverlap: true }
 const AXIS_LINE = { lineStyle: { color: chartTokens.axis } }
 const SPLIT_LINE = { lineStyle: { color: chartTokens.grid } }
-const VISUAL_MAP_COLORS = [
-  colors.backgroundHover,
-  '#D4D2F4',
-  chartTokens.palette[0],
-  '#3D399B',
-]
 
 export function formatNumberValue(value: unknown, digits = 4): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -168,37 +163,6 @@ export function buildLineOption({
   }
 }
 
-export function countFiniteMatrixValues(
-  values: readonly (readonly (number | null)[])[],
-): number {
-  let count = 0
-  for (const row of values) {
-    for (const value of row) {
-      if (isFiniteNumber(value)) {
-        count += 1
-      }
-    }
-  }
-  return count
-}
-
-function visualMapBase(min: number, max: number) {
-  return {
-    type: 'continuous' as const,
-    min,
-    max: max === min ? min + 1 : max,
-    dimension: 2,
-    calculable: true,
-    formatter: (value: number) => formatNumberValue(value),
-    orient: 'vertical' as const,
-    right: 8,
-    top: 'middle',
-    text: ['高', '低'],
-    textStyle: { color: chartTokens.label, fontSize: 11 },
-    inRange: { color: VISUAL_MAP_COLORS },
-  }
-}
-
 export interface MatrixFieldOptionInput {
   xValues: CoordinateValue[]
   yValues: CoordinateValue[]
@@ -208,6 +172,7 @@ export interface MatrixFieldOptionInput {
   yName: string
   title: string
   units?: string | null
+  scale: ColorScale
 }
 
 export function buildMatrixFieldOption({
@@ -218,12 +183,11 @@ export function buildMatrixFieldOption({
   yName,
   title,
   units,
+  scale,
 }: MatrixFieldOptionInput): EChartsOption {
   const xLabels = xValues.map((value) => (value === null ? '' : String(value)))
   const yLabels = yValues.map((value) => (value === null ? '' : String(value)))
   const points: [number, number, number][] = []
-  let minimum = Number.POSITIVE_INFINITY
-  let maximum = Number.NEGATIVE_INFINITY
   yValues.forEach((_, yIndex) => {
     xValues.forEach((__, xIndex) => {
       const value = values[yIndex]?.[xIndex]
@@ -231,19 +195,15 @@ export function buildMatrixFieldOption({
         return
       }
       points.push([xIndex, yIndex, value])
-      minimum = Math.min(minimum, value)
-      maximum = Math.max(maximum, value)
     })
   })
-  if (points.length === 0) {
-    minimum = 0
-    maximum = 1
-  }
+  const { min, max, colors: bands } = scale
+  const step = (max - min) / bands.length
 
   return {
     animation: false,
     backgroundColor: chartTokens.background,
-    grid: { left: 18, right: 93, top: 38, bottom: 50, containLabel: true },
+    grid: { left: 18, right: 24, top: 38, bottom: 50, containLabel: true },
     tooltip: {
       trigger: 'item',
       renderMode: 'richText',
@@ -279,7 +239,16 @@ export function buildMatrixFieldOption({
       data: yLabels,
       splitArea: { show: false },
     } as EChartsOption['yAxis'],
-    visualMap: visualMapBase(minimum, maximum) as EChartsOption['visualMap'],
+    visualMap: {
+      type: 'piecewise',
+      show: false,
+      dimension: 2,
+      pieces: bands.map((color, index) => ({
+        color,
+        gte: index > 0 ? min + index * step : undefined,
+        lt: index < bands.length - 1 ? min + (index + 1) * step : undefined,
+      })),
+    },
     series: [
       {
         name: title,

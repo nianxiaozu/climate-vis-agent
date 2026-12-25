@@ -4,30 +4,17 @@ import type { MenuProps } from 'antd'
 import { useLayoutEffect, useRef, useState } from 'react'
 
 import {
-  FEATURE_BY_ID,
   TOOLBAR_GROUPS,
   getGroupFeatures,
-  type FeatureAvailabilityMap,
-  type FeatureDefinition,
 } from '../../features/registry'
-import { FeatureMenuLabel, runtimeAvailability } from './FeatureMenuItem'
+import { featureMenuItem, type FeatureMenuContext } from './FeatureMenuItem'
 import { computeVisibleGroupCount } from './overflow'
 import { ToolbarGroup, ToolbarGroupMeasure } from './ToolbarGroup'
 import styles from './navigation.module.css'
 
 const TOOLBAR_GAP = 2
 
-interface ToolbarProps {
-  currentPath: string
-  availabilityByFeature: FeatureAvailabilityMap
-  onFeatureSelect: (feature: FeatureDefinition) => void
-}
-
-export function Toolbar({
-  currentPath,
-  availabilityByFeature,
-  onFeatureSelect,
-}: ToolbarProps) {
+export function Toolbar(menuContext: FeatureMenuContext) {
   const [visibleCount, setVisibleCount] = useState(TOOLBAR_GROUPS.length)
   const rowRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
@@ -74,34 +61,15 @@ export function Toolbar({
   const visibleGroups = TOOLBAR_GROUPS.slice(0, visibleCount)
   const overflowGroups = TOOLBAR_GROUPS.slice(visibleCount)
 
-  const handleMenuClick: MenuProps['onClick'] = ({ key }) => {
-    const feature = FEATURE_BY_ID.get(key)
-    if (feature?.status === 'active') {
-      onFeatureSelect(feature)
-    }
-  }
-
   const overflowMenu: MenuProps = {
     items: overflowGroups.map((group) => ({
       type: 'group' as const,
       key: `group-${group.id}`,
       label: group.label,
-      children: getGroupFeatures(group.id).map((feature) => {
-        const runtime = runtimeAvailability(feature, availabilityByFeature)
-        return {
-          key: feature.id,
-          disabled: feature.status !== 'active' || !runtime.available,
-          label: (
-            <FeatureMenuLabel
-              feature={feature}
-              availabilityByFeature={availabilityByFeature}
-              currentPath={currentPath}
-            />
-          ),
-        }
-      }),
+      children: getGroupFeatures(group.id).map((feature) =>
+        featureMenuItem(feature, group.id, menuContext),
+      ),
     })),
-    onClick: handleMenuClick,
   }
 
   return (
@@ -128,9 +96,7 @@ export function Toolbar({
             <ToolbarGroup
               key={group.id}
               group={group}
-              availabilityByFeature={availabilityByFeature}
-              currentPath={currentPath}
-              onFeatureSelect={onFeatureSelect}
+              {...menuContext}
             />
           ))}
           {overflowGroups.length > 0 ? (

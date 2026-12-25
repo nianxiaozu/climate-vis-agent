@@ -41,10 +41,12 @@ interface DatasetSessionValue {
   isDownloading: boolean
   isDeleting: boolean
   isDatasetListLoading: boolean
+  isDatasetPickerOpen: boolean
+  openDatasetPicker: () => void
+  closeDatasetPicker: () => void
   openFilePicker: () => void
   uploadFile: (file: File) => Promise<void>
   selectDataset: (item: DatasetItem) => Promise<void>
-  refreshDatasetList: () => Promise<void>
   refreshMetadata: () => Promise<void>
   downloadDataset: () => Promise<void>
   deleteDataset: (datasetId: string) => Promise<boolean>
@@ -109,6 +111,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [isDownloading, setIsDownloading] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
   const [isDatasetListLoading, setIsDatasetListLoading] = useState(true)
+  const [isDatasetPickerOpen, setIsDatasetPickerOpen] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const reading = useRequestController()
@@ -141,6 +144,11 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
 
   function openFilePicker(): void {
     fileInputRef.current?.click()
+  }
+
+  function openDatasetPicker(): void {
+    setIsDatasetPickerOpen(true)
+    if (!isDatasetListLoading) void fetchDatasetList()
   }
 
   async function uploadFile(file: File): Promise<void> {
@@ -267,10 +275,12 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     isDownloading,
     isDeleting,
     isDatasetListLoading,
+    isDatasetPickerOpen,
+    openDatasetPicker,
+    closeDatasetPicker: () => setIsDatasetPickerOpen(false),
     openFilePicker,
     uploadFile,
     selectDataset,
-    refreshDatasetList: fetchDatasetList,
     refreshMetadata,
     downloadDataset,
     deleteDataset,
