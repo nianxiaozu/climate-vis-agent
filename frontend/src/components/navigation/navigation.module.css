@@ -115,6 +115,7 @@
 /* Sidebar */
 
 .sidebar {
+  position: relative;
   display: flex;
   flex: 0 0 var(--sidebar-width);
   flex-direction: column;
@@ -132,6 +133,26 @@
 .sidebarCollapsed {
   flex-basis: var(--sidebar-collapsed-width);
   width: var(--sidebar-collapsed-width);
+}
+
+.sidebarResizing {
+  transition: none;
+}
+
+.sidebarResize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 1;
+}
+
+.sidebarResize:hover,
+.sidebarResize:active {
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .sidebarTop {
