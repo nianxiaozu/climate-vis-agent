@@ -156,6 +156,8 @@ def test_wavelet_preserves_cf_dates_coi_and_scale_order(client, analysis_id):
     )
     assert body["significance"][peak][72] > 1
     assert body["coi"][0] < body["period"][peak] < body["coi"][72]
+    assert len(body["global_ws"]) == len(body["period"])
+    assert len(body["global_signif"]) == len(body["period"])
     assert post(client, analysis_id, "wavelet", "monthly", "date").json() == {
         **body,
         "cache_hit": True,

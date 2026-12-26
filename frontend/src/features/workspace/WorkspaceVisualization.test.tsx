@@ -225,25 +225,38 @@ describe('time-series analysis workspace', () => {
     expect(mocks.getPowerSpectrum).toHaveBeenCalledTimes(2)
   })
 
-  it('renders CF calendar wavelet data with a selectable significance mask and COI', async () => {
+  const wavelet = {
+    ...resultBase, time_unit: 'month', mother: 'morlet', significance_level: 0.95,
+    time: ['2000-01-30T00:00:00', '2000-02-30T00:00:00', '2000-03-30T00:00:00'],
+    period: [2, 4, 8], power: [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+    significance: [[2, 0.5, 2], [2, 2, 2], [2, 2, 2]], coi: [0, 5, 0], lag1: 0.2,
+  }
+
+  it('renders the wavelet and its global spectrum with independent significance displays', async () => {
     const user = userEvent.setup()
-    mocks.getWavelet.mockResolvedValue({
-      ...resultBase, time_unit: 'month', mother: 'morlet', significance_level: 0.95,
-      time: ['2000-01-30T00:00:00', '2000-02-30T00:00:00', '2000-03-30T00:00:00'],
-      period: [2, 4, 8], power: [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
-      significance: [[2, 0.5, 2], [2, 2, 2], [2, 2, 2]], coi: [0, 5, 0], lag1: 0.2,
-    })
+    mocks.getWavelet.mockResolvedValue({ ...wavelet, global_ws: [9, 18, 27], global_signif: [10, 10, 10] })
     await openAnalysis(user, '小波分析')
     await user.click(run())
-    expect(await screen.findByRole('img', { name: '小波功率热力图与影响锥' })).toBeVisible()
+    const heatmap = await screen.findByRole('img', { name: '小波功率热力图与影响锥' })
+    const globalSpectrum = screen.getByRole('img', { name: '全局小波谱图' })
+    expect(heatmap).toBeVisible()
+    expect(globalSpectrum).toBeVisible()
+    expect(heatmap.compareDocumentPosition(globalSpectrum)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByText('全局显著性阈值（95%）')).toBeVisible()
     expect(mocks.getWavelet).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
       selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, missing: 'error', significance_level: 0.95,
+      mother: 'morlet', dj: 0.25, pad: 1, period_range: null,
     }, expect.any(AbortSignal))
-    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(chartMocks.chart.setOption).toHaveBeenCalledWith(expect.objectContaining({
       xAxis: expect.objectContaining({ data: ['2000-01-30', '2000-02-30', '2000-03-30'] }),
       series: [expect.objectContaining({ type: 'heatmap', data: expect.arrayContaining([[1, 1, 5]]) }),
         expect.objectContaining({ type: 'line', yAxisIndex: 1, data: expect.arrayContaining([[1, 5]]) }),
         expect.objectContaining({ type: 'line', silent: true })],
+    }), expect.anything())
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ name: '周期（月）' }),
+      series: [expect.objectContaining({ type: 'line', data: [[2, 9], [4, 18], [8, 27]] }),
+        expect.objectContaining({ name: '全局显著性阈值', data: [[2, 10], [4, 10], [8, 10]] })],
     }), expect.anything())
     await user.click(screen.getByRole('checkbox', { name: /仅显示影响锥内显著区/ }))
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -251,6 +264,28 @@ describe('time-series analysis workspace', () => {
         expect.objectContaining({ type: 'line', silent: true })],
     }), expect.anything())
     expect(mocks.getWavelet).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('img', { name: '全局小波谱图' })).toBe(globalSpectrum)
+  })
+
+  it('blocks fractional bounds and plots global power from a legacy wavelet response', async () => {
+    const user = userEvent.setup()
+    mocks.getWavelet.mockResolvedValue(wavelet)
+    await openAnalysis(user, '小波分析')
+    fireEvent.change(screen.getByLabelText('周期下限'), { target: { value: '1.5' } })
+    fireEvent.change(screen.getByLabelText('周期上限'), { target: { value: '12' } })
+    expect(screen.getByText('周期范围的下限与上限必须为整数。')).toBeVisible()
+    expect(run()).toBeDisabled()
+    expect(mocks.getWavelet).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('周期下限'), { target: { value: '2' } })
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: '全局小波谱图' })).toBeVisible()
+    expect(mocks.getWavelet).toHaveBeenCalledOnce()
+    expect(mocks.getWavelet).toHaveBeenCalledWith(DATASET_ID, expect.objectContaining({ period_range: [2, 12] }), expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ name: '全局小波功率', data: [[2, 2], [4, 5], [8, 8]] })],
+    }), expect.anything())
+    expect(screen.getByText('当前响应未提供全局显著性阈值。')).toBeVisible()
   })
 
   it('ignores obsolete period results and reports a candidate and its significance on retry', async () => {

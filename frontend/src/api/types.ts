@@ -103,6 +103,8 @@ export type ConfidenceLevel = 0.9 | 0.95 | 0.99
 export type RegularMissingPolicy = 'error' | 'linear'
 export type SpectrumMethod = 'periodogram' | 'redfit'
 export type PeriodMethod = 'spectral_peak' | 'autocorrelation'
+export type WaveletMother = 'morlet' | 'paul' | 'dog'
+export type WaveletSigtest = 'regular chi-square test' | 'time-average test' | 'scale-average test'
 
 interface AnalysisRequest {
   selection: VariableDataRequest
@@ -116,6 +118,11 @@ export interface PowerSpectrumRequest extends AnalysisRequest {
 
 export interface WaveletRequest extends AnalysisRequest {
   missing?: RegularMissingPolicy
+  mother?: WaveletMother
+  sigtest_global?: WaveletSigtest
+  dj?: number
+  pad?: number
+  period_range?: [number, number] | null
 }
 
 export interface PeriodRequest extends AnalysisRequest {
@@ -149,9 +156,11 @@ export interface WaveletResponse extends TimeSeriesAnalysisResponse {
   power: number[][]
   significance: number[][]
   coi: number[]
-  mother: 'morlet'
+  mother: WaveletMother
   significance_level: ConfidenceLevel
   lag1: number
+  global_ws?: number[]
+  global_signif?: number[]
 }
 
 export interface PeriodResponse extends TimeSeriesAnalysisResponse {

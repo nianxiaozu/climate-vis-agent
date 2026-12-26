@@ -11,20 +11,42 @@ export function timeUnit(unit: string) {
   return Object.hasOwn(labels, unit) ? labels[unit] : unit
 }
 
-export function buildSpectrumOption(result: PowerSpectrumResponse, power: (number | null)[]): EChartsOption {
-  const option = buildLineOption({
-    xValues: result.freq, yValues: power, xName: `频率（1/${timeUnit(result.time_unit)}）`, seriesName: '功率谱密度',
-  })
-  if (!result.significance) return option
-  const threshold = result.significance
+function withSignificanceThreshold(option: EChartsOption, xValues: number[], threshold: number[], name: string): EChartsOption {
   const series: LineSeriesOption = {
-    type: 'line', name: '红噪声显著性阈值',
-    data: result.freq.map((freq, index) => [freq, threshold[index]]),
+    type: 'line', name,
+    data: xValues.map((value, index) => [value, threshold[index]]),
     showSymbol: false,
     lineStyle: { type: 'dashed', width: 2, color: chartTokens.palette[1] },
     itemStyle: { color: chartTokens.palette[1] },
   }
   return { ...option, series: [...option.series as LineSeriesOption[], series] }
+}
+
+export function buildSpectrumOption(result: PowerSpectrumResponse, power: (number | null)[]): EChartsOption {
+  const option = buildLineOption({
+    xValues: result.freq, yValues: power, xName: `频率（1/${timeUnit(result.time_unit)}）`, seriesName: '功率谱密度',
+  })
+  return result.significance
+    ? withSignificanceThreshold(option, result.freq, result.significance, '红噪声显著性阈值')
+    : option
+}
+
+export function buildGlobalWaveletOption(result: WaveletResponse) {
+  const { period, power, global_ws, global_signif } = result
+  // 全局谱是每个周期的功率在整个时间轴上的均值。旧版响应只含功率矩阵。
+  const globalPower = global_ws?.length === period.length ? global_ws : period.map((_, index) => {
+    const row = power[index]
+    return row?.length ? row.reduce((sum, point) => sum + point, 0) / row.length : null
+  })
+  if (!globalPower.some((value) => value !== null)) return null
+  const option = buildLineOption({
+    xValues: period, yValues: globalPower, xName: `周期（${timeUnit(result.time_unit)}）`, seriesName: '全局小波功率',
+  })
+  const threshold = global_signif?.length === period.length ? global_signif : undefined
+  return {
+    option: threshold ? withSignificanceThreshold(option, period, threshold, '全局显著性阈值') : option,
+    hasThreshold: !!threshold,
+  }
 }
 
 function insideCone(result: WaveletResponse, column: number, row: number) {

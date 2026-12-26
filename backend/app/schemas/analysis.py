@@ -27,7 +27,20 @@ class RegularAnalysisRequest(AnalysisRequest):
 
 
 class WaveletRequest(RegularAnalysisRequest):
+    # 母小波函数
+    mother: Literal["morlet", "paul", "dog"] = "morlet"
+    # 局部小波功率的显著性检验方法（逐点 [period][time]，仅支持常规卡方检验）
+    sigtest_wavelet: Literal["regular chi-square test"] = "regular chi-square test"
+    # 全局小波谱的显著性检验方法
+    sigtest_global: Literal["regular chi-square test", "time-average test", "scale-average test"] = "time-average test"
+    # 显著性水平
     significance_level: ConfidenceLevel = 0.95 # type: ignore
+    # 对数尺度间距。间距越小，刻度分辨率越高，但计算速度会更慢。
+    dj: float = 0.25
+    # 小波变换的填充因子，用于处理边界效应。
+    pad: float = 1.0
+    # 关注的周期范围
+    period_range: tuple[int, int] | None = None
 
 
 class PeriodRequest(RegularAnalysisRequest):
@@ -67,9 +80,11 @@ class WaveletResponse(AnalysisResponse):
     power: list[list[float]]
     significance: list[list[float]]
     coi: list[float]
-    mother: Literal["morlet"] = "morlet"
+    mother: Literal["morlet", "paul", "dog"]
     significance_level: ConfidenceLevel # type: ignore
     lag1: float
+    global_ws: list[float]
+    global_signif: list[float]
 
 
 class PeriodSignificance(BaseModel):

@@ -249,8 +249,19 @@ export function getPowerSpectrum(datasetId: string, body: PowerSpectrumRequest, 
   return postDatasetJson<PowerSpectrumResponse>(datasetId, 'analysis/power-spectrum', body, signal)
 }
 
-export function getWavelet(datasetId: string, body: WaveletRequest, signal?: AbortSignal) {
-  return postDatasetJson<WaveletResponse>(datasetId, 'analysis/wavelet', body, signal)
+export async function getWavelet(datasetId: string, body: WaveletRequest, signal?: AbortSignal) {
+  try {
+    return await postDatasetJson<WaveletResponse>(datasetId, 'analysis/wavelet', body, signal)
+  } catch (error) {
+    if (error instanceof ApiError && error.code === 'VALIDATION_ERROR') {
+      const { errors } = error.details
+      if (Array.isArray(errors) && errors.some((issue) => isRecord(issue) && issue.type === 'extra_forbidden'
+        && Array.isArray(issue.loc) && issue.loc.at(-1) === 'sigtest_global')) {
+        throw new ApiError('当前后端尚未加载全局谱显著性检验参数。可选择「时间平均检验」继续，或重启后端以加载当前代码。', error)
+      }
+    }
+    throw error
+  }
 }
 
 export function getPeriod(datasetId: string, body: PeriodRequest, signal?: AbortSignal) {

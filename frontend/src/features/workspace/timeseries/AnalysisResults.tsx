@@ -8,7 +8,7 @@ import { formatNumberValue } from '../chartOptions'
 import { asNumericVector } from '../variableData'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
-import { buildSpectrumOption, buildWaveletOption, timeUnit } from './analysisCharts'
+import { buildGlobalWaveletOption, buildSpectrumOption, buildWaveletOption, timeUnit } from './analysisCharts'
 import styles from './timeseries.module.css'
 
 function AnalysisResultHeader({ title, result }: { title: string; result: TimeSeriesAnalysisResponse }) {
@@ -63,9 +63,11 @@ export function PowerSpectrumResult({ result }: { result: PowerSpectrumResponse 
 export function WaveletResult({ result }: { result: WaveletResponse }) {
   const [significantOnly, setSignificantOnly] = useState(false)
   const option = useMemo(() => buildWaveletOption(result, significantOnly), [result, significantOnly])
+  const globalSpectrum = useMemo(() => buildGlobalWaveletOption(result), [result])
+  const motherLabel = { morlet: 'Morlet', paul: 'Paul', dog: 'DOG' }[result.mother] ?? result.mother
   return (
     <div className={workspaceStyles.chartPanel}>
-      <AnalysisResultHeader title="Morlet 小波功率" result={result} />
+      <AnalysisResultHeader title={`${motherLabel} 小波功率`} result={result} />
       <div className={styles.controls}>
         <label className={styles.check}>
           <input type="checkbox" checked={significantOnly}
@@ -80,6 +82,20 @@ export function WaveletResult({ result }: { result: WaveletResponse }) {
       </div>
       {option ? <EChartBox option={option} height={420} ariaLabel="小波功率热力图与影响锥" /> : (
         <EmptyState compact title={significantOnly ? '影响锥内没有达到阈值的功率' : '没有可绘制的小波功率'} />
+      )}
+      {globalSpectrum && (
+        <section className={styles.globalSpectrum} aria-label="全局小波谱">
+          <div className={styles.controls}>
+            <h3>全局小波谱</h3>
+            {globalSpectrum.hasThreshold ? (
+              <span className={styles.legend}>
+                <span className={styles.legendLine} style={{ color: chartTokens.palette[1] }} aria-hidden="true" />
+                全局显著性阈值（{result.significance_level * 100}%）
+              </span>
+            ) : <span className={styles.hint}>当前响应未提供全局显著性阈值。</span>}
+          </div>
+          <EChartBox option={globalSpectrum.option} height={280} ariaLabel="全局小波谱图" />
+        </section>
       )}
     </div>
   )

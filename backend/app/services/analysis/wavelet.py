@@ -33,7 +33,7 @@ def get_wavelet(
     """返回一维序列的小波功率、局部显著性比值和影响锥。"""
 
     def calculate(series: Series) -> xr.Dataset:
-        return morlet_wavelet(series, request.significance_level)
+        return morlet_wavelet(series, request)
 
     with run_analysis(
         store,
@@ -51,6 +51,9 @@ def get_wavelet(
             power=result.power.values.tolist(),
             significance=result.significance.values.tolist(),
             coi=result.coi.values.tolist(),
+            mother=request.mother,
             significance_level=request.significance_level,
             lag1=result.attrs["lag1"],
+            global_ws=result.global_ws.values.tolist(),
+            global_signif=result.global_signif.values.tolist(),
         )

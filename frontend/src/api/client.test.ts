@@ -48,6 +48,25 @@ describe('API client', () => {
       expect.objectContaining({ method: 'POST', body: JSON.stringify(body), signal }))
   })
 
+  it('explains when an older wavelet endpoint rejects the global significance method', async () => {
+    const errors = [{ type: 'extra_forbidden', loc: ['body', 'sigtest_global'] }]
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(422, {
+      error: { code: 'VALIDATION_ERROR', message: '请求参数校验失败。', details: { errors } },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getWavelet('dataset-id', {
+      selection: { variable: 'tas', dimensions: { time: 'year' } },
+      sigtest_global: 'regular chi-square test',
+    })).rejects.toMatchObject({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+      message: expect.stringContaining('可选择「时间平均检验」继续'),
+      details: { errors },
+    })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  })
+
   it.each([
     [previewPreprocess, 'preprocess', 200],
     [savePreprocess, 'preprocess/save', 201],

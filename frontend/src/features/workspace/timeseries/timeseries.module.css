@@ -45,7 +45,8 @@
   max-width: min(100%, 240px);
 }
 
-.field select {
+.field select,
+.field input {
   min-width: 0;
   height: var(--compact-control-height);
   padding: 0 var(--space-2);
@@ -71,6 +72,18 @@
   width: 17px;
   border-top: 2px dashed;
   color: var(--color-text-primary);
+}
+
+.globalSpectrum {
+  min-width: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.globalSpectrum h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-base);
 }
 
 .metrics {
