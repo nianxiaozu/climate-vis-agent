@@ -7,7 +7,10 @@ import xarray as xr
 from app.core.errors import ApiError
 from app.processing.selection import ResolvedSelection, resolve_selection
 from app.processing.serialization import coordinate_values, text_attribute, to_json_safe
-from app.processing.spatial import compute_climatology, compute_regional_mean
+from app.processing.preprocess.spatial_field import (
+    compute_climatology,
+    compute_regional_mean,
+)
 from app.schemas.datasets import (
     ClimatologyResponse,
     RegionalMeanResponse,

@@ -659,7 +659,7 @@ def test_save_preprocess_as_dataset(client, uploaded):
     assert save.status_code == 201
     new_id = save.json()["dataset_id"]
     assert len(new_id) == 32
-    assert save.json()["filename"] == "preprocess_noisy.nc"
+    assert save.json()["filename"] == "preprocess_preprocess.nc"
 
     # 出现在数据集列表
     datalist = client.get("/api/v1/datasets/datalist").json()

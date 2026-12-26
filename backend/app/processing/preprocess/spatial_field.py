@@ -1,6 +1,6 @@
 """空间场预处理。逐点时间序列运算复用 time_series 中的算子。"""
 
-from math import prod
+from math import isfinite, prod
 from typing import Annotated, Literal
 
 import numpy as np
@@ -8,6 +8,7 @@ import xarray as xr
 from pydantic import Field, model_validator
 
 from app.processing.preprocess.base import Params, finish, invalid_params, require_dim
+from app.processing.selection import ResolvedSelection
 
 
 class SpatialParams(Params):
@@ -192,3 +193,24 @@ def mask(data: xr.DataArray, args: MaskParams) -> xr.DataArray:
         lat_dim=args.lat_dim, lon_dim=args.lon_dim,
     )
     return finish(data.where(box), data)
+
+
+# ---------------------------------------------------------------------------
+# 空间统计（供分析服务复用，非预处理算子）
+# ---------------------------------------------------------------------------
+
+
+def compute_climatology(selection: ResolvedSelection) -> xr.DataArray:
+    """对已选取数据沿 time 维求无权重平均（气候态），保留原变量属性。"""
+    return selection.data.mean(dim=selection.dimensions["time"], keep_attrs=True)
+
+
+def compute_regional_mean(
+    selection: ResolvedSelection, climatology: xr.DataArray
+) -> tuple[xr.DataArray, float | None]:
+    """逐时间步对 lat/lon 求无权重平均，并给出全场平均标量。"""
+    spatial_dims = [selection.dimensions["lat"], selection.dimensions["lon"]]
+    series = selection.data.mean(dim=spatial_dims, keep_attrs=True)
+    # 缺测分布不同时，先按时间平均再按空间平均与相反顺序的结果可能不同。
+    overall = float(climatology.mean(dim=spatial_dims).values)
+    return series, overall if isfinite(overall) else None

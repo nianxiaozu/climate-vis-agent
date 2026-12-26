@@ -2,6 +2,7 @@
 
 import json
 from math import prod
+from pathlib import Path
 
 import xarray as xr
 
@@ -91,5 +92,5 @@ def save_preprocess(
         ensure_ascii=False,
     )
     source_filename = store.get_filename(dataset_id)
-    filename = f"preprocess_{source_filename}.nc"
+    filename = f"preprocess_{Path(source_filename).stem}.nc"
     return store.save_derived_dataset(dataset, filename)
