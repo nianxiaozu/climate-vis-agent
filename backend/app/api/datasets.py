@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
@@ -15,6 +15,7 @@ from app.schemas.datasets import (
     Selection,
     VariableDataRequest,
     VariableDataResponse,
+    VariablePreviewResponse,
 )
 from app.schemas.preprocess import PreprocessRequest, PreprocessResponse
 from app.services import preprocess_service, spatial_analysis
@@ -112,6 +113,15 @@ def download_dataset(dataset_id: str, store: Store) -> FileResponse:
 def delete_dataset(dataset_id: str, store: Store) -> Response:
     store.delete_dataset(dataset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{dataset_id}/variable-preview", summary="读取单个数据变量的边缘样本", responses=DATA_ERRORS
+)
+def variable_preview(
+    dataset_id: str, variable: Annotated[str, Query(min_length=1)], store: Store
+) -> VariablePreviewResponse:
+    return spatial_analysis.get_variable_preview(store, dataset_id, variable)
 
 
 @router.post(

@@ -284,6 +284,23 @@ def test_dataset_builds_datanode_and_returns_metadata(
     ).is_file()
 
 
+def test_variable_preview_returns_bounded_edge_samples(client: TestClient, tmp_path: Path) -> None:
+    shape = (2, 4, 8, 10)
+    values = np.arange(np.prod(shape), dtype=np.float32).reshape(shape)
+    dataset = xr.Dataset({"TS": (("member", "time", "lat", "lon"), values), "scalar": 0})
+    path = tmp_path / "sample_climate.nc"
+    dataset.to_netcdf(path, engine="netcdf4")
+    dataset_id = _upload_sample(client, path)["dataset_id"]
+    url = f"/api/v1/datasets/{dataset_id}/variable-preview"
+
+    response = client.get(url, params={"variable": "TS"})
+
+    expected = values[np.ix_([0], [0, 3], [0, 1, 2, 5, 6, 7], [0, 1, 2, 7, 8, 9])]
+    assert response.status_code == 200
+    assert response.json() == {"shape": list(shape), "values": expected.tolist()}
+    assert client.get(url, params={"variable": "scalar"}).json() == {"shape": [], "values": 0}
+
+
 def test_dataset_reads_cached_datanode_without_update_file(
     client: TestClient,
     store: DatasetStore,

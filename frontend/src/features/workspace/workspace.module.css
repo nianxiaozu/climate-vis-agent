@@ -324,10 +324,6 @@
   color: var(--color-text-secondary);
 }
 
-.arrayPreview[data-sampled='true'] {
-  white-space: normal;
-}
-
 .rowActions {
   display: flex;
   align-self: center;
@@ -345,8 +341,7 @@
 }
 
 .rowActions button:hover,
-.rowActions button[aria-expanded='true'],
-.rowActions button[aria-pressed='true'] {
+.rowActions button[aria-expanded='true'] {
   color: var(--color-primary);
   background: var(--color-primary-light);
 }
@@ -354,6 +349,13 @@
 .arrayDetails {
   padding: 6px 24px 10px;
   overflow-wrap: anywhere;
+}
+
+.arrayData pre {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .attributeList {
@@ -395,6 +397,10 @@
     grid-column: 1 / -1;
     font-size: var(--font-size-sm);
     white-space: normal;
+  }
+
+  .arrayDetails {
+    padding-inline: 12px;
   }
 
   .attributeList {

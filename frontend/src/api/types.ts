@@ -31,6 +31,11 @@ export interface DatasetMetadata {
   attributes: Record<string, JsonValue>
 }
 
+export interface VariablePreviewResponse {
+  shape: number[]
+  values: JsonValue
+}
+
 export type RoleKey = 'time' | 'lat' | 'lon'
 
 export type RangeBound = number | string

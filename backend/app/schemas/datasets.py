@@ -33,6 +33,13 @@ class DatasetMetadata(BaseModel):
     attributes: dict[str, JsonValue]
 
 
+class VariablePreviewResponse(BaseModel):
+    """原始变量的完整形状和有界的边缘样本。"""
+
+    shape: list[int]
+    values: JsonValue
+
+
 class Selection(BaseModel):
     """单个数据变量的计算选择；dimensions 仅允许 time / lat / lon 角色键。"""
 

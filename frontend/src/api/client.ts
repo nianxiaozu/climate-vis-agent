@@ -14,6 +14,7 @@ import type {
   SelectionRequest,
   VariableDataRequest,
   VariableDataResponse,
+  VariablePreviewResponse,
   WaveletRequest,
   WaveletResponse,
 } from './types'
@@ -148,6 +149,17 @@ export function getDatasetMetadata(
 ): Promise<DatasetMetadata> {
   return requestJson<DatasetMetadata>(
     `/datasets/${encodeURIComponent(datasetId)}`,
+    { signal },
+  )
+}
+
+export function getVariablePreview(
+  datasetId: string,
+  variable: string,
+  signal?: AbortSignal,
+): Promise<VariablePreviewResponse> {
+  return requestJson<VariablePreviewResponse>(
+    `/datasets/${encodeURIComponent(datasetId)}/variable-preview?variable=${encodeURIComponent(variable)}`,
     { signal },
   )
 }

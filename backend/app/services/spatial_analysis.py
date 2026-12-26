@@ -17,6 +17,7 @@ from app.schemas.datasets import (
     Selection,
     VariableDataRequest,
     VariableDataResponse,
+    VariablePreviewResponse,
 )
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
@@ -75,6 +76,31 @@ def get_variable_data(
             shape=list(result.shape),
             cache_hit=hit,
         )
+
+
+def get_variable_preview(
+    store: DatasetStore, dataset_id: str, variable: str
+) -> VariablePreviewResponse:
+    with store.open_dataset(dataset_id) as opened:
+        data = resolve_selection(opened.dataset, Selection(variable=variable)).data.variable
+        shape = list(data.shape)
+        if data.size == 0:
+            return VariablePreviewResponse(shape=shape, values=[])
+
+        # 保留各维度；最多读取 2 × 6 × 6 个原始值，再将样本转换为 JSON。
+        indexers: list[slice | list[int]] = []
+        for axis, size in enumerate(shape):
+            axes_left = data.ndim - axis
+            edge = 3 if axes_left <= 2 else 1
+            if axes_left > 3:
+                indexers.append(slice(0, 1))
+            elif size > 2 * edge:
+                indexers.append([*range(edge), *range(size - edge, size)])
+            else:
+                indexers.append(slice(None))
+
+        values = to_json_safe(data[tuple(indexers)].values)
+        return VariablePreviewResponse(shape=shape, values=values)
 
 
 def _get_climatology(

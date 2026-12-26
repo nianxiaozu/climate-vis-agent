@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   downloadDatasetFile: vi.fn(),
   deleteDataset: vi.fn(),
   getVariableData: vi.fn(),
+  getVariablePreview: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
 }))
@@ -112,6 +113,7 @@ beforeEach(() => {
   mocks.downloadDatasetFile.mockReset()
   mocks.deleteDataset.mockReset().mockResolvedValue(undefined)
   mocks.getVariableData.mockReset()
+  mocks.getVariablePreview.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
 })
@@ -349,13 +351,13 @@ describe('Application shell', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('shows xarray rows and fetches coordinate samples only when requested', async () => {
+  it('fetches coordinate samples on demand and shows them below the coordinate attributes', async () => {
     const user = userEvent.setup()
     const dataset = { dataset_id: DATASET_ID, filename: METADATA.filename }
     mocks.getDatasetList.mockResolvedValue([dataset])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
     mocks.getVariableData.mockResolvedValue({
-      coordinates: { time: [0, 1] },
+      coordinates: { lat: [0, 1] },
       values: [1, 2],
     })
     renderAt()
@@ -368,15 +370,54 @@ describe('Application shell', () => {
 
     await user.click(screen.getByRole('button', { name: 'temperature 属性与大小' }))
     expect(screen.getByText('[4 values with dtype=float32]')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'time 查看坐标值' }))
-    expect(await screen.findByText('0 1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'lat 查看坐标值' }))
+    const sample = await screen.findByText('0 1')
+    const nextCoordinate = screen.getByText('time', { selector: 'strong' })
+    expect(sample.compareDocumentPosition(nextCoordinate)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(mocks.getVariableData).toHaveBeenCalledWith(
       DATASET_ID,
-      { variable: 'temperature', dimensions: {}, reduce_dims: ['lat'] },
+      { variable: 'temperature', dimensions: {}, reduce_dims: ['time'] },
       expect.any(AbortSignal),
     )
-    await user.click(screen.getByRole('button', { name: 'time 收起坐标值' }))
+
+    await user.click(screen.getByRole('button', { name: 'lat 属性与大小' }))
+    const units = screen.getByText('degrees_north', { selector: 'dd' })
+    expect(units.compareDocumentPosition(sample)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await user.click(screen.getByRole('button', { name: 'lat 收起坐标值' }))
     expect(screen.queryByText('0 1')).not.toBeInTheDocument()
+    expect(units).toBeInTheDocument()
+  })
+
+  it('expands a multidimensional data variable preview below its attributes', async () => {
+    const user = userEvent.setup()
+    const variable = {
+      name: 'TS',
+      dimensions: ['time', 'lat', 'lon'],
+      shape: [10, 1, 2],
+      dtype: 'float32',
+      attributes: { units: 'K' },
+    }
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
+    mocks.getDatasetMetadata.mockResolvedValue({ ...METADATA, variables: [variable, ...METADATA.variables] })
+    mocks.getVariablePreview.mockResolvedValue({ shape: variable.shape, values: [[[270, 271]], [[290, 291]]] })
+    renderAt()
+    await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
+
+    await user.click(await screen.findByRole('button', { name: 'TS 属性与大小' }))
+    expect(mocks.getVariablePreview).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'TS 查看数据' }))
+
+    const preview = await screen.findByText(/shape=\(10, 1, 2\)/)
+    const units = screen.getByText('K', { selector: 'dd' })
+    const nextVariable = screen.getByText('temperature', { selector: 'strong' })
+    expect(preview).toHaveTextContent('[[[270, 271]], …, [[290, 291]]]')
+    expect(units.compareDocumentPosition(preview)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(preview.compareDocumentPosition(nextVariable)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(mocks.getVariablePreview).toHaveBeenCalledExactlyOnceWith(DATASET_ID, 'TS', expect.any(AbortSignal))
+
+    await user.click(screen.getByRole('button', { name: 'TS 收起数据' }))
+    expect(preview).not.toBeInTheDocument()
+    expect(units).toBeVisible()
   })
 
   it('opens a searchable existing-dataset picker from 更换文件 and loads the chosen dataset', async () => {
