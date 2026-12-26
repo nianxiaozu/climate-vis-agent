@@ -47,13 +47,13 @@ describe('Feature Registry', () => {
       'agent.open',
       'data.field',
       'data.list',
+      'data.preprocess',
       'data.refresh',
       'data.series',
       'data.structure',
       'file.delete',
       'file.download',
       'file.upload',
-      'timeseries.preprocess',
     ])
     expect(
       FEATURE_REGISTRY.filter((feature) => feature.status !== 'active').every(

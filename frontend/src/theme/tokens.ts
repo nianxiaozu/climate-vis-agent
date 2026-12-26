@@ -44,7 +44,6 @@ export const radii = {
 } as const
 
 export const layout = {
-  headerHeight: 48,
   toolbarHeight: 44,
   sidebarWidth: 240,
   sidebarCollapsedWidth: 48,

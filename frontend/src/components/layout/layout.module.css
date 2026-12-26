@@ -17,35 +17,21 @@
 }
 
 .header {
-  height: var(--header-height);
-  flex: 0 0 var(--header-height);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--toolbar-height);
+  flex: 0 0 var(--toolbar-height);
+  padding-inline: var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-background);
 }
 
-.headerInner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  height: 100%;
-  padding: 0 var(--space-4);
-}
-
-.headerLeft,
 .headerRight {
   display: flex;
   align-items: center;
-  min-width: 0;
-}
-
-.headerLeft {
-  gap: var(--space-3);
-}
-
-.headerRight {
   gap: var(--space-2);
-  flex: 0 0 auto;
 }
 
 .brand {
@@ -72,12 +58,6 @@
   white-space: nowrap;
 }
 
-.headerDivider {
-  width: 1px;
-  height: 16px;
-  background: var(--color-border);
-}
-
 .workspaceIdentity {
   display: inline-flex;
   align-items: center;
@@ -90,10 +70,6 @@
   background: var(--color-background-secondary);
   font-size: var(--font-size-sm);
   white-space: nowrap;
-}
-
-.workspacePrefix {
-  color: var(--color-text-disabled);
 }
 
 .apiStatus {
@@ -173,19 +149,32 @@
   padding: var(--space-2) var(--space-3) 0;
 }
 
-@media (max-width: 800px) {
-  .workspacePrefix {
+@media (max-width: 640px) {
+  .header {
+    gap: var(--space-2);
+  }
+
+  .brandName {
     display: none;
   }
 }
 
-@media (max-width: 680px) {
-  .headerInner {
-    padding: 0 var(--space-3);
+@media (max-width: 420px) {
+  .header {
+    padding-inline: var(--space-2);
   }
 
-  .headerDivider,
-  .workspaceIdentity {
+  .headerRight {
+    gap: var(--space-1);
+  }
+
+  .agentLink {
+    justify-content: center;
+    width: 28px;
+    padding: 0;
+  }
+
+  .agentLabel {
     display: none;
   }
 }

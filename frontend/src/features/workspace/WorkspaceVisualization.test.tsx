@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DatasetMetadata } from '../../api/types'
+import type { DatasetMetadata, VariableMetadata } from '../../api/types'
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
@@ -157,7 +157,7 @@ beforeEach(() => {
 describe('preprocessing workspace', () => {
   async function openEditor(user: ReturnType<typeof userEvent.setup>) {
     await openDataset(user, 'temperature')
-    await user.click(screen.getByRole('button', { name: '时序分析功能菜单' }))
+    await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
     await user.click(await screen.findByRole('menuitem', { name: '预处理' }))
     expect(screen.getByRole('heading', { name: '预处理' })).toBeVisible()
   }
@@ -212,6 +212,101 @@ describe('preprocessing workspace', () => {
     expect(await screen.findByText('第 1 步：请缩小范围。')).toBeVisible()
     expect(screen.getByLabelText('下分位数')).toHaveValue(0.2)
     expect(screen.getByRole('button', { name: '另存为数据集' })).toBeEnabled()
+  })
+
+  it('selects target axes from a single spatial dataset and sends their coordinate values', async () => {
+    const user = userEvent.setup()
+    const grid4d = { dataset_id: 'grid4d', filename: 'target4d.nc' }
+    const grid2d = { dataset_id: 'grid2d', filename: 'target2d.nc' }
+    const latitudeOnly = { dataset_id: 'series', filename: 'latitude-only.nc' }
+    const coordinate = (name: string, size: number, attributes: VariableMetadata['attributes'] = {}) => ({
+      name, dimensions: [name], shape: [size], dtype: 'float64', attributes,
+    })
+    const sourceCoordinates = [coordinate('latitude', 2), coordinate('longitude', 2)]
+    const metadata: Record<string, DatasetMetadata> = {
+      [DATASET_ID]: { ...BASE_METADATA, coordinates: sourceCoordinates },
+      [grid4d.dataset_id]: {
+        ...BASE_METADATA,
+        dimensions: { year: 2, member: 2, rows: 2, columns: 3 },
+        variables: [{
+          name: 'grid', dimensions: ['year', 'member', 'rows', 'columns'], shape: [2, 2, 2, 3], dtype: 'float32', attributes: {},
+        }],
+        coordinates: [
+          coordinate('year', 2), coordinate('member', 2),
+          coordinate('rows', 2, { standard_name: 'latitude' }),
+          coordinate('columns', 3, { units: 'degrees_east' }),
+        ],
+      },
+      [grid2d.dataset_id]: {
+        ...BASE_METADATA,
+        variables: [{ name: 'field', dimensions: ['latitude', 'longitude'], shape: [2, 2], dtype: 'float64', attributes: {} }],
+        coordinates: sourceCoordinates,
+      },
+      [latitudeOnly.dataset_id]: { ...BASE_METADATA, coordinates: [sourceCoordinates[0]] },
+    }
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, grid4d, grid2d, latitudeOnly])
+    mocks.getDatasetMetadata.mockImplementation(async (id: string) => metadata[id])
+    mocks.getVariableData.mockImplementation(async (id, request) => {
+      const coordinates = id === grid4d.dataset_id ? { rows: [30, 15], columns: [110, 120, 130] } : { latitude: [10, 20], longitude: [100, 110] }
+      return { coordinates: Object.fromEntries(Object.entries(coordinates).filter(([name]) => !request.reduce_dims.includes(name))) }
+    })
+    mocks.previewPreprocess.mockResolvedValue({
+      variable: 'temperature', dims: ['year', 'latitude', 'longitude'], shape: [2, 2, 3], units: 'K',
+      coordinates: { year: [2000, 2001], latitude: [30, 15], longitude: [110, 120, 130] },
+      values: [[[1, 2, 3], [4, 5, 6]], [[7, 8, 9], [10, 11, 12]]], cache_key: 'regridded',
+    })
+
+    await openEditor(user)
+    await user.click(screen.getByRole('button', { name: '添加网格插值' }))
+    expect(screen.getByRole('combobox', { name: '网格插值方法' })).toBeVisible()
+    const datasetSelect = screen.getByRole('combobox', { name: '目标数据集' })
+    const latSelect = screen.getByRole('combobox', { name: '目标纬度' })
+    const lonSelect = screen.getByRole('combobox', { name: '目标经度' })
+    const preview = () => screen.getByRole('button', { name: '运行预览' })
+    expect(latSelect).toBeDisabled()
+    expect(lonSelect).toBeDisabled()
+    await within(datasetSelect).findByRole('option', { name: grid4d.filename })
+    expect(within(datasetSelect).queryByRole('option', { name: DATASET_ITEM.filename })).not.toBeInTheDocument()
+    expect(within(datasetSelect).queryByRole('option', { name: latitudeOnly.filename })).not.toBeInTheDocument()
+
+    await user.selectOptions(datasetSelect, grid4d.dataset_id)
+    expect(within(latSelect).queryByRole('option', { name: 'year (2)' })).not.toBeInTheDocument()
+    await user.selectOptions(latSelect, 'rows')
+    expect(preview()).toBeDisabled()
+    await user.selectOptions(lonSelect, 'columns')
+    await waitFor(() => expect(preview()).toBeEnabled())
+    expect(mocks.getVariableData).toHaveBeenCalledWith(grid4d.dataset_id, {
+      variable: 'grid', dimensions: {}, reduce_dims: ['year', 'member', 'columns'],
+    }, expect.any(AbortSignal))
+    expect(mocks.getVariableData).toHaveBeenCalledWith(grid4d.dataset_id, {
+      variable: 'grid', dimensions: {}, reduce_dims: ['year', 'member', 'rows'],
+    }, expect.any(AbortSignal))
+    await user.click(preview())
+    expect(mocks.previewPreprocess).toHaveBeenCalledExactlyOnceWith(DATASET_ID, expect.objectContaining({
+      operations: [{
+        op: 'regrid',
+        params: { lat_dim: 'latitude', lon_dim: 'longitude', method: 'linear', target_lat: [30, 15], target_lon: [110, 120, 130] },
+      }],
+    }), expect.any(AbortSignal))
+    await screen.findByRole('region', { name: '预处理结果' })
+
+    await user.selectOptions(datasetSelect, grid2d.dataset_id)
+    expect(latSelect).toHaveValue('')
+    expect(lonSelect).toHaveValue('')
+    expect(preview()).toBeDisabled()
+    expect(screen.queryByRole('region', { name: '预处理结果' })).not.toBeInTheDocument()
+    await user.selectOptions(latSelect, 'latitude')
+    await user.selectOptions(lonSelect, 'longitude')
+    const save = () => screen.getByRole('button', { name: '另存为数据集' })
+    await waitFor(() => expect(save()).toBeEnabled())
+    mocks.savePreprocess.mockResolvedValue({ dataset_id: 'regridded', filename: 'regridded.nc' })
+    await user.click(save())
+    expect(mocks.savePreprocess).toHaveBeenCalledExactlyOnceWith(DATASET_ID, expect.objectContaining({
+      operations: [{
+        op: 'regrid',
+        params: { lat_dim: 'latitude', lon_dim: 'longitude', method: 'linear', target_lat: [10, 20], target_lon: [100, 110] },
+      }],
+    }))
   })
 
   it('previews on demand and drops an obsolete result when parameters change', async () => {

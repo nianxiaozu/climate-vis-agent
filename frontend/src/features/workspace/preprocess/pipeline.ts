@@ -1,11 +1,12 @@
 import type { PreprocessOperation, RoleKey, VariableMetadata } from '../../../api/types'
+import { isNumericDtype } from '../variableData'
 
 export const OPERATORS = {
   detrend: '去趋势', standardize: '标准化', deseasonalize: '去季节循环',
   filter: '滤波', smooth: '滑动平均', interp: '缺测值插值',
   std_field: '沿维度标准差', anomaly: '距平',
   weighted_mean: '面积加权平均', weighted_std: '面积加权标准差',
-  regrid: '重网格', spatial_smooth: '空间平滑', mask: '矩形掩膜',
+  regrid: '网格插值', spatial_smooth: '空间平滑', mask: '矩形掩膜',
 }
 export type Operator = keyof typeof OPERATORS
 export const operatorNames = Object.keys(OPERATORS) as Operator[]
@@ -28,7 +29,7 @@ export interface InputShape {
   mapping: Mapping
 }
 
-const isNumeric = (dtype: string) => /^(?:u?int|float)\d+$/.test(dtype)
+export type RegridTarget = { lat: number[]; lon: number[] } | { error: string; retryable?: boolean }
 
 export function inputShape(variable: VariableMetadata, coordinates: VariableMetadata[], mapping: Mapping): InputShape {
   const axes = variable.dimensions.map((name, index): Axis => {
@@ -37,10 +38,10 @@ export function inputShape(variable: VariableMetadata, coordinates: VariableMeta
     const isDate = coord?.dtype.startsWith('datetime64') || (coord?.dtype === 'object' && name === mapping.time)
     return {
       name, size: variable.shape[index],
-      coordinate: !coord ? 'index' : isNumeric(coord.dtype) ? 'numeric' : isDate ? 'datetime' : 'other',
+      coordinate: !coord ? 'index' : isNumericDtype(coord.dtype) ? 'numeric' : isDate ? 'datetime' : 'other',
     }
   })
-  return { axes, numeric: isNumeric(variable.dtype), mapping }
+  return { axes, numeric: isNumericDtype(variable.dtype), mapping }
 }
 
 const spatialOps = new Set<Operator>(['weighted_mean', 'weighted_std', 'regrid', 'spatial_smooth', 'mask'])
@@ -84,7 +85,6 @@ interface FieldBase { key: string; label: string; initial: string }
 export type Field = FieldBase & (
   | { kind: 'select'; options: Options }
   | { kind: 'number'; min?: number; max?: number; integer?: boolean }
-  | { kind: 'list'; min?: number; max?: number }
 )
 function select(key: string, label: string, initial: string, options: Options): Field {
   return { kind: 'select', key, label, initial, options }
@@ -92,10 +92,6 @@ function select(key: string, label: string, initial: string, options: Options): 
 function number(key: string, label: string, initial: number, min?: number, max?: number, integer = false): Field {
   return { kind: 'number', key, label, initial: String(initial), min, max, integer }
 }
-function list(key: string, label: string, min?: number, max?: number): Field {
-  return { kind: 'list', key, label, initial: '', min, max }
-}
-
 function parameterFields({ op, values }: Step, size: number): Field[] {
   switch (op) {
     case 'detrend': return [number('order', '多项式阶数', 1, 0, size - 1, true)]
@@ -129,8 +125,7 @@ function parameterFields({ op, values }: Step, size: number): Field[] {
     ]
     case 'interp': return [select('method', '插值方法', 'linear', { linear: '线性', nearest: '最近邻', cubic: '三次', quadratic: '二次' })]
     case 'regrid': return [
-      select('method', '重网格方法', 'linear', { linear: '线性', nearest: '最近邻', cubic: '三次', conservative: '保守' }),
-      list('target_lat', '目标纬度', -90, 90), list('target_lon', '目标经度'),
+      select('method', '网格插值方法', 'linear', { linear: '线性', nearest: '最近邻', cubic: '三次', conservative: '保守' }),
     ]
     case 'spatial_smooth': {
       const method = values.method ?? 'gaussian'
@@ -156,7 +151,7 @@ export function fieldsFor(step: Step, input: InputShape): Field[] {
   return [select('dim', '计算维度', '', options), ...parameterFields(step, size)]
 }
 
-function readOperation(step: Step, fields: Field[], input: InputShape): PreprocessOperation {
+function readOperation(step: Step, fields: Field[], input: InputShape, target?: RegridTarget): PreprocessOperation {
   if (!isAvailable(step.op, input)) throw new Error('当前步骤的输入维度或数据类型不适用，请调整顺序或移除此步。')
   const params: PreprocessOperation['params'] = {}
   if (isSpatial(step.op)) Object.assign(params, { lat_dim: input.mapping.lat, lon_dim: input.mapping.lon })
@@ -167,15 +162,13 @@ function readOperation(step: Step, fields: Field[], input: InputShape): Preproce
       params[field.key] = value
       continue
     }
-    const numbers = (field.kind === 'list' ? value.trim().split(/[\s,，]+/) : [value])
-      .map((part) => part.trim() ? Number(part) : NaN)
-    if (!numbers.every(Number.isFinite)) throw new Error(`请填写有效的${field.label}。`)
-    if (numbers.some((n) => (field.min !== undefined && n < field.min) || (field.max !== undefined && n > field.max))) {
+    const number = value.trim() ? Number(value) : NaN
+    if (!Number.isFinite(number)) throw new Error(`请填写有效的${field.label}。`)
+    if ((field.min !== undefined && number < field.min) || (field.max !== undefined && number > field.max)) {
       throw new Error(`${field.label}超出范围（${field.min ?? '−∞'} 至 ${field.max ?? '+∞'}）。`)
     }
-    if (field.kind === 'number' && field.integer && !Number.isInteger(numbers[0])) throw new Error(`${field.label}须为整数。`)
-    if (field.kind === 'list' && new Set(numbers).size !== numbers.length) throw new Error(`${field.label}不能有重复坐标。`)
-    params[field.key] = field.kind === 'list' ? numbers : numbers[0]
+    if (field.integer && !Number.isInteger(number)) throw new Error(`${field.label}须为整数。`)
+    params[field.key] = number
   }
 
   function ascendingPair(low: string, high: string, target: string, message: string) {
@@ -203,9 +196,19 @@ function readOperation(step: Step, fields: Field[], input: InputShape): Preproce
     }
   }
   if (params.method === 'rectangular' && Number(params.n) % 2 === 0) throw new Error('矩形窗口长度须为奇数。')
-  if (step.op === 'regrid' && params.method === 'conservative' &&
-    [params.target_lat, params.target_lon].some((axis) => Array.isArray(axis) && axis.length < 2)) {
-    throw new Error('保守重网格的目标经纬度各需要至少两个坐标。')
+  if (step.op === 'regrid') {
+    if (!target) throw new Error('请选择目标数据集及其经纬度维度。')
+    if ('error' in target) throw new Error(target.error)
+    const { lat, lon } = target
+    if (!lat.length || !lat.every((value) => Number.isFinite(value) && value >= -90 && value <= 90)) {
+      throw new Error('目标纬度须为 −90° 至 90° 的有效坐标。')
+    }
+    if (!lon.length || !lon.every(Number.isFinite)) throw new Error('目标经度须为有效的数值坐标。')
+    if ([lat, lon].some((axis) => new Set(axis).size !== axis.length)) throw new Error('目标经纬度不能有重复坐标。')
+    if (params.method === 'conservative' && (lat.length < 2 || lon.length < 2)) {
+      throw new Error('保守网格插值的目标经纬度各需要至少两个坐标。')
+    }
+    Object.assign(params, { target_lat: lat, target_lon: lon })
   }
   if (step.op === 'smooth') params.center = params.center === 'true'
   if (params.points !== undefined) {
@@ -230,7 +233,7 @@ function outputShape(input: InputShape, { op, params }: PreprocessOperation): In
   return { ...input, axes }
 }
 
-export function planPipeline(steps: Step[], source: InputShape) {
+export function planPipeline(steps: Step[], source: InputShape, targets?: ReadonlyMap<number, RegridTarget>) {
   let current = source
   const operations: PreprocessOperation[] = []
   const cards = steps.map((step) => {
@@ -238,7 +241,7 @@ export function planPipeline(steps: Step[], source: InputShape) {
     const fields = fieldsFor(step, input)
     let error = ''
     try {
-      const operation = readOperation(step, fields, input)
+      const operation = readOperation(step, fields, input, targets?.get(step.id))
       current = outputShape(input, operation)
       operations.push(operation)
     } catch (caught) {

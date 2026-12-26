@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { getVariableData } from '../../api/client'
 import type { DatasetMetadata, JsonValue, VariableMetadata } from '../../api/types'
 import { useAbortableQuery } from './useAbortableQuery'
+import { coordinateRequest, variableSize } from './variableData'
 import styles from './workspace.module.css'
 
 function formatValue(value: JsonValue): string {
@@ -23,31 +24,12 @@ function Attributes({ items }: { items: Record<string, JsonValue> }) {
   )
 }
 
-function sizeOf(variable: VariableMetadata) {
-  return variable.shape.reduce((total, n) => total * n, 1)
-}
-
 function preview(values: JsonValue[]) {
   const n = typeof values[0] === 'string' ? 1 : 3
   const sample = values.length > 2 * n
     ? [...values.slice(0, n), '…', ...values.slice(-n)]
     : values
   return sample.map((value) => formatValue(value).replace(/[T ]00:00:00(\.0+)?$/, '')).join(' ')
-}
-
-// 元数据没有坐标数组。只在点击时读取含该轴的最小变量，其他轴先在服务端归约。
-function coordinateRequest(axis: VariableMetadata, variables: VariableMetadata[]) {
-  if (axis.dimensions.length !== 1 || axis.dimensions[0] !== axis.name) return null
-  const source = variables
-    .filter((v) => v.dimensions.includes(axis.name) &&
-      (v.dimensions.length === 1 || /^(u?int|float)/.test(v.dtype)))
-    .sort((a, b) => sizeOf(a) - sizeOf(b))[0]
-  if (!source) return null
-  return {
-    variable: source.name,
-    dimensions: {},
-    reduce_dims: source.dimensions.filter((dim) => dim !== axis.name),
-  }
 }
 
 function ArrayRow({
@@ -70,7 +52,7 @@ function ArrayRow({
     : longName
   const summary = values ? preview(values) : [description, unit].filter(Boolean).join(' · ')
   const source = coordinatesOf && coordinateRequest(item, coordinatesOf)
-  const count = `[${sizeOf(item)} values with dtype=${dtype}]`
+  const count = `[${variableSize(item)} values with dtype=${dtype}]`
   const action = values ? '收起坐标值' : query.error ? '重试读取坐标值' : '查看坐标值'
 
   return (

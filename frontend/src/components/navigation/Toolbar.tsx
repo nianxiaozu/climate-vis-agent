@@ -6,16 +6,19 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import {
   TOOLBAR_GROUPS,
   getGroupFeatures,
+  type ToolbarGroupId,
 } from '../../features/registry'
 import { featureMenuItem, type FeatureMenuContext } from './FeatureMenuItem'
 import { computeVisibleGroupCount } from './overflow'
-import { ToolbarGroup, ToolbarGroupMeasure } from './ToolbarGroup'
+import { ToolbarGroup, ToolbarGroupMeasure, type ToolbarMenuControls } from './ToolbarGroup'
 import styles from './navigation.module.css'
 
 const TOOLBAR_GAP = 2
+type ToolbarMenuId = ToolbarGroupId | 'more'
 
 export function Toolbar(menuContext: FeatureMenuContext) {
   const [visibleCount, setVisibleCount] = useState(TOOLBAR_GROUPS.length)
+  const [openMenu, setOpenMenu] = useState<ToolbarMenuId | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const moreMeasureRef = useRef<HTMLSpanElement>(null)
@@ -28,24 +31,22 @@ export function Toolbar(menuContext: FeatureMenuContext) {
     }
 
     const measure = () => {
-      if (row.clientWidth <= 0) {
-        setVisibleCount(TOOLBAR_GROUPS.length)
-        return
+      let nextCount = TOOLBAR_GROUPS.length
+      if (row.clientWidth > 0) {
+        const groupWidths = Array.from(
+          measureRow.querySelectorAll<HTMLElement>('[data-measure-group]'),
+        ).map((element) => element.getBoundingClientRect().width)
+        const moreWidth = moreMeasureRef.current?.getBoundingClientRect().width ?? 0
+        nextCount = computeVisibleGroupCount(groupWidths, row.clientWidth, TOOLBAR_GAP, moreWidth)
       }
-      const groupWidths = Array.from(
-        measureRow.querySelectorAll<HTMLElement>('[data-measure-group]'),
-      ).map((element) => element.getBoundingClientRect().width)
-      const moreWidth =
-        moreMeasureRef.current?.getBoundingClientRect().width ?? 0
-      const nextCount = computeVisibleGroupCount(
-        groupWidths,
-        row.clientWidth,
-        TOOLBAR_GAP,
-        moreWidth,
-      )
-      setVisibleCount((previous) =>
-        previous === nextCount ? previous : nextCount,
-      )
+      setVisibleCount(nextCount)
+      setOpenMenu((current) => {
+        if (current === null) return null
+        const stillVisible = current === 'more'
+          ? nextCount < TOOLBAR_GROUPS.length
+          : TOOLBAR_GROUPS.slice(0, nextCount).some(({ id }) => id === current)
+        return stillVisible ? current : null
+      })
     }
 
     measure()
@@ -61,6 +62,32 @@ export function Toolbar(menuContext: FeatureMenuContext) {
   const visibleGroups = TOOLBAR_GROUPS.slice(0, visibleCount)
   const overflowGroups = TOOLBAR_GROUPS.slice(visibleCount)
 
+  function menuControls(id: ToolbarMenuId): ToolbarMenuControls {
+    const open = openMenu === id
+    return {
+      dropdown: {
+        open,
+        onOpenChange(nextOpen) {
+          setOpenMenu((current) => {
+            if (nextOpen) return id
+            return current === id ? null : current
+          })
+        },
+        // 下拉框退出动画期间立即隐藏旧菜单。
+        styles: open ? undefined : { root: { visibility: 'hidden' } },
+      },
+      trigger: {
+        'aria-expanded': open,
+        onPointerEnter(event) {
+          if (event.pointerType === 'mouse') {
+            setOpenMenu((current) => current === null ? null : id)
+          }
+        },
+      },
+    }
+  }
+
+  const moreControls = menuControls('more')
   const overflowMenu: MenuProps = {
     items: overflowGroups.map((group) => ({
       type: 'group' as const,
@@ -96,6 +123,7 @@ export function Toolbar(menuContext: FeatureMenuContext) {
             <ToolbarGroup
               key={group.id}
               group={group}
+              controls={menuControls(group.id)}
               {...menuContext}
             />
           ))}
@@ -105,12 +133,14 @@ export function Toolbar(menuContext: FeatureMenuContext) {
               trigger={['click']}
               placement="bottomRight"
               destroyOnHidden
+              {...moreControls.dropdown}
             >
               <button
                 type="button"
                 className={styles.moreButton}
                 aria-label="更多功能"
                 aria-haspopup="menu"
+                {...moreControls.trigger}
               >
                 <EllipsisOutlined />
                 <span>更多</span>

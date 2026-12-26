@@ -1,9 +1,6 @@
 .toolbar {
-  height: var(--toolbar-height);
-  flex: 0 0 var(--toolbar-height);
-  padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-background);
+  height: 100%;
+  min-width: 0;
 }
 
 .toolbarRow {
@@ -67,6 +64,12 @@
 
 .groupTriggerCurrent {
   border-color: #d8d5fb;
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.groupTrigger[aria-expanded='true'],
+.moreButton[aria-expanded='true'] {
   color: var(--color-primary);
   background: var(--color-primary-light);
 }

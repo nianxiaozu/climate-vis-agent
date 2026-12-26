@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { VariableMetadata } from '../../../api/types'
-import { inputShape, isAvailable, newStep, operatorNames, planPipeline, type Operator } from './pipeline'
+import { inputShape, isAvailable, newStep, operatorNames, planPipeline, type Operator, type RegridTarget } from './pipeline'
 
 const mapping = { time: 'date', lat: 'y', lon: 'x' }
 const variable: VariableMetadata = {
@@ -17,6 +17,11 @@ function draft(op: Operator, values: Record<string, string> = {}) {
 }
 function params(op: Operator, values: Record<string, string> = {}) {
   return planPipeline([draft(op, values)], source).operations?.[0].params
+}
+
+function regrid(target?: RegridTarget, method = 'linear') {
+  const step = draft('regrid', { method })
+  return planPipeline([step], source, target && new Map([[step.id, target]]))
 }
 
 describe('preprocessing pipeline', () => {
@@ -46,10 +51,7 @@ describe('preprocessing pipeline', () => {
     expect(params('filter', { pass_type: 'high', period: '3', sampling_frequency: '2' })?.period).toBe(3)
   })
 
-  it('keeps coordinate lists, booleans and smoothing options typed', () => {
-    expect(params('regrid', { target_lat: '10, 20', target_lon: '-20，0 20' })).toEqual({
-      lat_dim: 'y', lon_dim: 'x', method: 'linear', target_lat: [10, 20], target_lon: [-20, 0, 20],
-    })
+  it('keeps booleans and smoothing options typed', () => {
     expect(params('spatial_smooth', { method: '5or9', points: '9', times: '2' }))
       .toEqual({ method: '5or9', n: 9, times: 2, lat_dim: 'y', lon_dim: 'x' })
     expect(params('spatial_smooth', { times: '2' })).not.toHaveProperty('times')
@@ -60,7 +62,6 @@ describe('preprocessing pipeline', () => {
     ['filter', { pass_type: 'band', shortPeriod: '10', longPeriod: '4' }],
     ['filter', { method: 'lanczos', window_length: '4' }],
     ['standardize', { method: 'robust', q_high: '0.1' }],
-    ['regrid', { target_lat: '91', target_lon: '0' }],
     ['smooth', { window: '' }],
   ])('blocks invalid parameters for %s', (op, values) => {
     const plan = planPipeline([draft(op, values)], source)
@@ -81,9 +82,19 @@ describe('preprocessing pipeline', () => {
     expect(planPipeline([removeSpace, draft('std_field')], source).output.axes).toEqual([])
   })
 
-  it('uses target grid lengths for the next step', () => {
-    const { output } = planPipeline([draft('regrid', { target_lat: '10', target_lon: '0, 20' })], source)
+  it('submits resolved target coordinates in their original order and updates the output shape', () => {
+    expect(regrid({ lat: [20, 10], lon: [-20, 0, 20] }).operations?.[0].params).toEqual({
+      lat_dim: 'y', lon_dim: 'x', method: 'linear', target_lat: [20, 10], target_lon: [-20, 0, 20],
+    })
+    const { output } = regrid({ lat: [10], lon: [0, 20] })
     expect(output.axes.map((a) => a.size)).toEqual([120, 1, 2])
     expect(isAvailable('weighted_mean', output)).toBe(false)
+  })
+
+  it('requires a resolved grid with valid coordinates for the chosen method', () => {
+    expect(regrid().operations).toBeNull()
+    expect(regrid({ lat: [91], lon: [0] }).cards[0].error).toContain('目标纬度')
+    expect(regrid({ lat: [10, 10], lon: [0] }).cards[0].error).toContain('重复坐标')
+    expect(regrid({ lat: [10], lon: [0, 20] }, 'conservative').cards[0].error).toContain('至少两个坐标')
   })
 })

@@ -2,9 +2,32 @@ import type {
   CoordinateValue,
   JsonValue,
   RoleKey,
+  VariableDataRequest,
   VariableDataResponse,
+  VariableMetadata,
 } from '../../api/types'
 import { ROLE_KEYS } from './dimensionMapping'
+
+export const isNumericDtype = (dtype: string) => /^(?:u?int|float)\d+$/.test(dtype)
+
+export function variableSize(variable: VariableMetadata) {
+  return variable.shape.reduce((total, size) => total * size, 1)
+}
+
+/** 元数据没有坐标值，用最小的数据变量读取目标轴并在服务端归约其他维度。 */
+export function coordinateRequest(axis: VariableMetadata, variables: VariableMetadata[]): VariableDataRequest | null {
+  if (axis.dimensions.length !== 1 || axis.dimensions[0] !== axis.name) return null
+  const source = variables
+    .filter((variable) => variable.dimensions.includes(axis.name) &&
+      (variable.dimensions.length === 1 || isNumericDtype(variable.dtype)))
+    .sort((a, b) => variableSize(a) - variableSize(b))[0]
+  if (!source) return null
+  return {
+    variable: source.name,
+    dimensions: {},
+    reduce_dims: source.dimensions.filter((dim) => dim !== axis.name),
+  }
+}
 
 export function getVariableCoordinate(
   response: VariableDataResponse,

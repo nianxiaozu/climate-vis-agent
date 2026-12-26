@@ -112,8 +112,8 @@ const FEATURES: FeatureDefinition[] = [
     route: '/workspace?view=map',
   },
   {
-    id: 'timeseries.preprocess',
-    group: 'timeseries',
+    id: 'data.preprocess',
+    group: 'data',
     label: '预处理',
     description: '去趋势、滤波和标准化。',
     status: 'active',
@@ -262,13 +262,13 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
       'data.list',
       'data.field',
       'data.series',
+      'data.preprocess',
     ],
   },
   {
     id: 'timeseries',
     label: '时序分析',
     featureIds: [
-      'timeseries.preprocess',
       'timeseries.summary',
       'timeseries.powerSpectrum',
       'timeseries.wavelet',

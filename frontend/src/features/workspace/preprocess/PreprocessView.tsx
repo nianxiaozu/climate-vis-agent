@@ -15,25 +15,54 @@ import {
 } from './pipeline'
 import { PreprocessResult } from './PreprocessResult'
 import styles from './preprocess.module.css'
+import { useRegrid } from './regrid'
 
-function ParameterField({ field, value, onChange }: {
-  field: Field; value: string; onChange: (value: string) => void
+function ParameterField({ field, value, onChange, placeholder = '选择维度', disabled }: {
+  field: Field; value: string; onChange: (value: string) => void; placeholder?: string; disabled?: boolean
 }) {
   return (
     <label>
       <span>{field.label}</span>
       {field.kind === 'select' ? (
-        <select value={value} onChange={(e) => onChange(e.target.value)}>
-          {!Object.hasOwn(field.options, value) && <option value={value} disabled>{value || '选择维度'}</option>}
+        <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}>
+          {!Object.hasOwn(field.options, value) && <option value={value} disabled>{value || placeholder}</option>}
           {Object.entries(field.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
-      ) : field.kind === 'list' ? (
-        <input value={value} placeholder="坐标以逗号分隔" onChange={(e) => onChange(e.target.value)} />
       ) : (
         <input type="number" min={field.min} max={field.max} step={field.integer ? 1 : 'any'}
           value={value} onChange={(e) => onChange(e.target.value)} />
       )}
     </label>
+  )
+}
+
+function RegridFields({ catalog, values, update }: {
+  catalog: ReturnType<typeof useRegrid>['catalog']
+  values: Step['values']
+  update: (values: Step['values']) => void
+}) {
+  const dataset = catalog.options.get(values.targetDataset)
+  const datasets = Object.fromEntries([...catalog.options].map(([id, { filename }]) => [id, filename]))
+  return (
+    <>
+      <ParameterField
+        field={{ kind: 'select', key: 'targetDataset', label: '目标数据集', initial: '', options: datasets }}
+        value={dataset?.dataset_id ?? ''} onChange={(targetDataset) => update({ targetDataset, targetLatDim: '', targetLonDim: '' })}
+        placeholder={catalog.loading && !catalog.options.size ? '正在查找数据集…' : '选择目标数据集'}
+        disabled={!catalog.options.size}
+      />
+      {(['lat', 'lon'] as const).map((role) => {
+        const key = role === 'lat' ? 'targetLatDim' : 'targetLonDim'
+        const label = role === 'lat' ? '纬度' : '经度'
+        const options = Object.fromEntries(dataset?.[role].map(({ name, size }) => [name, `${name} (${size})`]) ?? [])
+        const value = values[key] ?? ''
+        return (
+          <ParameterField key={key} field={{ kind: 'select', key, label: `目标${label}`, initial: '', options }}
+            value={Object.hasOwn(options, value) ? value : ''} onChange={(dimension) => update({ [key]: dimension })}
+            placeholder={dataset ? `选择${label}维度` : '请先选择数据集'} disabled={!dataset} />
+        )
+      })}
+    </>
   )
 }
 
@@ -109,11 +138,18 @@ function PipelineEditor({ datasetId, variable, input, selectionResult }: {
   const nextId = useRef(1)
   const [dragId, setDragId] = useState<number | null>(null)
   const [dropId, setDropId] = useState<number | null>(null)
-  const { cards, output, operations } = planPipeline(steps, input)
+  const { catalog, targets, reload } = useRegrid(steps)
+  const { cards, output, operations } = planPipeline(steps, input, targets)
   const candidates = operatorNames.filter((op) => isAvailable(op, output))
   const request = operations?.length && selectionResult.selection
     ? { selection: selectionResult.selection, operations }
     : null
+
+  function updateStep(id: number, values: Step['values']) {
+    setSteps((previous) => previous.map((step) => step.id === id
+      ? { ...step, values: { ...step.values, ...values } }
+      : step))
+  }
 
   function move(id: number, to: number) {
     setSteps((previous) => {
@@ -148,48 +184,54 @@ function PipelineEditor({ datasetId, variable, input, selectionResult }: {
         <h2>处理步骤</h2>
         {!cards.length && <p className={styles.empty}>从候选操作添加第一步</p>}
         <ol className={styles.steps}>
-          {cards.map(({ step, fields, input: before, error }, index) => (
-            <li key={step.id} className={dropId === step.id ? styles.dropTarget : ''}
-              onDragOver={(e) => {
-                if (dragId !== null) {
+          {cards.map(({ step, fields, input: before, error }, index) => {
+            const target = targets.get(step.id)
+            const canRetry = target && 'error' in target && target.retryable && error === target.error
+            return (
+              <li key={step.id} className={dropId === step.id ? styles.dropTarget : ''}
+                onDragOver={(e) => {
+                  if (dragId !== null) {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = 'move'
+                    setDropId(step.id)
+                  }
+                }}
+                onDrop={(e) => {
                   e.preventDefault()
-                  e.dataTransfer.dropEffect = 'move'
-                  setDropId(step.id)
-                }
-              }}
-              onDrop={(e) => {
-                e.preventDefault()
-                if (dragId !== null) move(dragId, index)
-                setDragId(null)
-                setDropId(null)
-              }}>
-              <div className={styles.cardHeader}>
-                <span className={styles.grip} draggable title="拖动调整顺序"
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = 'move'
-                    e.dataTransfer.setData('text/plain', String(step.id))
-                    setDragId(step.id)
-                  }}
-                  onDragEnd={() => { setDragId(null); setDropId(null) }}>
-                  <HolderOutlined />
-                </span>
-                <h3><span>{index + 1}.</span> {OPERATORS[step.op]}</h3>
-                <div className={styles.cardActions}>
-                  <button type="button" aria-label="上移" disabled={index === 0} onClick={() => move(step.id, index - 1)}><ArrowUpOutlined /></button>
-                  <button type="button" aria-label="下移" disabled={index === cards.length - 1} onClick={() => move(step.id, index + 1)}><ArrowDownOutlined /></button>
-                  <button type="button" aria-label="移除步骤" onClick={() => setSteps(steps.filter((s) => s.id !== step.id))}><DeleteOutlined /></button>
+                  if (dragId !== null) move(dragId, index)
+                  setDragId(null)
+                  setDropId(null)
+                }}>
+                <div className={styles.cardHeader}>
+                  <span className={styles.grip} draggable title="拖动调整顺序"
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', String(step.id))
+                      setDragId(step.id)
+                    }}
+                    onDragEnd={() => { setDragId(null); setDropId(null) }}>
+                    <HolderOutlined />
+                  </span>
+                  <h3><span>{index + 1}.</span> {OPERATORS[step.op]}</h3>
+                  <div className={styles.cardActions}>
+                    <button type="button" aria-label="上移" disabled={index === 0} onClick={() => move(step.id, index - 1)}><ArrowUpOutlined /></button>
+                    <button type="button" aria-label="下移" disabled={index === cards.length - 1} onClick={() => move(step.id, index + 1)}><ArrowDownOutlined /></button>
+                    <button type="button" aria-label="移除步骤" onClick={() => setSteps(steps.filter((s) => s.id !== step.id))}><DeleteOutlined /></button>
+                  </div>
                 </div>
-              </div>
-              {isSpatial(step.op) && <p className={styles.axes}>纬度 {before.mapping.lat ?? '—'} · 经度 {before.mapping.lon ?? '—'}</p>}
-              {fields.length > 0 && <div className={styles.fields}>
-                {fields.map((field) => <ParameterField key={field.key} field={field} value={step.values[field.key] ?? field.initial}
-                  onChange={(value) => setSteps(steps.map((s) => s.id === step.id ? { ...s, values: { ...s.values, [field.key]: value } } : s))} />)}
-              </div>}
-              {error && <p className={styles.invalid} role="alert">{error}</p>}
-            </li>
-          ))}
+                {isSpatial(step.op) && <p className={styles.axes}>纬度 {before.mapping.lat ?? '—'} · 经度 {before.mapping.lon ?? '—'}</p>}
+                {fields.length > 0 && <div className={styles.fields}>
+                  {fields.map((field) => <ParameterField key={field.key} field={field} value={step.values[field.key] ?? field.initial}
+                    onChange={(value) => updateStep(step.id, { [field.key]: value })} />)}
+                  {step.op === 'regrid' && <RegridFields catalog={catalog} values={step.values} update={(values) => updateStep(step.id, values)} />}
+                </div>}
+                {canRetry ? <RequestError message={error} onRetry={reload} /> : error && <p className={styles.invalid} role="alert">{error}</p>}
+              </li>
+            )
+          })}
         </ol>
       </section>
+      {targets.size > 0 && catalog.failed && <RequestError message="部分目标数据集的结构读取失败。" onRetry={catalog.retry} />}
       {selectionResult.errors.length > 0 && <RequestError message={selectionResult.errors.join(' ')} />}
       <PipelineActions key={JSON.stringify(request)} datasetId={datasetId} request={request} input={input} />
     </div>

@@ -33,11 +33,32 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 218px;
   margin: 0;
   padding: 0;
   overflow-y: auto;
   list-style: none;
+}
+
+.datasetListResize {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 7px;
+  margin-block: -3px;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.datasetListResize::before {
+  position: absolute;
+  inset: 3px 0;
+  background: var(--color-border);
+  content: '';
+}
+
+.datasetListResize:hover,
+.datasetListResize:active,
+.datasetListResize:focus-visible {
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .datasetListItem {

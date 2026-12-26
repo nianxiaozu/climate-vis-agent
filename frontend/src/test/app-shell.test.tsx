@@ -120,22 +120,26 @@ describe('Application shell', () => {
   it('renders the toolbar, workspace sidebar and current view name', async () => {
     renderAt('/workspace')
 
-    expect(await screen.findByText('API 在线')).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: 'Cliemt Vis Agent 工作台' }),
-    ).toBeInTheDocument()
-    expect(screen.getByText('PaleoVis 2.0')).toBeInTheDocument()
+    const header = within(screen.getByRole('banner'))
+    const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 工作台' })
+    const toolbar = header.getByRole('navigation', { name: '功能工具栏' })
+    const workspace = header.getByText('工作区', { exact: true })
+    const apiStatus = await header.findByRole('button', { name: 'API 在线，点击重新检查' })
+    const agent = header.getByRole('link', { name: 'Climate Agent' })
+
+    expect(brand.compareDocumentPosition(toolbar)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(toolbar.compareDocumentPosition(workspace)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(workspace.compareDocumentPosition(apiStatus)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(apiStatus.compareDocumentPosition(agent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(header.queryByText('PaleoVis 2.0')).not.toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
-      'href',
-      '/chat',
-    )
+    expect(agent).toHaveAttribute('href', '/chat')
 
     for (const groupName of GROUP_NAMES) {
       expect(
-        screen.getByRole('button', { name: `${groupName}功能菜单` }),
+        within(toolbar).getByRole('button', { name: `${groupName}功能菜单` }),
       ).toBeInTheDocument()
     }
 
@@ -188,6 +192,87 @@ describe('Application shell', () => {
     })
     expect(plannedItem).toHaveAttribute('aria-disabled', 'true')
     expect(plannedItem).toHaveTextContent(/^描述统计$/)
+  })
+
+  it('switches toolbar menus on hover after a click and exits on dismissal', async () => {
+    const user = userEvent.setup()
+    renderAt('/workspace')
+    await screen.findByText('API 在线')
+    const file = screen.getByRole('button', { name: '文件功能菜单' })
+    const data = screen.getByRole('button', { name: '数据功能菜单' })
+    const outside = screen.getByRole('heading', { name: '数据视图', level: 1 })
+
+    await user.hover(file)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    await user.click(file)
+    expect(await screen.findByRole('menuitem', { name: '上传数据集' })).toBeInTheDocument()
+    expect(file).toHaveAttribute('aria-expanded', 'true')
+
+    await user.hover(data)
+    expect(await screen.findByRole('menuitem', { name: '查看数据集结构' })).toBeInTheDocument()
+    expect(screen.getAllByRole('menu')).toHaveLength(1)
+    expect(file).toHaveAttribute('aria-expanded', 'false')
+    expect(data).toHaveAttribute('aria-expanded', 'true')
+
+    await user.hover(outside)
+    expect(data).toHaveAttribute('aria-expanded', 'true')
+    await user.click(outside)
+    expect(data).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(file)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await user.click(file)
+    await screen.findByRole('menuitem', { name: '上传数据集' })
+    await user.keyboard('{Escape}')
+    expect(file).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(data)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+
+    await user.click(data)
+    await user.click(await screen.findByRole('menuitem', { name: '查看数据集结构' }))
+    expect(data).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(file)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('switches to and from the overflow menu and dismisses it when it disappears', async () => {
+    let rowWidth = 180
+    const getClientWidth = Object.getOwnPropertyDescriptor(Element.prototype, 'clientWidth')!.get!
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
+      return this.firstElementChild?.querySelector('[data-measure-more]')
+        ? rowWidth
+        : getClientWidth.call(this)
+    })
+    const getBounds = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this.hasAttribute('data-measure-group')) return new DOMRect(0, 0, 60, 28)
+      if (this.hasAttribute('data-measure-more')) return new DOMRect(0, 0, 50, 28)
+      return getBounds.call(this)
+    })
+
+    const user = userEvent.setup()
+    renderAt('/workspace')
+    await screen.findByText('API 在线')
+    const file = screen.getByRole('button', { name: '文件功能菜单' })
+    const data = screen.getByRole('button', { name: '数据功能菜单' })
+    const more = screen.getByRole('button', { name: '更多功能' })
+
+    await user.click(file)
+    await user.hover(more)
+    expect(await screen.findByRole('menuitem', { name: '描述统计' })).toBeInTheDocument()
+    expect(file).toHaveAttribute('aria-expanded', 'false')
+    expect(more).toHaveAttribute('aria-expanded', 'true')
+
+    await user.hover(data)
+    expect(await screen.findByRole('menuitem', { name: '查看数据集结构' })).toBeInTheDocument()
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    await user.hover(more)
+
+    rowWidth = 600
+    fireEvent.resize(window)
+    expect(screen.queryByRole('button', { name: '更多功能' })).not.toBeInTheDocument()
+    await user.hover(file)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
   it('keeps direct view links usable and returns to data through the toolbar', async () => {
@@ -674,5 +759,42 @@ describe('Application shell', () => {
     expect(
       screen.getByRole('heading', { name: '变量选择', level: 2 }),
     ).toBeInTheDocument()
+  })
+
+  it('resizes the dataset list within its height bounds and restores the chosen height', async () => {
+    const user = userEvent.setup()
+    const heightKey = 'workspace-dataset-list-height'
+    window.localStorage.removeItem(heightKey)
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: 'sample_climate.nc' }])
+
+    try {
+      renderAt('/workspace')
+      const list = await screen.findByRole('list', { name: '已上传数据集' })
+      const handle = () => screen.getByRole('separator', { name: '调整数据集列表高度' })
+      vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 108))
+      handle().setPointerCapture = vi.fn()
+      expect(handle()).toHaveAttribute('aria-orientation', 'horizontal')
+
+      fireEvent.pointerDown(handle(), { pointerId: 1, isPrimary: true, button: 0, clientY: 200 })
+      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 250 })
+      expect(list).toHaveStyle({ height: '158px' })
+      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 220 })
+      expect(list).toHaveStyle({ height: '128px' })
+      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 0 })
+      expect(list).toHaveStyle({ height: '64px' })
+      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 900 })
+      expect(list).toHaveStyle({ height: '420px' })
+      fireEvent.pointerUp(handle(), { pointerId: 1 })
+
+      await user.click(screen.getByRole('button', { name: '折叠侧边栏' }))
+      await user.click(screen.getByRole('button', { name: '展开侧边栏' }))
+      const restored = screen.getByRole('list', { name: '已上传数据集' })
+      expect(restored).toHaveStyle({ height: '420px' })
+      handle().focus()
+      await user.keyboard('{Home}{ArrowDown}')
+      expect(restored).toHaveStyle({ height: '80px' })
+    } finally {
+      window.localStorage.removeItem(heightKey)
+    }
   })
 })

@@ -62,7 +62,7 @@ export function AppShell() {
         : { available: true },
     'data.series': analysisAvailability,
     'data.field': analysisAvailability,
-    'timeseries.preprocess': analysisAvailability,
+    'data.preprocess': analysisAvailability,
   }
 
   function handleFeatureSelect(feature: FeatureDefinition): void {
@@ -112,12 +112,13 @@ export function AppShell() {
 
   return (
     <div className={styles.appShell}>
-      <AppHeader />
-      <Toolbar
-        currentRoute={location.pathname + location.search}
-        availabilityByFeature={availabilityByFeature}
-        onFeatureSelect={handleFeatureSelect}
-      />
+      <AppHeader>
+        <Toolbar
+          currentRoute={location.pathname + location.search}
+          availabilityByFeature={availabilityByFeature}
+          onFeatureSelect={handleFeatureSelect}
+        />
+      </AppHeader>
       {session.error ? (
         <div className={styles.alertBar}>
           <Alert
