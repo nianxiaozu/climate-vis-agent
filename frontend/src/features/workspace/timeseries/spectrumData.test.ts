@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import type { PowerSpectrumResponse } from '../../../api/types'
-import { spectrumAtPosition } from './spectrumData'
+import type { PowerSpectrumResponse, WaveletResponse } from '../../../api/types'
+import { globalWaveletSpectrum, spectrumAtPosition } from './spectrumData'
 
 function response(periods: number[], power: (number | null)[]): PowerSpectrumResponse {
   return {
@@ -39,5 +39,22 @@ describe('significant spectrum peaks', () => {
     const periods = power.map((_, i) => i + 1)
     const data = spectrumAtPosition(response(periods, power), new Map(), null)!
     expect(data.peaks).toEqual([{ period: 6, power: 5, level: '95', threshold: 5 }])
+  })
+
+  it('caps global wavelet peaks at nine and uses the selected range for spacing and inclusion', () => {
+    const period = Array.from({ length: 120 }, (_, index) => index + 1)
+    const centers = Array.from({ length: 11 }, (_, index) => 2 + 11 * index)
+    const globalPower = period.map((value) => centers.includes(value) ? 10 + value : value === 31 ? 20 : 0)
+    const result: WaveletResponse = {
+      variable: 'signal', time_unit: 'year', sampling_interval: 1, sample_count: 3,
+      cache_hit: false, cache_key: 'wavelet', mother: 'morlet', significance_level: 0.99, lag1: 0,
+      time: [0, 1, 2], coi: [0, 30, 0], period,
+      power: globalPower.map((value) => [0, 3 * value, 0]), significance: period.map(() => [0, 0, 0]),
+      global_ws: globalPower, global_signif: period.map(() => 10),
+    }
+    const peaks = globalWaveletSpectrum(result, [1, 102])!.peaks
+    expect(peaks.map(({ period }) => period)).toEqual(centers.slice(1, 10))
+    expect(peaks.every((peak, index) => peaks.slice(index + 1).every((other) => other.period - peak.period > 10.1))).toBe(true)
+    expect(globalWaveletSpectrum(result, [28, 36])?.peaks.map(({ period }) => period)).toEqual([31, 35])
   })
 })

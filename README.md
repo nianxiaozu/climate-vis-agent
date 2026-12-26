@@ -336,8 +336,8 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 - 功率谱默认使用 AR(1) 红噪声卡方检验。`mctest: true` 使用蒙特卡洛逐频率阈值，`nsim` 默认为 1000。REDFIT 在卡方模式下也使用 `nsim` 次模拟估计谱偏差。
 - 两种功率谱都支持频率过采样因子 `ofac`（默认 1）、50% 重叠分段数 `n50`（默认 1）和窗函数 `iwin`（`rectangular` 默认，另有 `welch`、`hanning`、`triangular`、`blackmanharris`）。周期图对各窗的单边功率谱密度取平均。
 - 可传入 `period_range: [最短周期, 最长周期]`，两个界限均以 `time_unit` 计，可含小数。后端用 `2 × 采样间隔 / 最短周期` 计算 `hifac`，REDFIT 使用有效样本的平均间隔。周期图最高到奈奎斯特频率。省略周期范围时可直接指定 `hifac`（默认 1）。响应包含实际使用的 `hifac` 和 `mctest`。
-- 先按选择切片，再对 `reduce_dims` 指定的维度做等权平均，最后沿时间去均值。需要一维的方法会要求显式归约剩余维度。默认 `missing: "error"`；`"linear"` 只填内部缺测，`"drop"` 仅用于 REDFIT。
-- 周期图、小波及周期识别校验等间隔采样。数值时间轴继承坐标单位，无单位时标为 `coordinate`。稳定的日历月或年按 `month` 或 `year` 计算，其他日期按经过的 `day` 计算。频率使用 `1/time_unit`，周期和 COI 使用 `time_unit`。结果回传 `sampling_interval`（不规则时为 `null`）和 `sample_count`。
+- 按选择切片、对 `reduce_dims` 指定的维度做等权平均后，自动裁掉序列首尾连续的缺测值。逐点周期图取各非空序列的有效范围交集。内部缺测由 `missing` 处理，默认报错，`"linear"` 为线性插值，`"drop"` 仅用于 REDFIT。分析前沿时间去均值，需要一维的方法会要求显式归约剩余维度。
+- 周期图、小波及周期识别校验等间隔采样。数值时间轴继承坐标单位，无单位时标为 `coordinate`。稳定的日历月或年按 `month` 或 `year` 计算，其他日期按经过的 `day` 计算。频率使用 `1/time_unit`，周期和 COI 使用 `time_unit`。结果回传 `sampling_interval`（不规则时为 `null`）、`sample_count` 和实际分析序列的 `time_range`（首尾时间坐标）。
 - 结果写入独立派生 DataNode，缓存键包含选择、方法参数、分析版本和相关库版本。REDFIT 限 1024 个样本，周期模拟限 16384 个样本，所有输出受 `max_result_values` 限制。
 
 算法参考见 [SciPy 周期图](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html)、[Schulz 与 Mudelsee 的 REDFIT](https://doi.org/10.1016/S0098-3004(01)00044-9) 和 [Torrence 与 Compo 的小波分析指南](https://paos.colorado.edu/research/wavelets/)。

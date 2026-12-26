@@ -1,4 +1,4 @@
-import type { EChartsOption, HeatmapSeriesOption, LineSeriesOption, XAxisComponentOption, YAXisComponentOption } from 'echarts'
+import type { CustomSeriesOption, EChartsOption, HeatmapSeriesOption, LineSeriesOption, XAxisComponentOption, YAXisComponentOption } from 'echarts'
 
 import type { WaveletResponse } from '../../../api/types'
 import { chart as chartTokens, colors } from '../../../theme/tokens'
@@ -6,6 +6,9 @@ import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from '../c
 import { createColorScale } from '../map/colorScale'
 import { matrixRange } from '../variableData'
 import type { SpectrumData } from './spectrumData'
+
+export const WAVELET_OUTLINE_COLOR = '#ff2525'
+export type PeriodScale = 'value' | 'log'
 
 export function timeUnit(unit: string) {
   const labels: Record<string, string> = { day: '天', month: '月', year: '年', coordinate: '坐标单位' }
@@ -22,9 +25,12 @@ function thresholdLine(xValues: number[], threshold: (number | null)[], name: st
   }
 }
 
-export function buildSpectrumOption(data: SpectrumData, unit: string, scale: 'value' | 'log'): EChartsOption {
+export function buildSpectrumOption(
+  data: SpectrumData, unit: string, scale: PeriodScale,
+  seriesName = '功率谱密度', thresholdLabel = (level: string) => `${level}% 显著性阈值`,
+): EChartsOption {
   const option = buildLineOption({
-    xValues: data.periods, yValues: data.power, xName: `周期（${timeUnit(unit)}）`, seriesName: '功率谱密度',
+    xValues: data.periods, yValues: data.power, xName: `周期（${timeUnit(unit)}）`, seriesName,
   })
   const [powerLine] = option.series as LineSeriesOption[]
   const [min, max] = data.range
@@ -41,26 +47,52 @@ export function buildSpectrumOption(data: SpectrumData, unit: string, scale: 'va
         label: { show: true, position: 'inside', formatter: '{b}', color: colors.background, fontSize: 11 },
         data: data.peaks.map((peak, index) => ({ name: String(index + 1), coord: [peak.period, peak.power] })),
       } },
-      ...data.thresholds.map(({ level, color, values }) => thresholdLine(data.periods, values, `${level}% 显著性阈值`, color)),
+      ...data.thresholds.map(({ level, color, values }) => thresholdLine(data.periods, values, thresholdLabel(level), color)),
     ],
   }
 }
 
-export function buildGlobalWaveletOption(result: WaveletResponse) {
-  const { period, power, global_ws, global_signif } = result
-  // 全局谱是每个周期的功率在整个时间轴上的均值。旧版响应只含功率矩阵。
-  const globalPower = global_ws?.length === period.length ? global_ws : period.map((_, index) => {
-    const row = power[index]
-    return row?.length ? row.reduce((sum, point) => sum + point, 0) / row.length : null
-  })
-  if (!globalPower.some((value) => value !== null)) return null
-  const option = buildLineOption({
-    xValues: period, yValues: globalPower, xName: `周期（${timeUnit(result.time_unit)}）`, seriesName: '全局小波功率',
-  })
-  const threshold = global_signif?.length === period.length ? global_signif : undefined
+function boundaryRuns(length: number, isBoundary: (index: number) => boolean): [number, number][] {
+  const runs: [number, number][] = []
+  let start = 0
+  while (start < length) {
+    if (!isBoundary(start)) {
+      start++
+      continue
+    }
+    let end = start + 1
+    while (end < length && isBoundary(end)) end++
+    runs.push([start, end])
+    start = end
+  }
+  return runs
+}
+
+function waveletOutline(mask: boolean[][], columns: number): CustomSeriesOption | null {
+  const rows = mask.length
+  const segments: [number, number, number, number][] = []
+  // 只保留显著色块的外缘，合并同一直线上的相邻边以减少绘制开销。
+  for (let row = 0; row <= rows; row++) {
+    const runs = boundaryRuns(columns, (column) => Boolean(mask[row - 1]?.[column]) !== Boolean(mask[row]?.[column]))
+    for (const [start, end] of runs) segments.push([start, row, end, row])
+  }
+  for (let column = 0; column <= columns; column++) {
+    const runs = boundaryRuns(rows, (row) => Boolean(mask[row][column - 1]) !== Boolean(mask[row][column]))
+    for (const [start, end] of runs) segments.push([column, start, column, end])
+  }
+  if (!segments.length) return null
+
   return {
-    option: threshold ? { ...option, series: [...option.series as LineSeriesOption[], thresholdLine(period, threshold, '全局显著性阈值', chartTokens.palette[1])] } : option,
-    hasThreshold: !!threshold,
+    type: 'custom', coordinateSystem: 'cartesian2d', data: [[0, 0]], silent: true, clip: true, z: 6,
+    renderItem: ({ coordSys }) => {
+      const { x, y, width, height } = coordSys as { type: 'cartesian2d'; x: number; y: number; width: number; height: number }
+      const point = (column: number, row: number) => `${x + column * width / columns} ${y + height - row * height / rows}`
+      return {
+        type: 'path',
+        shape: { pathData: segments.map(([x1, y1, x2, y2]) => `M${point(x1, y1)}L${point(x2, y2)}`).join('') },
+        style: { fill: 'none', stroke: WAVELET_OUTLINE_COLOR, lineWidth: 2, lineCap: 'square' },
+      }
+    },
   }
 }
 
@@ -72,10 +104,12 @@ export function buildWaveletOption(result: WaveletResponse, significantOnly: boo
   const range = matrixRange(result.power)
   if (!range || !result.period.length || !result.time.length) return null
   const { period, time, significance, coi } = result
+  const mask = significance.map((row, y) => row.map((ratio, x) => ratio > 1 && (!significantOnly || insideCone(result, x, y))))
   const values = significantOnly
-    ? result.power.map((row, y) => row.map((power, x) => significance[y][x] > 1 && insideCone(result, x, y) ? power : null))
+    ? result.power.map((row, y) => row.map((power, x) => mask[y][x] ? power : null))
     : result.power
   if (significantOnly && !values.some((row) => row.some((value) => value !== null))) return null
+  const outline = waveletOutline(mask, time.length)
   const scale = createColorScale(range, 'Viridis', 16)
   const periodName = `周期（${timeUnit(result.time_unit)}）`
   const base = buildMatrixFieldOption({
@@ -131,6 +165,7 @@ export function buildWaveletOption(result: WaveletResponse, significantOnly: boo
         type: 'line', yAxisIndex: 1, showSymbol: false, silent: true, z: 5,
         data: conePoints, lineStyle: { color: colors.background, type: 'dashed', width: 1.5 },
       },
+      ...(outline ? [outline] : []),
     ],
   }
 }

@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveFloat, field_validator
 
-from app.schemas.datasets import VariableDataRequest
+from app.schemas.datasets import RangeBound, VariableDataRequest
 
 ConfidenceLevel = Literal[0.9, 0.95, 0.99]
 PeriodMethod = Literal["spectral_peak", "autocorrelation"]
@@ -70,6 +70,7 @@ class AnalysisResponse(BaseModel):
     time_unit: str
     sampling_interval: float | None
     sample_count: int
+    time_range: tuple[RangeBound, RangeBound] = Field(description="实际分析序列的首尾时间坐标")
     cache_hit: bool
     cache_key: str
 

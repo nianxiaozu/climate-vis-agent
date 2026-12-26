@@ -1,4 +1,4 @@
-import type { JsonValue, PowerSpectrumResponse } from '../../../api/types'
+import type { JsonValue, PowerSpectrumResponse, WaveletResponse } from '../../../api/types'
 import { asNumericVector } from '../variableData'
 
 export const SPECTRUM_LEVELS = [
@@ -7,11 +7,19 @@ export const SPECTRUM_LEVELS = [
 
 type ThresholdCurve = (typeof SPECTRUM_LEVELS)[number] & { values: (number | null)[] }
 
-interface SpectrumPeak {
+export interface SpectrumPeak {
   period: number
   power: number
   level: ThresholdCurve['level']
   threshold: number
+}
+
+export interface SpectrumData {
+  periods: number[]
+  power: (number | null)[]
+  thresholds: ThresholdCurve[]
+  range: [number, number]
+  peaks: SpectrumPeak[]
 }
 
 function significantPeaks(
@@ -56,7 +64,7 @@ function significantPeaks(
 
 export function spectrumAtPosition(
   result: PowerSpectrumResponse, positions: ReadonlyMap<string, number>, periodRange: [number, number] | null,
-) {
+): SpectrumData | null {
   const dimensions = result.dims.slice(0, -1)
   // 接口按频率递增返回所有曲线，换算成周期后同步反转各列。
   function inPeriodOrder(field: JsonValue) {
@@ -72,4 +80,19 @@ export function spectrumAtPosition(
   return { periods, power, thresholds, range, peaks: significantPeaks(periods, power, thresholds, range) }
 }
 
-export type SpectrumData = NonNullable<ReturnType<typeof spectrumAtPosition>>
+export function globalWaveletSpectrum(result: WaveletResponse, periodRange: [number, number] | null): SpectrumData | null {
+  const { period: periods, power, global_ws, global_signif, significance_level } = result
+  // 旧版响应只含功率矩阵，全局功率按每个周期的时间平均计算。
+  const globalPower = global_ws?.length === periods.length ? global_ws : periods.map((_, index) => {
+    const row = power[index]
+    return row?.length ? row.reduce((sum, point) => sum + point, 0) / row.length : null
+  })
+  if (!globalPower.some((value) => value !== null)) return null
+
+  const confidence = SPECTRUM_LEVELS.find(({ level }) => Number(level) / 100 === significance_level)
+  const thresholds = confidence && global_signif?.length === periods.length
+    ? [{ ...confidence, values: global_signif }]
+    : []
+  const range = periodRange ?? [periods[0], periods[periods.length - 1]]
+  return { periods, power: globalPower, thresholds, range, peaks: significantPeaks(periods, globalPower, thresholds, range) }
+}

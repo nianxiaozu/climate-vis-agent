@@ -17,13 +17,14 @@ from app.processing.analysis.series import (
     select_series,
 )
 from app.processing.selection import resolve_selection
+from app.processing.serialization import to_json_safe
 from app.schemas.analysis import AnalysisRequest, AnalysisResponse
 from app.services.analysis.errors import AnalysisError
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
 from config.app_config import app_config
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 MAX_INPUT_VALUES = 20_000_000
 EASYCLIMATE_LIBRARIES = ("scipy", "easyclimate", "easyclimate-backend")
 
@@ -109,13 +110,6 @@ def run_analysis(
                     "INSUFFICIENT_SAMPLES",
                     f"分析至少需要 {spec.min_samples} 个时间样本。",
                 )
-            if spec.estimate_result_values is not None:
-                _check_size(
-                    spec.estimate_result_values(data),
-                    output_limit,
-                    "ANALYSIS_RESULT_TOO_LARGE",
-                )
-
             cache = DerivedCache(
                 opened.node_dir,
                 selected,
@@ -129,19 +123,26 @@ def run_analysis(
             cached = cache.read_dataset(operation, validate=check_result)
             if cached is None:
                 _check_size(selected.data.size, MAX_INPUT_VALUES)
-                if spec.max_samples is not None:
-                    _check_size(samples, spec.max_samples)
                 series = prepare_series(
                     data.load(),
                     missing=missing,
                     regular=spec.requires_regular_sampling,
                     min_samples=spec.min_samples,
                 )
+                if spec.max_samples is not None:
+                    _check_size(series.offsets.size, spec.max_samples)
+                if spec.estimate_result_values is not None:
+                    _check_size(
+                        spec.estimate_result_values(series.data),
+                        output_limit,
+                        "ANALYSIS_RESULT_TOO_LARGE",
+                    )
                 result = calculate(series)
                 result.attrs.update(
                     time_unit=series.time_unit,
                     sampling_interval=series.dt,
                     sample_count=series.offsets.size,
+                    time_range=to_json_safe(series.time.values[[0, -1]]),
                 )
                 check_result(result)
                 result = cache.write(operation, result, filename=opened.filename)
@@ -158,6 +159,7 @@ def run_analysis(
                 time_unit=result.attrs["time_unit"],
                 sampling_interval=result.attrs["sampling_interval"],
                 sample_count=result.attrs["sample_count"],
+                time_range=result.attrs["time_range"],
                 cache_hit=cached is not None,
                 cache_key=cache.key,
             ),

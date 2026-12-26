@@ -3,24 +3,65 @@ import { useMemo, useState } from 'react'
 import type { PeriodResponse, PowerSpectrumResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
-import { chart as chartTokens } from '../../../theme/tokens'
 import { formatNumberValue } from '../chartOptions'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
-import { buildGlobalWaveletOption, buildSpectrumOption, buildWaveletOption, timeUnit } from './analysisCharts'
-import { spectrumAtPosition } from './spectrumData'
+import { buildSpectrumOption, buildWaveletOption, timeUnit, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
+import { globalWaveletSpectrum, spectrumAtPosition, type SpectrumPeak } from './spectrumData'
 import styles from './timeseries.module.css'
 
 function AnalysisResultHeader({ title, result }: { title: string; result: TimeSeriesAnalysisResponse }) {
   const interval = result.sampling_interval === null
     ? '不规则采样'
     : `采样间隔 ${formatNumberValue(result.sampling_interval)} ${timeUnit(result.time_unit)}`
-  return <ResultHeader title={title} meta={`${result.variable} · ${result.sample_count} 个样本 · ${interval}`} />
+  const details = [result.variable, `${result.sample_count} 个样本`, interval]
+  if (result.time_range) details.push(`实际分析时间范围 ${result.time_range.join(' – ')}`)
+  return <ResultHeader title={title} meta={details.join(' · ')} />
+}
+
+function PeriodScaleSelector({ scale, onChange }: { scale: PeriodScale; onChange: (value: PeriodScale) => void }) {
+  return (
+    <label className={styles.field}>
+      <span>横坐标刻度</span>
+      <select value={scale} onChange={event => onChange(event.target.value === 'log' ? 'log' : 'value')}>
+        <option value="value">线性刻度</option>
+        <option value="log">对数刻度</option>
+      </select>
+    </label>
+  )
+}
+
+function SpectrumPeaksTable({ peaks, unit, powerLabel, levelLabel, minimumLevel }: {
+  peaks: SpectrumPeak[]; unit: string; powerLabel: string; levelLabel: string; minimumLevel: string
+}) {
+  return (
+    <div className={styles.peakTableWrap}>
+      <table className={styles.peakTable}>
+        <caption>显著性峰值</caption>
+        <thead>
+          <tr>
+            <th scope="col">编号</th><th scope="col">周期（{timeUnit(unit)}）</th>
+            <th scope="col">{powerLabel}</th><th scope="col">{levelLabel}</th><th scope="col">对应阈值</th>
+          </tr>
+        </thead>
+        <tbody>
+          {peaks.map((peak, index) => (
+            <tr key={peak.period}>
+              <th scope="row">{index + 1}</th><td>{formatNumberValue(peak.period, 6)}</td>
+              <td>{formatNumberValue(peak.power, 6)}</td><td>{peak.level}%</td>
+              <td>{formatNumberValue(peak.threshold, 6)}</td>
+            </tr>
+          ))}
+          {!peaks.length && <tr><td colSpan={5}>所选周期范围内未检出达到 {minimumLevel}% 阈值的局部峰。</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 export function PowerSpectrumResult({ result, periodRange }: { result: PowerSpectrumResponse; periodRange: [number, number] | null }) {
   const [positions, setPositions] = useState(() => new Map<string, number>())
-  const [scale, setScale] = useState<'value' | 'log'>('value')
+  const [scale, setScale] = useState<PeriodScale>('value')
   const dimensions = result.dims.slice(0, -1)
   const data = useMemo(() => spectrumAtPosition(result, positions, periodRange), [result, positions, periodRange])
   const option = useMemo(() => data && buildSpectrumOption(data, result.time_unit, scale), [data, result.time_unit, scale])
@@ -55,44 +96,27 @@ export function PowerSpectrumResult({ result, periodRange }: { result: PowerSpec
             ))}
           </div>
           <EChartBox option={option} height={370} ariaLabel="功率谱图" />
-          <label className={styles.field}>
-            <span>横坐标刻度</span>
-            <select value={scale} onChange={event => setScale(event.target.value === 'log' ? 'log' : 'value')}>
-              <option value="value">线性刻度</option>
-              <option value="log">对数刻度</option>
-            </select>
-          </label>
-          <div className={styles.peakTableWrap}>
-            <table className={styles.peakTable}>
-              <caption>显著性峰值</caption>
-              <thead>
-                <tr>
-                  <th scope="col">编号</th><th scope="col">周期（{timeUnit(result.time_unit)}）</th>
-                  <th scope="col">功率谱密度</th><th scope="col">最高显著性水平</th><th scope="col">对应阈值</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.peaks.map((peak, index) => (
-                  <tr key={peak.period}>
-                    <th scope="row">{index + 1}</th><td>{formatNumberValue(peak.period, 6)}</td>
-                    <td>{formatNumberValue(peak.power, 6)}</td><td>{peak.level}%</td>
-                    <td>{formatNumberValue(peak.threshold, 6)}</td>
-                  </tr>
-                ))}
-                {!data.peaks.length && <tr><td colSpan={5}>所选周期范围内未检出达到 90% 阈值的局部峰。</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <PeriodScaleSelector scale={scale} onChange={setScale} />
+          <SpectrumPeaksTable peaks={data.peaks} unit={result.time_unit} powerLabel="功率谱密度"
+            levelLabel="最高显著性水平" minimumLevel="90" />
         </>
       ) : <EmptyState compact title="该位置没有可绘制的功率" />}
     </div>
   )
 }
 
-export function WaveletResult({ result }: { result: WaveletResponse }) {
+function globalThresholdLabel(level: string) {
+  return `全局显著性阈值（${level}%）`
+}
+
+export function WaveletResult({ result, periodRange }: { result: WaveletResponse; periodRange: [number, number] | null }) {
   const [significantOnly, setSignificantOnly] = useState(false)
+  const [scale, setScale] = useState<PeriodScale>('value')
   const option = useMemo(() => buildWaveletOption(result, significantOnly), [result, significantOnly])
-  const globalSpectrum = useMemo(() => buildGlobalWaveletOption(result), [result])
+  const data = useMemo(() => globalWaveletSpectrum(result, periodRange), [result, periodRange])
+  const globalOption = useMemo(() => data && buildSpectrumOption(data, result.time_unit, scale, '全局小波功率', globalThresholdLabel),
+    [data, result.time_unit, scale])
+  const threshold = data?.thresholds[0]
   const motherLabel = { morlet: 'Morlet', paul: 'Paul', dog: 'DOG' }[result.mother] ?? result.mother
   return (
     <div className={workspaceStyles.chartPanel}>
@@ -104,26 +128,35 @@ export function WaveletResult({ result }: { result: WaveletResponse }) {
           仅显示影响锥内显著区（{result.significance_level * 100}%）
         </label>
         {option && (
-          <span className={styles.legend}>
-            <span className={styles.legendLine} aria-hidden="true" />影响锥（COI）
-          </span>
+          <>
+            <span className={styles.legend}>
+              <span className={styles.legendLine} aria-hidden="true" />影响锥（COI）
+            </span>
+            <span className={styles.legend}>
+              <span className={`${styles.legendLine} ${styles.outlineLegend}`} style={{ color: WAVELET_OUTLINE_COLOR }} aria-hidden="true" />
+              显著区边界（{result.significance_level * 100}%）
+            </span>
+          </>
         )}
       </div>
       {option ? <EChartBox option={option} height={420} ariaLabel="小波功率热力图与影响锥" /> : (
         <EmptyState compact title={significantOnly ? '影响锥内没有达到阈值的功率' : '没有可绘制的小波功率'} />
       )}
-      {globalSpectrum && (
+      {data && globalOption && (
         <section className={styles.globalSpectrum} aria-label="全局小波谱">
           <div className={styles.controls}>
             <h3>全局小波谱</h3>
-            {globalSpectrum.hasThreshold ? (
+            {threshold ? (
               <span className={styles.legend}>
-                <span className={styles.legendLine} style={{ color: chartTokens.palette[1] }} aria-hidden="true" />
-                全局显著性阈值（{result.significance_level * 100}%）
+                <span className={styles.legendLine} style={{ color: threshold.color }} aria-hidden="true" />
+                {globalThresholdLabel(threshold.level)}
               </span>
             ) : <span className={styles.hint}>当前响应未提供全局显著性阈值。</span>}
           </div>
-          <EChartBox option={globalSpectrum.option} height={280} ariaLabel="全局小波谱图" />
+          <EChartBox option={globalOption} height={280} ariaLabel="全局小波谱图" />
+          <PeriodScaleSelector scale={scale} onChange={setScale} />
+          {threshold && <SpectrumPeaksTable peaks={data.peaks} unit={result.time_unit} powerLabel="全局小波功率"
+            levelLabel="置信水平" minimumLevel={threshold.level} />}
         </section>
       )}
     </div>

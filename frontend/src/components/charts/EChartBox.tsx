@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { LineChart, HeatmapChart } from 'echarts/charts'
+import { CustomChart, LineChart, HeatmapChart } from 'echarts/charts'
 import {
   GridComponent,
   MarkPointComponent,
@@ -14,6 +14,7 @@ import type { EChartsOption } from 'echarts'
 import styles from './charts.module.css'
 
 echarts.use([
+  CustomChart,
   LineChart,
   HeatmapChart,
   GridComponent,

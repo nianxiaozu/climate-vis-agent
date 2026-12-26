@@ -39,6 +39,7 @@ const chartMocks = vi.hoisted(() => {
 
 vi.mock('echarts/core', () => ({ init: chartMocks.init, use: vi.fn() }))
 vi.mock('echarts/charts', () => ({
+  CustomChart: {},
   LineChart: {},
   ScatterChart: {},
   HeatmapChart: {},
@@ -164,7 +165,7 @@ beforeEach(() => {
 describe('time-series analysis workspace', () => {
   const resultBase = {
     variable: 'temperature', time_unit: 'year', sampling_interval: 1,
-    sample_count: 64, cache_hit: false, cache_key: 'analysis',
+    sample_count: 64, time_range: [2000.125, 2000.875], cache_hit: false, cache_key: 'analysis',
   }
 
   async function openAnalysis(user: ReturnType<typeof userEvent.setup>, name: string) {
@@ -214,6 +215,7 @@ describe('time-series analysis workspace', () => {
     await user.selectOptions(screen.getByLabelText('缺测处理'), 'drop')
     await user.click(run())
     expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
+    expect(screen.getByText(/实际分析时间范围 2000\.125 – 2000\.875/)).toBeVisible()
     expect(mocks.getPowerSpectrum).toHaveBeenNthCalledWith(1, DATASET_ID, {
       selection: { ...selection, reduce_dims: ['latitude', 'longitude'] },
       method: 'redfit', missing: 'drop', mctest: true, nsim: 250,
@@ -267,6 +269,7 @@ describe('time-series analysis workspace', () => {
 
   const wavelet = {
     ...resultBase, time_unit: 'month', mother: 'morlet', significance_level: 0.95,
+    time_range: ['2000-01-30T00:00:00', '2000-03-30T00:00:00'],
     time: ['2000-01-30T00:00:00', '2000-02-30T00:00:00', '2000-03-30T00:00:00'],
     period: [2, 4, 8], power: [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
     significance: [[2, 0.5, 2], [2, 2, 2], [2, 2, 2]], coi: [0, 5, 0], lag1: 0.2,
@@ -274,15 +277,17 @@ describe('time-series analysis workspace', () => {
 
   it('renders the wavelet and its global spectrum with independent significance displays', async () => {
     const user = userEvent.setup()
-    mocks.getWavelet.mockResolvedValue({ ...wavelet, global_ws: [9, 18, 27], global_signif: [10, 10, 10] })
+    mocks.getWavelet.mockResolvedValue({ ...wavelet, global_ws: [9, 18, 12], global_signif: [10, 10, 10] })
     await openAnalysis(user, '小波分析')
     await user.click(run())
     const heatmap = await screen.findByRole('img', { name: '小波功率热力图与影响锥' })
     const globalSpectrum = screen.getByRole('img', { name: '全局小波谱图' })
     expect(heatmap).toBeVisible()
+    expect(screen.getByText(/实际分析时间范围 2000-01-30T00:00:00 – 2000-03-30T00:00:00/)).toBeVisible()
     expect(globalSpectrum).toBeVisible()
     expect(heatmap.compareDocumentPosition(globalSpectrum)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.getByText('全局显著性阈值（95%）')).toBeVisible()
+    expect(screen.getByText('显著区边界（95%）')).toBeVisible()
     expect(mocks.getWavelet).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
       selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, missing: 'error', significance_level: 0.95,
       mother: 'morlet', dj: 0.25, pad: 1, period_range: null,
@@ -291,20 +296,68 @@ describe('time-series analysis workspace', () => {
       xAxis: expect.objectContaining({ data: ['2000-01-30', '2000-02-30', '2000-03-30'] }),
       series: [expect.objectContaining({ type: 'heatmap', data: expect.arrayContaining([[1, 1, 5]]) }),
         expect.objectContaining({ type: 'line', yAxisIndex: 1, data: expect.arrayContaining([[1, 5]]) }),
-        expect.objectContaining({ type: 'line', silent: true })],
+        expect.objectContaining({ type: 'line', silent: true }),
+        expect.objectContaining({ type: 'custom', silent: true })],
     }), expect.anything())
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
-      xAxis: expect.objectContaining({ name: '周期（月）' }),
-      series: [expect.objectContaining({ type: 'line', data: [[2, 9], [4, 18], [8, 27]] }),
-        expect.objectContaining({ name: '全局显著性阈值', data: [[2, 10], [4, 10], [8, 10]] })],
+      xAxis: expect.objectContaining({ name: '周期（月）', type: 'value' }),
+      series: [expect.objectContaining({ type: 'line', data: [[2, 9], [4, 18], [8, 12]], markPoint: expect.objectContaining({
+        data: [{ name: '1', coord: [4, 18] }],
+      }) }), expect.objectContaining({ name: '全局显著性阈值（95%）', lineStyle: expect.objectContaining({ color: '#dc4444' }) })],
+    }), expect.anything())
+    const scale = within(screen.getByRole('region', { name: '全局小波谱' })).getByLabelText('横坐标刻度')
+    expect(globalSpectrum.compareDocumentPosition(scale)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByRole('row', { name: '1 4 18 95% 10' })).toBeVisible()
+    const fullOutline = chartMocks.chart.setOption.mock.calls.find(([option]) => option.series[0].type === 'heatmap')?.[0].series[3]
+    const geometry = { coordSys: { x: 10, y: 20, width: 30, height: 30 } }
+    expect(fullOutline.renderItem(geometry)).toMatchObject({
+      shape: { pathData: 'M10 50L20 50M30 50L40 50M20 40L30 40M10 20L40 20M10 50L10 20M20 50L20 40M30 50L30 40M40 50L40 20' },
+      style: { stroke: '#ff2525', lineWidth: 2, fill: 'none' },
+    })
+
+    await user.selectOptions(scale, 'log')
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ type: 'log', name: '周期（月）' }),
     }), expect.anything())
     await user.click(screen.getByRole('checkbox', { name: /仅显示影响锥内显著区/ }))
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
       series: [expect.objectContaining({ data: [[1, 1, 5]] }), expect.objectContaining({ type: 'line' }),
-        expect.objectContaining({ type: 'line', silent: true })],
+        expect.objectContaining({ type: 'line', silent: true }), expect.objectContaining({ type: 'custom' })],
     }), expect.anything())
+    const filteredOutline = chartMocks.chart.setOption.mock.lastCall?.[0].series[3]
+    expect(filteredOutline.renderItem(geometry).shape.pathData).toBe('M20 40L30 40M20 30L30 30M20 40L20 30M30 40L30 30')
     expect(mocks.getWavelet).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('img', { name: '全局小波谱图' })).toBe(globalSpectrum)
+  })
+
+  it.each([[0.9, '#ef8989'], [0.99, '#991b1b']] as const)('uses the %s wavelet threshold for the global curve, legend and in-range peaks', async (level, color) => {
+    const user = userEvent.setup()
+    const percent = level * 100
+    const thresholdLabel = `全局显著性阈值（${percent}%）`
+    const period = [2, 4, 8, 16, 32, 64]
+    mocks.getWavelet.mockResolvedValue({
+      ...wavelet, significance_level: level, period,
+      power: [...wavelet.power, ...wavelet.power], significance: [...wavelet.significance, ...wavelet.significance],
+      global_ws: [0, 5, 0, 8, 0, 0], global_signif: [3, 3, 3, 3, 3, 3],
+    })
+    await openAnalysis(user, '小波分析')
+    await user.selectOptions(screen.getByLabelText('置信水平'), String(level))
+    fireEvent.change(screen.getByLabelText('周期下限'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('周期上限'), { target: { value: '10' } })
+    await user.click(run())
+
+    expect((await screen.findByText(thresholdLabel)).firstElementChild).toHaveStyle({ color })
+    expect(mocks.getWavelet).toHaveBeenCalledWith(DATASET_ID, expect.objectContaining({
+      significance_level: level, period_range: [2, 10],
+    }), expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ min: 2, max: 10 }),
+      series: [expect.objectContaining({ markPoint: expect.objectContaining({ data: [{ name: '1', coord: [4, 5] }] }) }),
+        expect.objectContaining({ name: thresholdLabel, itemStyle: { color } })],
+    }), expect.anything())
+    const table = screen.getByRole('table', { name: '显著性峰值' })
+    expect(within(table).getAllByRole('row')).toHaveLength(2)
+    expect(within(table).getByRole('row', { name: `1 4 5 ${percent}% 3` })).toBeVisible()
   })
 
   it('blocks fractional bounds and plots global power from a legacy wavelet response', async () => {
@@ -353,6 +406,7 @@ describe('time-series analysis workspace', () => {
     expect(await screen.findByText('IRREGULAR_SAMPLING')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '重试' }))
     expect(await screen.findByText('16 年')).toBeVisible()
+    expect(screen.getByText(/实际分析时间范围 2000\.125 – 2000\.875/)).toBeVisible()
     expect(screen.getByText('0.015')).toBeVisible()
     expect(screen.getByText('显著', { exact: true })).toBeVisible()
     expect(mocks.getPeriod).toHaveBeenNthCalledWith(3, DATASET_ID, {

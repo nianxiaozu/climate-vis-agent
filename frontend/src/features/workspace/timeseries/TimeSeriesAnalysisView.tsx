@@ -24,7 +24,7 @@ type Draft =
 
 type Result =
   | { view: 'power-spectrum'; data: PowerSpectrumResponse; periodRange: [number, number] | null }
-  | { view: 'wavelet'; data: WaveletResponse }
+  | { view: 'wavelet'; data: WaveletResponse; periodRange: [number, number] | null }
   | { view: 'period'; data: PeriodResponse }
 
 async function loadAnalysis(datasetId: string, { draft }: { draft: Draft }, signal: AbortSignal): Promise<Result> {
@@ -32,7 +32,9 @@ async function loadAnalysis(datasetId: string, { draft }: { draft: Draft }, sign
     case 'power-spectrum': return {
       view: draft.view, data: await getPowerSpectrum(datasetId, draft.body, signal), periodRange: draft.body.period_range ?? null,
     }
-    case 'wavelet': return { view: draft.view, data: await getWavelet(datasetId, draft.body, signal) }
+    case 'wavelet': return {
+      view: draft.view, data: await getWavelet(datasetId, draft.body, signal), periodRange: draft.body.period_range ?? null,
+    }
     case 'period': return { view: draft.view, data: await getPeriod(datasetId, draft.body, signal) }
   }
 }
@@ -259,7 +261,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
       {query.loading && <RequestLoading label="正在运行时序分析…" />}
       {query.error && <RequestError {...query.error} onRetry={query.reload} />}
       {query.data?.view === 'power-spectrum' && <PowerSpectrumResult result={query.data.data} periodRange={query.data.periodRange} />}
-      {query.data?.view === 'wavelet' && <WaveletResult result={query.data.data} />}
+      {query.data?.view === 'wavelet' && <WaveletResult result={query.data.data} periodRange={query.data.periodRange} />}
       {query.data?.view === 'period' && <PeriodResult result={query.data.data} />}
     </div>
   )

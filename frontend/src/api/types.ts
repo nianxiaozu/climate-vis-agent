@@ -149,6 +149,7 @@ export interface TimeSeriesAnalysisResponse {
   time_unit: string
   sampling_interval: number | null
   sample_count: number
+  time_range?: [RangeBound, RangeBound]
   cache_hit: boolean
   cache_key: string
 }

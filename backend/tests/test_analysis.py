@@ -24,7 +24,16 @@ def analysis_id(store: DatasetStore) -> str:
     gapped = signal.copy()
     gapped[40] = np.nan
     missing_edge = signal.copy()
-    missing_edge[0] = np.nan
+    missing_edge[:2] = [np.nan, np.inf]
+    missing_edge[-3:] = np.nan
+    gapped_edge = missing_edge.copy()
+    gapped_edge[40] = np.nan
+    short = np.full_like(signal, np.nan)
+    short[10:17] = signal[10:17]
+    wide = missing_edge.copy()
+    wide[[4, 250]] = np.nan
+    narrow = 2 * signal
+    narrow[:4] = narrow[-5:] = np.nan
     monthly = xr.date_range(
         "2000-01-01", periods=144, freq="ME", calendar="360_day", use_cftime=True
     )
@@ -46,10 +55,15 @@ def analysis_id(store: DatasetStore) -> str:
             "irregular": ("age", irregular),
             "gapped": ("year", gapped),
             "missing_edge": ("year", missing_edge),
+            "gapped_edge": ("year", gapped_edge),
+            "short": ("year", short),
+            "missing": ("year", np.full_like(signal, np.nan)),
+            "pointwise_edges": (("year", "cell"), np.column_stack((wide, narrow, np.full_like(signal, np.nan)))),
             "constant": ("year", np.full_like(signal, 0.1)),
             "no_peaks": ("year", np.arange(256.0)),
             "monthly": ("date", np.sin(2 * np.pi * np.arange(144) / 12)),
             "descending": ("backward", signal[::-1]),
+            "descending_edge": ("backward", missing_edge[::-1]),
         },
         coords={
             "year": ("year", time, {"units": "year"}),
@@ -90,6 +104,7 @@ def test_periodogram_uses_time_units_and_reuses_cache(client, analysis_id, store
     assert sum(body["power"]) * body["freq"][0] == pytest.approx(0.5)
     assert body["time_unit"] == "year"
     assert body["sampling_interval"] == 2
+    assert body["time_range"] == [2000, 2510]
     assert body["significance"] is None
     assert body["mctest"] is False
     freq = np.array(body["freq"])
@@ -141,6 +156,23 @@ def test_pointwise_spectrum_and_explicit_reduction(client, analysis_id):
     )
     assert response.status_code == 200, response.text
     assert response.json()["period"] == pytest.approx(32)
+
+
+def test_pointwise_spectrum_uses_shared_bounds_and_handles_internal_gaps_at_their_edges(client, analysis_id):
+    response = post(client, analysis_id, "power-spectrum", "pointwise_edges")
+    assert response.json()["error"]["code"] == "MISSING_SERIES_VALUES"
+    result = post(client, analysis_id, "power-spectrum", "pointwise_edges", missing="linear")
+    assert result.status_code == 200, result.text
+    body = result.json()
+    assert body["time_range"] == [2008, 2500]
+    assert body["sample_count"] == 247
+    assert body["power"][2] == [None] * len(body["freq"])
+    signal = np.sin(2 * np.pi * np.arange(256) / 16)
+    signal[4] = (signal[3] + signal[5]) / 2
+    signal[250] = (signal[249] + signal[251]) / 2
+    freq, power = welch(signal[4:251], fs=0.5, window="boxcar", nperseg=247)
+    assert body["freq"] == pytest.approx(freq[1:])
+    assert body["power"][0] == pytest.approx(power[1:])
 
 
 def test_redfit_returns_threshold_for_an_uneven_axis(client, analysis_id):
@@ -245,6 +277,7 @@ def test_wavelet_preserves_cf_dates_coi_and_scale_order(client, analysis_id):
     assert body["sample_count"] == 144
     assert body["time_unit"] == "month"
     assert body["sampling_interval"] == 1
+    assert body["time_range"] == [body["time"][0], body["time"][-1]]
     power = np.array(body["power"])
     peak = np.argmax(power[:, 72])
     assert body["period"][peak] == pytest.approx(12, rel=0.12)
@@ -316,6 +349,33 @@ def test_direct_service_returns_selection_errors_without_http(analysis_id, store
     assert caught.value.details["requested"] == "unknown"
 
 
+@pytest.mark.parametrize("tool", ["power-spectrum", "wavelet", "period"])
+def test_trims_contiguous_edges_and_preserves_the_internal_missing_policy(client, analysis_id, tool):
+    response = post(client, analysis_id, tool, "missing_edge")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["sample_count"] == 251
+    assert body["time_range"] == [2004, 2504]
+    if tool == "wavelet":
+        assert body["time"] == list(range(2004, 2505, 2))
+
+    invalid = post(client, analysis_id, tool, "gapped_edge")
+    assert invalid.status_code == 422
+    assert invalid.json()["error"]["code"] == "MISSING_SERIES_VALUES"
+    interpolated = post(client, analysis_id, tool, "gapped_edge", missing="linear")
+    assert interpolated.status_code == 200, interpolated.text
+    assert interpolated.json()["sample_count"] == 251
+    assert interpolated.json()["time_range"] == body["time_range"]
+
+
+def test_redfit_drops_internal_gaps_after_trimming_edges(client, analysis_id):
+    response = post(client, analysis_id, "power-spectrum", "gapped_edge", method="redfit", missing="drop")
+    assert response.status_code == 200, response.text
+    assert response.json()["sample_count"] == 250
+    assert response.json()["time_range"] == [2004, 2504]
+    assert response.json()["sampling_interval"] is None
+
+
 def test_validates_sampling_missing_values_and_size(client, analysis_id, monkeypatch):
     for tool in ("power-spectrum", "wavelet", "period"):
         response = post(client, analysis_id, tool, "irregular", "age")
@@ -323,9 +383,10 @@ def test_validates_sampling_missing_values_and_size(client, analysis_id, monkeyp
         assert response.json()["error"]["code"] == "IRREGULAR_SAMPLING"
     for variable, missing, code in [
         ("gapped", "error", "MISSING_SERIES_VALUES"),
-        ("missing_edge", "linear", "MISSING_SERIES_EDGE"),
         ("signal", "drop", "INVALID_MISSING_POLICY"),
         ("constant", "error", "NO_USABLE_SERIES"),
+        ("missing", "error", "NO_USABLE_SERIES"),
+        ("short", "error", "INSUFFICIENT_SAMPLES"),
     ]:
         response = post(
             client, analysis_id, "power-spectrum", variable, missing=missing
@@ -338,6 +399,9 @@ def test_validates_sampling_missing_values_and_size(client, analysis_id, monkeyp
     assert post(client, analysis_id, "period", "descending", "backward").json()[
         "period"
     ] == pytest.approx(32)
+    descending = post(client, analysis_id, "period", "descending_edge", "backward")
+    assert descending.status_code == 200, descending.text
+    assert descending.json()["time_range"] == [2004, 2504]
     monkeypatch.setattr(app_config, "max_result_values", 64)
     oversized = post(client, analysis_id, "wavelet", "signal")
     assert oversized.status_code == 413
