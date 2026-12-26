@@ -227,7 +227,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 1. [数据集路由](backend/app/api/datasets.py) 接收 Pydantic 模型，处理 v1 坐标别名及存储异常。
 2. [DatasetStore.open_dataset](backend/app/services/dataset_store.py) 在同一进程内按数据集 ID 协调构建、分析和删除。不同数据集可并发处理。共享写入目录时应使用单个后端进程。
-3. [选择解析](backend/app/processing/selection.py) 负责维度、类型、范围和切片。[空间统计](backend/app/processing/spatial.py) 使用已切片的数据，不读写文件。
+3. [选择解析](backend/app/processing/selection.py) 负责维度、类型、范围和切片。[空间统计](backend/app/processing/preprocess/spatial_field.py) 使用已切片的数据，不读写文件。
 4. [分析服务](backend/app/services/spatial_analysis.py) 先查询目标结果。区域平均序列命中时直接返回，`climatology_cache_hit` 反映对应气候态缓存文件是否存在，不加载整张空间场。
 5. [派生缓存](backend/app/services/derived_cache.py) 将计算结果及其来源保存在 `backend/data/output/{dataset_id}/derived/{operation}_{cache_key}/` 下的 `result.zarr` 和 `metadata.json`。原始 DataNode 独立保留。缓存键纳入版本、变量、维度映射、规范化范围及平均维度。版本 2 保留纳秒精度，旧版派生缓存不会命中，也不会被自动删除。
 
