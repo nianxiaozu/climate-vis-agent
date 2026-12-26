@@ -75,7 +75,7 @@
 
 旧版还要求跨文件按时间坐标交集对齐、预处理固定顺序（去趋势 → 滤波 → 标准化）、导出记录来源和参数。新版保留这些业务意图，但重新验证实现和科学适用性。
 
-时序分析规划（2026-12-26，尚未实现）：下一阶段按「独立端点 + 独立响应」实现功率谱 / 小波 / 周期识别 / 相关性，结构为 `processing/analysis/`（纯计算）+ `services/time_series_analysis.py`（编排与缓存）+ `schemas/analysis.py` + `api/analysis.py`。easyclimate 能力已核验：`calc_time_spectrum`（多维逐点，返回 `(谱, 频率)` tuple）、`calc_timeseries_wavelet_transform`（仅 1D）、`calc_redfit`（支持非均匀时间）；**无相关性函数**（用 xarray/scipy）。待确认决策：端点形态、小波 `dt` 来源、相关性范围（同/跨数据集）、逐点 vs 归约默认。
+时序分析服务现状见 STATE S-009。功率谱、小波和周期识别使用独立端点与响应。纯计算位于 `processing/analysis/`，独立服务及公共 runner 位于 `services/analysis/`，契约与路由分别位于 `schemas/analysis.py` 和 `api/analysis.py`。服务入口可由 HTTP 和进程内调用方共用。请求方式、时间单位和显著性含义见 README「时序分析 API」。
 
 ## 5. 科学计算、API 与安全规范
 

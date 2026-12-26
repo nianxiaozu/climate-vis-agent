@@ -4,12 +4,18 @@ import type {
   DatasetMetadata,
   HealthResponse,
   JsonValue,
+  PeriodRequest,
+  PeriodResponse,
+  PowerSpectrumRequest,
+  PowerSpectrumResponse,
   PreprocessRequest,
   PreprocessResponse,
   RegionalMeanResponse,
   SelectionRequest,
   VariableDataRequest,
   VariableDataResponse,
+  WaveletRequest,
+  WaveletResponse,
 } from './types'
 
 const API_BASE = '/api/v1'
@@ -175,8 +181,10 @@ export async function deleteDataset(
 
 function postDatasetJson<T>(
   datasetId: string,
-  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean' | 'preprocess' | 'preprocess/save',
-  body: SelectionRequest | VariableDataRequest | PreprocessRequest,
+  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean' | 'preprocess' | 'preprocess/save'
+    | 'analysis/power-spectrum' | 'analysis/wavelet' | 'analysis/period',
+  body: SelectionRequest | VariableDataRequest | PreprocessRequest
+    | PowerSpectrumRequest | WaveletRequest | PeriodRequest,
   signal?: AbortSignal,
 ): Promise<T> {
   return requestJson<T>(
@@ -235,4 +243,16 @@ export function getRegionalMean(
     body,
     signal,
   )
+}
+
+export function getPowerSpectrum(datasetId: string, body: PowerSpectrumRequest, signal?: AbortSignal) {
+  return postDatasetJson<PowerSpectrumResponse>(datasetId, 'analysis/power-spectrum', body, signal)
+}
+
+export function getWavelet(datasetId: string, body: WaveletRequest, signal?: AbortSignal) {
+  return postDatasetJson<WaveletResponse>(datasetId, 'analysis/wavelet', body, signal)
+}
+
+export function getPeriod(datasetId: string, body: PeriodRequest, signal?: AbortSignal) {
+  return postDatasetJson<PeriodResponse>(datasetId, 'analysis/period', body, signal)
 }

@@ -8,8 +8,11 @@ import {
   getClimatology,
   getDatasetList,
   getDatasetMetadata,
+  getPeriod,
+  getPowerSpectrum,
   getRegionalMean,
   getVariableData,
+  getWavelet,
   previewPreprocess,
   savePreprocess,
   uploadDataset,
@@ -29,6 +32,22 @@ afterEach(() => {
 })
 
 describe('API client', () => {
+  it.each([
+    [getPowerSpectrum, 'power-spectrum'],
+    [getWavelet, 'wavelet'],
+    [getPeriod, 'period'],
+  ] as const)('posts the time-series selection to its analysis endpoint', async (request, tool) => {
+    const body = {
+      selection: { variable: 'tas', dimensions: { time: 'year' }, time_range: [2000, 2010] as [number, number], reduce_dims: ['lat', 'lon'] },
+    }
+    const signal = new AbortController().signal
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, {}))
+    vi.stubGlobal('fetch', fetchMock)
+    await request('a/b', body, signal)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/v1/datasets/a%2Fb/analysis/${tool}`,
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(body), signal }))
+  })
+
   it.each([
     [previewPreprocess, 'preprocess', 200],
     [savePreprocess, 'preprocess/save', 201],

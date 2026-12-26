@@ -98,3 +98,72 @@ export interface RegionalMeanResponse {
   climatology_cache_hit: boolean
   cache_hit: boolean
 }
+
+export type ConfidenceLevel = 0.9 | 0.95 | 0.99
+export type RegularMissingPolicy = 'error' | 'linear'
+export type SpectrumMethod = 'periodogram' | 'redfit'
+export type PeriodMethod = 'spectral_peak' | 'autocorrelation'
+
+interface AnalysisRequest {
+  selection: VariableDataRequest
+  significance_level?: ConfidenceLevel
+}
+
+export interface PowerSpectrumRequest extends AnalysisRequest {
+  method?: SpectrumMethod
+  missing?: RegularMissingPolicy | 'drop'
+}
+
+export interface WaveletRequest extends AnalysisRequest {
+  missing?: RegularMissingPolicy
+}
+
+export interface PeriodRequest extends AnalysisRequest {
+  method?: PeriodMethod
+  missing?: RegularMissingPolicy
+  seed?: number
+}
+
+export interface TimeSeriesAnalysisResponse {
+  variable: string
+  time_unit: string
+  sampling_interval: number | null
+  sample_count: number
+  cache_hit: boolean
+  cache_key: string
+}
+
+export interface PowerSpectrumResponse extends TimeSeriesAnalysisResponse {
+  method: SpectrumMethod
+  freq: number[]
+  power: JsonValue
+  dims: string[]
+  coordinates: Record<string, JsonValue[]>
+  significance: number[] | null
+  significance_level: ConfidenceLevel | null
+}
+
+export interface WaveletResponse extends TimeSeriesAnalysisResponse {
+  time: CoordinateValue[]
+  period: number[]
+  power: number[][]
+  significance: number[][]
+  coi: number[]
+  mother: 'morlet'
+  significance_level: ConfidenceLevel
+  lag1: number
+}
+
+export interface PeriodResponse extends TimeSeriesAnalysisResponse {
+  period: number | null
+  method: PeriodMethod
+  significance: {
+    model: 'ar1_monte_carlo'
+    p_value: number
+    level: ConfidenceLevel
+    significant: boolean
+    simulations: number
+    seed: number
+    lag1: number
+  } | null
+}

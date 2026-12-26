@@ -1,45 +1,26 @@
 # STATE.md — 当前开发状态
 
-> S-007，2026-12-26，Asia/Shanghai。取代 S-006。分支 main，HEAD `22a22e3`（ahead origin/main 2，未推送），工作树有未提交改动。
+> S-009，2026-12-26，Asia/Shanghai。取代 S-008。分支 main，工作开始时 HEAD 为 `f925da9`，与 origin/main 同步。首批时序接口实现及本轮服务拆分均待验收。
 
-## 当前任务与断点
+## 当前任务
 
-预处理功能（后端管线 + 前端视图）已实现并提交到 main。本次会话（末段）完成两项**收尾，尚未提交**：
+B3 首批时序分析完成服务拆分。三个独立 POST 端点为 `/api/v1/datasets/{dataset_id}/analysis/{tool}` 下的 `power-spectrum`、`wavelet`、`period`。契约及调用示例见 README「时序分析 API」。
 
-1. **空间统计函数迁移**（用户 2026-12-26 指令，见 D-031）：`compute_climatology` / `compute_regional_mean` 从 `backend/app/processing/spatial.py` 迁入 `backend/app/processing/preprocess/spatial_field.py`，删除 `spatial.py`。
-2. **`preprocess/save` 派生文件名修复**（用户选 B 方案，见 D-032）：`preprocess_{源文件名}.nc` → `preprocess_{Path(源文件名).stem}.nc`，消除 `.nc.nc` 重复后缀。
-
-下一业务任务：**时序分析（功率谱 / 小波 / 周期 / 相关性）**，结构方案已给出待用户确认（本会话 turn 22），尚未开工。
-
-## 相对 S-006 之后已实现并提交的范围（main）
-
-- **后端预处理**：`POST /{id}/preprocess`（管线，13 个算子：时序 `detrend`/`standardize`/`deseasonalize`/`filter`/`smooth`/`interp` + 空间 `weighted_mean`/`weighted_std`/`std_field`/`anomaly`/`regrid`/`spatial_smooth`/`mask`）；`POST /{id}/preprocess/save`（另存为新数据集）；`preprocess_history` 溯源全局属性。
-- **前端**：`/workspace?view=preprocess` 预处理视图（管线编辑 + 结果渲染）、侧栏宽度拖拽、「预处理」入口移至「数据」下拉框、ECharts 结果渲染。
-
-## 未提交改动（本次会话，7 个文件）
-
-| 文件 | 改动 |
+| 位置 | 实现 |
 |---|---|
-| `backend/app/processing/preprocess/spatial_field.py` | 新增 `compute_climatology` / `compute_regional_mean` |
-| `backend/app/processing/spatial.py` | 删除 |
-| `backend/app/services/spatial_analysis.py` | import 改为 `preprocess.spatial_field` |
-| `backend/app/services/preprocess_service.py` | save 文件名用 `Path(...).stem` |
-| `backend/tests/test_spatial.py` | import 改为 `preprocess.spatial_field` |
-| `backend/tests/test_preprocess.py` | save 文件名断言改为 `preprocess_preprocess.nc` |
-| `README.md` | 「后端调用链」spatial.py 链接改为 spatial_field.py |
+| `backend/app/processing/analysis/` | 时间轴、归约和缺测处理，逐点周期图，Morlet 小波，谱峰 / 自相关周期，内部滞后相关计算 |
+| `backend/app/services/analysis/` | 三个独立服务导出类型化入口，共用 runner 执行选择、资源校验和派生缓存 |
+| `backend/app/services/analysis/redfit_process.py`、`_redfit_worker.py` | 父进程管理隔离目录与超时，子进程调用 EasyClimate REDFIT |
+| `backend/app/services/derived_cache.py` | 复用现有 DataNode 缓存并支持多变量 Dataset 结果 |
+| `backend/app/{api,schemas}/analysis.py`、`backend/app/main.py` | 独立请求、响应及路由 |
+| `backend/tests/test_analysis.py` | 10 项真实合成 NetCDF 回归测试，含两项服务直调测试 |
 
-## 验证（本次会话实际运行）
+## 验证
 
-| 工作目录 | 命令 | 结果 |
-|---|---|---|
-| backend | `MPLCONFIGDIR=… TMPDIR=… .venv/bin/python -m pytest -q` | 退出 0，**116 passed**（2026-12-26） |
-| frontend | `npm test` | 退出 0，**104 passed**（2026-12-26） |
-| frontend | `npm run build` | 退出 0，仅主 JS 包 >500 kB 警告 |
+- 在 `backend/` 执行 `.venv/bin/python -m pytest -q`，使用可写的 TMPDIR 和 MPLCONFIGDIR，退出 0，**126 passed**。出现 3 条科学库弃用警告。
+- Ruff 检查本轮 Python 文件通过。以重构前的 OpenAPI 和 10 组响应为基线，对照重构后的新计算与已有缓存，响应、缓存键及计算值逐项一致。证据 E-011 / EXP-017。
+- 库版本及原始算法实验见 E-010 / EXP-016。
 
-后端测试需设置可写 `TMPDIR` 与 `MPLCONFIGDIR`（本沙箱 `/tmp` 不可写）。未做浏览器端到端、多进程并发、大气候数据压力测试。
+## 边界
 
-## 已知边界与后续
-
-- 区域加权用 `cos(lat)`（非球面面积积分）；时序平滑/插值用 xarray（easyclimate 无时间序列版）。
-- 时序分析（B3-02 功率谱等）未实现。easyclimate 能力已核验：`calc_time_spectrum` 多维逐点、`calc_timeseries_wavelet_transform` 仅 1D、`calc_redfit` 支持非均匀时间；**无相关性函数**（需 xarray/scipy）。
-- 缓存锁作用于同一 DatasetStore 进程内的单个数据集；勿多写进程共用输出目录；DataNode 记录绝对路径。
+小波、REDFIT、周期识别需要一维序列，周期图可逐点运行。Agent 可以从 `app.services.analysis` 直接调用类型化服务入口，HTTP 状态码由路由层映射。本轮未接入 Agent。大数据压力与多写进程共享输出目录尚未验证。

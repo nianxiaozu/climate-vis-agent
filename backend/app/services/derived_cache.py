@@ -42,9 +42,12 @@ class DerivedCache:
         directory = self.path(operation)
         return (directory / "metadata.json").is_file() and (directory / "result.zarr").is_dir()
 
-    def read(
-        self, operation: str, *, validate: Callable[[xr.DataArray], None] | None = None
-    ) -> tuple[xr.DataArray, dict[str, Any]] | None:
+    def _read[T: (xr.DataArray, xr.Dataset)](
+        self,
+        operation: str,
+        select: Callable[[xr.Dataset], T],
+        validate: Callable[[T], None] | None,
+    ) -> tuple[T, dict[str, Any]] | None:
         directory = self.path(operation)
         if not (directory / "metadata.json").is_file():
             return None
@@ -52,16 +55,33 @@ class DerivedCache:
         with open_node(directory, "result") as (dataset, node):
             try:
                 metadata = node["metadata"]
-                if not isinstance(metadata, dict) or self.variable not in dataset.data_vars:
+                if not isinstance(metadata, dict):
                     raise DatasetNodeReadError(directory)
-                result = dataset[self.variable]
+                result = select(dataset)
                 if validate is not None:
                     validate(result)
                 return result.load(), metadata
             except (KeyError, OSError, ValueError) as exc:
                 raise DatasetNodeReadError(directory) from exc
 
-    def write(self, operation: str, result: xr.DataArray, **details: Any) -> xr.DataArray:
+    def read(
+        self, operation: str, *, validate: Callable[[xr.DataArray], None] | None = None
+    ) -> tuple[xr.DataArray, dict[str, Any]] | None:
+        def select(dataset: xr.Dataset) -> xr.DataArray:
+            if self.variable not in dataset.data_vars:
+                raise KeyError(self.variable)
+            return dataset[self.variable]
+
+        return self._read(operation, select, validate)
+
+    def read_dataset(
+        self, operation: str, *, validate: Callable[[xr.Dataset], None] | None = None
+    ) -> tuple[xr.Dataset, dict[str, Any]] | None:
+        return self._read(operation, lambda dataset: dataset, validate)
+
+    def write[T: (xr.DataArray, xr.Dataset)](
+        self, operation: str, result: T, **details: Any
+    ) -> T:
         """只求值一次。切片改变了分块，写入前去掉继承自原始 Zarr 的编码。"""
         computed = result.compute()
         metadata = {

@@ -4,14 +4,23 @@ import type { WorkspaceView } from '../features/registry'
 import { DatasetDataView } from '../features/workspace/DatasetDataView'
 import { WorkspaceResultView } from '../features/workspace/WorkspaceResultView'
 import { PreprocessView } from '../features/workspace/preprocess/PreprocessView'
+import { TimeSeriesAnalysisView } from '../features/workspace/timeseries/TimeSeriesAnalysisView'
 import styles from '../features/workspace/workspace.module.css'
 
-const VIEW_TITLES = { data: '数据视图', chart: '图表视图', map: '空间场', preprocess: '预处理' }
+const VIEW_TITLES: Record<WorkspaceView, string> = {
+  data: '数据视图', chart: '图表视图', map: '空间场', preprocess: '预处理',
+  'power-spectrum': '功率谱', wavelet: '小波分析', period: '周期识别',
+}
 
 function getView(value: string | null): WorkspaceView {
-  if (value === 'map' || value === 'analysis') return 'map'
-  if (value === 'preprocess') return value
-  return value === 'chart' ? 'chart' : 'data'
+  if (value === 'analysis') return 'map'
+  return value !== null && Object.hasOwn(VIEW_TITLES, value) ? value as WorkspaceView : 'data'
+}
+
+function AnalysisView({ view }: { view: Exclude<WorkspaceView, 'data'> }) {
+  if (view === 'preprocess') return <PreprocessView />
+  if (view === 'chart' || view === 'map') return <WorkspaceResultView view={view} />
+  return <TimeSeriesAnalysisView key={view} view={view} />
 }
 
 export function WorkspacePage() {
@@ -28,7 +37,7 @@ export function WorkspacePage() {
       </section>
       {view !== 'data' && (
         <section aria-labelledby="workspace-view-title">
-          {view === 'preprocess' ? <PreprocessView /> : <WorkspaceResultView view={view} />}
+          <AnalysisView view={view} />
         </section>
       )}
     </div>

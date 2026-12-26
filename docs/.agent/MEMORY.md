@@ -61,6 +61,8 @@
 - **EXP-013 / 2026-12-26 / save 文件名与溯源**：`preprocess/save` 序列化 NetCDF 写 `update/{新id}/` 即复用列表/下载/读取；文件名 `f"preprocess_{Path(source).stem}.nc"` 避免源名已含 `.nc` 时出现 `.nc.nc`（修复后测试断言 `preprocess_preprocess.nc`）。溯源 `preprocess_history` 存 JSON 全局属性，前端从 `attributes` 解析。证据：`dataset_store.save_derived_dataset`、`preprocess_service.save_preprocess`、`test_save_preprocess_stores_history`。
 - **EXP-014 / 2026-12-26 / 空间统计函数迁移**：`compute_climatology`/`compute_regional_mean` 由 `processing/spatial.py` 迁入 `preprocess/spatial_field.py` 后删除旧文件，更新 `spatial_analysis.py`/`test_spatial.py` 的 import 与 README 链接；无循环导入（`selection` 不反向依赖 `preprocess`）。全量测试 116 passed 验证接口未受影响。证据：本次 git diff（未提交）。
 - **EXP-015 / 2026-12-26 / easyclimate 时序分析能力核验（为 B3 铺路）**：`calc_time_spectrum(data, time_dim)` 多维逐点（沿 time），返回 `(谱, 频率/周期)` tuple（docstring 说返回 DataNode，实为 tuple，勿照抄）；`calc_timeseries_wavelet_transform` 仅 1D、需 `dt`/`mother`/`significance_level`，返回 Dataset；`calc_redfit` 支持非均匀时间；**无相关性函数**，需 xarray/scipy 自实现。证据：`.venv/.../easyclimate/filter/{spectrum,wavelet,redfit}.py` 源码核验。
+- **EXP-016 / 2026-12-26 / 首批时序接口**。锁定 SciPy 1.18.1 和 EasyClimate 2026.12.0。实验对周期为 32 的信号测得周期图 32.0、小波最大平均功率尺度对应周期 33.06、不规则 REDFIT 谱峰对应周期约 32.02。EasyClimate 该版本的 `calc_time_spectrum` 安装源码实际构造 DataNode，时间间隔硬编码为 1，修正 EXP-015 的对应记述。本实现用 SciPy 周期图显式指定采样率。REDFIT 在临时子进程运行，隔离其 `chdir` 和固定文件名。小波 `sig` 为功率除以阈值，且需要结合 COI 判读。复现见 E-010。
+- **EXP-017 / 2026-12-26 / 校验服务重构的缓存兼容性**。用同一合成数据分别保存重构前的冷启动响应及派生 DataNode。重构后以全新数据目录再算一次，并用旧目录重放相同请求，分别核对数值一致和实际缓存命中。两个路径均对照原始缓存键。结果见 E-011。
 
 ## 5. 学习日志
 

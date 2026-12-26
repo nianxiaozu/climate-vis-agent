@@ -54,6 +54,9 @@ describe('Feature Registry', () => {
       'file.delete',
       'file.download',
       'file.upload',
+      'timeseries.period',
+      'timeseries.powerSpectrum',
+      'timeseries.wavelet',
     ])
     expect(
       FEATURE_REGISTRY.filter((feature) => feature.status !== 'active').every(

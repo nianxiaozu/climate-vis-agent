@@ -17,7 +17,8 @@ export type FeatureAction =
   | 'data.list'
   | 'data.refresh'
 
-export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess'
+export type TimeSeriesView = 'power-spectrum' | 'wavelet' | 'period'
+export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess' | TimeSeriesView
 export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
 
 export interface FeatureDefinition {
@@ -130,22 +131,25 @@ const FEATURES: FeatureDefinition[] = [
     id: 'timeseries.powerSpectrum',
     group: 'timeseries',
     label: '功率谱',
-    description: '周期图及后续谱分析方法。',
-    status: 'planned',
+    description: '计算周期图或 REDFIT 功率谱。',
+    status: 'active',
+    route: '/workspace?view=power-spectrum',
   },
   {
     id: 'timeseries.wavelet',
     group: 'timeseries',
     label: '小波分析',
     description: '连续小波谱、显著性与影响锥。',
-    status: 'planned',
+    status: 'active',
+    route: '/workspace?view=wavelet',
   },
   {
     id: 'timeseries.period',
     group: 'timeseries',
     label: '周期识别',
-    description: '自相关、最大熵谱等周期识别方法。',
-    status: 'planned',
+    description: '从谱峰或自相关峰识别周期。',
+    status: 'active',
+    route: '/workspace?view=period',
   },
   {
     id: 'spatial.selection',

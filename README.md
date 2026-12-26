@@ -309,6 +309,36 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 - 未知算子返回 `UNKNOWN_OPERATION`；参数不合法返回 `INVALID_PREPROCESS_PARAMS`；输入规模超限返回 `PREPROCESS_TOO_LARGE`，输出超限返回 `RESULT_TOO_LARGE`。错误 `details` 含 `operation_index` 与 `op`，指明出错的第几步。
 - 派生缓存键纳入 `preprocess_version`，算法、参数默认值或结果语义改变时递增，旧缓存不会命中也不会被自动删除。
 
+## 时序分析 API
+
+三个工具均使用 `POST /api/v1/datasets/{dataset_id}/analysis/{tool}`，各自提供独立的请求与响应模型。请求复用单变量选择，`selection.dimensions.time` 指定实际时间维度。下面是一个区域平均序列的周期识别请求。
+
+```json
+{
+  "selection": {
+    "variable": "temperature",
+    "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+    "spatial_range": {"lat": [10, 20], "lon": [100, 120]},
+    "reduce_dims": ["latitude", "longitude"]
+  },
+  "method": "spectral_peak",
+  "significance_level": 0.95
+}
+```
+
+| `tool` | 方法及主要返回字段 |
+|---|---|
+| `power-spectrum` | `method: "periodogram"`（默认）计算单边功率谱密度，省略零频率。未归约的维度逐点计算，`power` 的末轴对应 `freq`，其余轴见 `dims` 和 `coordinates`。全缺测或常数格点返回 `null` 功率，全部序列均不可用时返回 422。 |
+| `power-spectrum` | `method: "redfit"` 支持不规则的一维序列，返回偏差修正功率和同频率的 AR(1) 卡方阈值 `significance`。阈值可选 0.90、0.95（默认）、0.99。 |
+| `wavelet` | 一维 Morlet 小波。返回 `time`、`period`、`power[period][time]`、`significance[period][time]` 和 `coi[time]`。显著性矩阵为功率与局部 AR(1) 阈值的比值。比值大于 1 且周期未超过对应的 COI 时，可标记为影响锥内的显著点。阈值水平可选 0.90、0.95（默认）、0.99。 |
+| `period` | 一维 `spectral_peak`（默认）或 `autocorrelation`。至少要求记录内有两个周期的长度。返回候选 `period`、`method` 及 `significance`，后者包含从 199 次平稳 AR(1) 模拟估计的全搜索范围 `p_value`、`level`、`significant`、`lag1` 和 `seed`。无峰时两个结果字段为 `null`。 |
+
+- 先按选择切片，再对 `reduce_dims` 指定的维度做等权平均，最后沿时间去均值。需要一维的方法会要求显式归约剩余维度。默认 `missing: "error"`；`"linear"` 只填内部缺测，`"drop"` 仅用于 REDFIT。
+- 周期图、小波及周期识别校验等间隔采样。数值时间轴继承坐标单位，无单位时标为 `coordinate`。稳定的日历月或年按 `month` 或 `year` 计算，其他日期按经过的 `day` 计算。频率使用 `1/time_unit`，周期和 COI 使用 `time_unit`。结果回传 `sampling_interval`（不规则时为 `null`）和 `sample_count`。
+- 结果写入独立派生 DataNode，缓存键包含选择、方法参数、分析版本和相关库版本。REDFIT 限 1024 个样本，周期模拟限 16384 个样本，所有输出受 `max_result_values` 限制。
+
+算法参考见 [SciPy 周期图](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html)、[Schulz 与 Mudelsee 的 REDFIT](https://doi.org/10.1016/S0098-3004(01)00044-9) 和 [Torrence 与 Compo 的小波分析指南](https://paos.colorado.edu/research/wavelets/)。
+
 ## 前端环境准备
 
 需要 Node.js `^20.19.0` 或 `>=22.12.0`，使用 npm 与 `package-lock.json` 锁定依赖。在 `frontend/` 目录执行：

@@ -1,0 +1,99 @@
+import type { EChartsOption, HeatmapSeriesOption, LineSeriesOption, YAXisComponentOption } from 'echarts'
+
+import type { PowerSpectrumResponse, WaveletResponse } from '../../../api/types'
+import { chart as chartTokens, colors } from '../../../theme/tokens'
+import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from '../chartOptions'
+import { createColorScale } from '../map/colorScale'
+import { matrixRange } from '../variableData'
+
+export function timeUnit(unit: string) {
+  const labels: Record<string, string> = { day: '天', month: '月', year: '年', coordinate: '坐标单位' }
+  return Object.hasOwn(labels, unit) ? labels[unit] : unit
+}
+
+export function buildSpectrumOption(result: PowerSpectrumResponse, power: (number | null)[]): EChartsOption {
+  const option = buildLineOption({
+    xValues: result.freq, yValues: power, xName: `频率（1/${timeUnit(result.time_unit)}）`, seriesName: '功率谱密度',
+  })
+  if (!result.significance) return option
+  const threshold = result.significance
+  const series: LineSeriesOption = {
+    type: 'line', name: '红噪声显著性阈值',
+    data: result.freq.map((freq, index) => [freq, threshold[index]]),
+    showSymbol: false,
+    lineStyle: { type: 'dashed', width: 2, color: chartTokens.palette[1] },
+    itemStyle: { color: chartTokens.palette[1] },
+  }
+  return { ...option, series: [...option.series as LineSeriesOption[], series] }
+}
+
+function insideCone(result: WaveletResponse, column: number, row: number) {
+  return result.period[row] <= result.coi[column]
+}
+
+export function buildWaveletOption(result: WaveletResponse, significantOnly: boolean): EChartsOption | null {
+  const range = matrixRange(result.power)
+  if (!range || !result.period.length || !result.time.length) return null
+  const { period, time, significance, coi } = result
+  const values = significantOnly
+    ? result.power.map((row, y) => row.map((power, x) => significance[y][x] > 1 && insideCone(result, x, y) ? power : null))
+    : result.power
+  if (significantOnly && !values.some((row) => row.some((value) => value !== null))) return null
+  const scale = createColorScale(range, 'Viridis', 16)
+  const periodName = `周期（${timeUnit(result.time_unit)}）`
+  const base = buildMatrixFieldOption({
+    // 保留 CF 日历标签，不用浏览器公历解析。
+    xValues: time.map((value) => typeof value === 'string' ? value.replace(/T00:00:00(?:\.0+)?$/, '') : value),
+    yValues: period.map((value) => formatNumberValue(value, 4)),
+    values, xName: '时间', yName: periodName, title: '小波功率', scale,
+  })
+  const [heatmap] = base.series as HeatmapSeriesOption[]
+  // 小波尺度按几何级数排列。半个色块的边距对齐对数轴和热图的周期中心。
+  const halfStep = period.length > 1 ? Math.sqrt(period[1] / period[0]) : Math.sqrt(2)
+  const minPeriod = period[0] / halfStep
+  const maxPeriod = period[period.length - 1] * halfStep
+  const conePoints = coi.map((value, index) => [index, Math.max(minPeriod, Math.min(maxPeriod, value))])
+  return {
+    ...base,
+    grid: { left: 18, right: 95, top: 34, bottom: 62, containLabel: true },
+    yAxis: [
+      base.yAxis as YAXisComponentOption,
+      { type: 'log', show: false, min: minPeriod, max: maxPeriod },
+    ],
+    tooltip: {
+      trigger: 'item', renderMode: 'richText', confine: true,
+      formatter: (params: unknown) => {
+        if (typeof params !== 'object' || params === null || !('value' in params) || !Array.isArray(params.value)) return ''
+        const [x, y, power] = params.value as [number, number, number]
+        const timeLabel = time[x] ?? '—'
+        if ('seriesIndex' in params && params.seriesIndex === 1) {
+          return [`时间 ${timeLabel}`, `影响锥 ${formatNumberValue(coi[x])} ${timeUnit(result.time_unit)}`].join('\n')
+        }
+        return [
+          `时间 ${timeLabel}`, `${periodName} ${formatNumberValue(period[y])}`,
+          `小波功率 ${formatNumberValue(power)}`,
+          `显著性比值 ${formatNumberValue(significance[y]?.[x])}`,
+          insideCone(result, x, y) ? '影响锥内' : '影响锥外',
+        ].join('\n')
+      },
+    },
+    visualMap: {
+      type: 'continuous', seriesIndex: 0, dimension: 2, min: range.min, max: range.max,
+      inRange: { color: scale.colors }, calculable: false,
+      right: 8, top: 'middle', itemWidth: 12, itemHeight: 125,
+      text: [formatNumberValue(range.max), formatNumberValue(range.min)],
+      textStyle: { color: chartTokens.label, fontSize: 11 },
+    },
+    series: [
+      { ...heatmap, progressive: 4000, itemStyle: { borderWidth: 0 }, z: 2 },
+      {
+        type: 'line', name: '影响锥（COI）', yAxisIndex: 1, showSymbol: false, z: 4,
+        data: conePoints, lineStyle: { color: colors.textPrimary, width: 3 },
+      },
+      {
+        type: 'line', yAxisIndex: 1, showSymbol: false, silent: true, z: 5,
+        data: conePoints, lineStyle: { color: colors.background, type: 'dashed', width: 1.5 },
+      },
+    ],
+  }
+}

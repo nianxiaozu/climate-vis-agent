@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   getVariableData: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
+  getPowerSpectrum: vi.fn(),
+  getWavelet: vi.fn(),
+  getPeriod: vi.fn(),
   previewPreprocess: vi.fn(),
   savePreprocess: vi.fn(),
   uploadDataset: vi.fn(),
@@ -142,6 +145,9 @@ beforeEach(() => {
   mocks.getVariableData.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
+  mocks.getPowerSpectrum.mockReset()
+  mocks.getWavelet.mockReset()
+  mocks.getPeriod.mockReset()
   mocks.previewPreprocess.mockReset()
   mocks.savePreprocess.mockReset()
   mocks.uploadDataset.mockReset()
@@ -152,6 +158,133 @@ beforeEach(() => {
   chartMocks.chart.resize.mockClear()
   chartMocks.chart.dispose.mockClear()
   chartMocks.chart.clear.mockClear()
+})
+
+describe('time-series analysis workspace', () => {
+  const resultBase = {
+    variable: 'temperature', time_unit: 'year', sampling_interval: 1,
+    sample_count: 64, cache_hit: false, cache_key: 'analysis',
+  }
+
+  async function openAnalysis(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await openDataset(user, 'temperature')
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2001')
+    await user.click(screen.getByRole('button', { name: '时序分析功能菜单' }))
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name }))
+    expect(screen.getByRole('heading', { name, level: 1 })).toBeVisible()
+  }
+
+  const selection = {
+    variable: 'temperature',
+    dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+    time_range: [2000, 2001],
+  }
+  const run = () => screen.getByRole('button', { name: '运行分析' })
+
+  it('uses the existing selection for REDFIT and lets users inspect a pointwise spectrum', async () => {
+    const user = userEvent.setup()
+    mocks.getPowerSpectrum.mockResolvedValueOnce({
+      ...resultBase, method: 'redfit', freq: [0.1, 0.2], power: [4, 2], dims: ['freq'],
+      coordinates: { freq: [0.1, 0.2] }, significance: [3, 2], significance_level: 0.9,
+    }).mockResolvedValueOnce({
+      ...resultBase, method: 'periodogram', freq: [0.1, 0.2], power: [[[1, 2], [3, 4]], [[5, 6], [7, 8]]],
+      dims: ['latitude', 'longitude', 'freq'],
+      coordinates: { latitude: [10, 20], longitude: [100, 110], freq: [0.1, 0.2] },
+      significance: null, significance_level: null,
+    })
+
+    await openAnalysis(user, '功率谱')
+    expect(mocks.getPowerSpectrum).not.toHaveBeenCalled()
+    await user.selectOptions(screen.getByLabelText('功率谱方法'), 'redfit')
+    await user.selectOptions(screen.getByLabelText('置信水平'), '0.9')
+    await user.selectOptions(screen.getByLabelText('缺测处理'), 'drop')
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
+    expect(mocks.getPowerSpectrum).toHaveBeenNthCalledWith(1, DATASET_ID, {
+      selection: { ...selection, reduce_dims: ['latitude', 'longitude'] },
+      method: 'redfit', missing: 'drop', significance_level: 0.9,
+    }, expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ data: [[0.1, 4], [0.2, 2]] }), expect.objectContaining({ data: [[0.1, 3], [0.2, 2]] })],
+    }), expect.anything())
+
+    await user.selectOptions(screen.getByLabelText('功率谱方法'), 'periodogram')
+    expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('序列处理'), 'pointwise')
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
+    expect(mocks.getPowerSpectrum).toHaveBeenNthCalledWith(2, DATASET_ID, {
+      selection, method: 'periodogram', missing: 'error',
+    }, expect.any(AbortSignal))
+    await user.selectOptions(screen.getByLabelText('latitude'), '1')
+    await user.selectOptions(screen.getByLabelText('longitude'), '1')
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ data: [[0.1, 7], [0.2, 8]] })],
+    }), expect.anything())
+    expect(mocks.getPowerSpectrum).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders CF calendar wavelet data with a selectable significance mask and COI', async () => {
+    const user = userEvent.setup()
+    mocks.getWavelet.mockResolvedValue({
+      ...resultBase, time_unit: 'month', mother: 'morlet', significance_level: 0.95,
+      time: ['2000-01-30T00:00:00', '2000-02-30T00:00:00', '2000-03-30T00:00:00'],
+      period: [2, 4, 8], power: [[1, 2, 3], [4, 5, 6], [7, 8, 9]],
+      significance: [[2, 0.5, 2], [2, 2, 2], [2, 2, 2]], coi: [0, 5, 0], lag1: 0.2,
+    })
+    await openAnalysis(user, '小波分析')
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: '小波功率热力图与影响锥' })).toBeVisible()
+    expect(mocks.getWavelet).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, missing: 'error', significance_level: 0.95,
+    }, expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ data: ['2000-01-30', '2000-02-30', '2000-03-30'] }),
+      series: [expect.objectContaining({ type: 'heatmap', data: expect.arrayContaining([[1, 1, 5]]) }),
+        expect.objectContaining({ type: 'line', yAxisIndex: 1, data: expect.arrayContaining([[1, 5]]) }),
+        expect.objectContaining({ type: 'line', silent: true })],
+    }), expect.anything())
+    await user.click(screen.getByRole('checkbox', { name: /仅显示影响锥内显著区/ }))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ data: [[1, 1, 5]] }), expect.objectContaining({ type: 'line' }),
+        expect.objectContaining({ type: 'line', silent: true })],
+    }), expect.anything())
+    expect(mocks.getWavelet).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores obsolete period results and reports a candidate and its significance on retry', async () => {
+    const user = userEvent.setup()
+    let complete!: (value: unknown) => void
+    mocks.getPeriod.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
+      .mockRejectedValueOnce(new ApiError('采样间隔不规则。', { code: 'IRREGULAR_SAMPLING', status: 422 }))
+      .mockResolvedValueOnce({
+        ...resultBase, method: 'autocorrelation', period: 16,
+        significance: { model: 'ar1_monte_carlo', p_value: 0.015, significant: true, level: 0.95, simulations: 199, seed: 0, lag1: 0.3 },
+      })
+    await openAnalysis(user, '周期识别')
+    await user.selectOptions(screen.getByLabelText('周期识别方法'), 'autocorrelation')
+    await user.click(run())
+    const signal = mocks.getPeriod.mock.calls[0][2] as AbortSignal
+    await user.clear(screen.getByLabelText('时间范围结束'))
+    expect(signal.aborted).toBe(true)
+    expect(run()).toBeDisabled()
+    await act(async () => complete({ ...resultBase, period: 777 }))
+    expect(screen.queryByText('候选周期')).not.toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('时间范围结束'), '2002')
+    expect(mocks.getPeriod).toHaveBeenCalledTimes(1)
+    await user.click(run())
+    expect(await screen.findByText('IRREGULAR_SAMPLING')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '重试' }))
+    expect(await screen.findByText('16 年')).toBeVisible()
+    expect(screen.getByText('0.015')).toBeVisible()
+    expect(screen.getByText('显著', { exact: true })).toBeVisible()
+    expect(mocks.getPeriod).toHaveBeenNthCalledWith(3, DATASET_ID, {
+      selection: { ...selection, time_range: [2000, 2002], reduce_dims: ['latitude', 'longitude'] },
+      method: 'autocorrelation', missing: 'error', significance_level: 0.95,
+    }, expect.any(AbortSignal))
+  })
 })
 
 describe('preprocessing workspace', () => {

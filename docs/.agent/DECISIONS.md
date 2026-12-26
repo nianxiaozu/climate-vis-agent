@@ -37,6 +37,14 @@
 | D-031 | 已确认 | 空间统计 `compute_climatology`/`compute_regional_mean` 从 `processing/spatial.py` 迁入 `processing/preprocess/spatial_field.py`，删除 `spatial.py`，import 与 README 链接同步更新。 | 空间计算集中一处，为后续时序分析腾出清晰分层；无循环导入（`selection` 不依赖 `preprocess`）。 | 用户 2026-12-26 指令；本次 git diff（未提交） |
 | D-032 | 已确认 | `save` 派生文件名 `preprocess_{Path(source_filename).stem}.nc`（保留源文件名语义、去掉重复后缀）。 | 修复 `preprocess_{源}.nc` 当源已含 `.nc` 时产生 `.nc.nc` 的缺陷；文件名不再基于变量名。 | 用户 2026-12-26 选 B 方案；`preprocess_service.py`、`test_preprocess.py` |
 
+### D-033 — 首批时序分析使用独立 HTTP 契约
+
+用户确认分别提供 `power-spectrum`、`wavelet`、`period`，采用独立请求与响应模型和现有派生 DataNode 缓存。首批实现默认逐点周期图，其余方法要求一维序列。时间间隔由坐标推导，缺测策略显式指定。算法和参数属于本批实现取舍，待用户验收。验证见 E-010。
+
+### D-034 — 分离时序工具服务与公共执行流程
+
+用户确认三个工具采用独立服务、公共 runner 和单独的 REDFIT 子进程封装，并以现有 API、派生缓存键和计算结果作为兼容契约。服务入口供 HTTP 和未来的进程内 Agent 调用，HTTP 层负责错误状态码映射。验证见 E-011。
+
 ## 尚待确认的具体取舍
 
 - 本轮追加的 `variable-data` 纯切片不缓存/`reduce_dims` 缓存与降序无序坐标排序行为验收；原精简后的单变量计算接口/独立派生结果 DataNode 结构验收；`variable-data` 顶层动态坐标字段与 `coordinates/dims` 辅助字段是否符合前端预期；是否将 B2-01 的阶段增量正式验收。
