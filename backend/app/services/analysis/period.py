@@ -3,16 +3,15 @@
 import numpy as np
 import xarray as xr
 
-from app.processing.analysis.periodicity import dominant_period
+from app.processing.analysis.periodicity import PERIOD_METHODS, identify_periods
 from app.processing.analysis.series import Series
-from app.schemas.analysis import PeriodRequest, PeriodResponse, PeriodSignificance
+from app.schemas.analysis import PeriodPeak, PeriodRequest, PeriodResponse, PeriodSignificance
 from app.services.analysis.runner import AnalysisSpec, run_analysis
 from app.services.dataset_store import DatasetStore
 
 
 PERIOD = AnalysisSpec(
     tool="period",
-    estimate_result_values=lambda _data: 2,  # 周期与 p 值两个标量。
     max_samples=16_384,
 )
 
@@ -20,10 +19,10 @@ PERIOD = AnalysisSpec(
 def get_period(
     store: DatasetStore, dataset_id: str, request: PeriodRequest
 ) -> PeriodResponse:
-    """从谱峰或自相关峰识别主周期，并返回 AR(1) 检验结果。"""
+    """从目标范围内的谱峰和自相关峰识别显著周期。"""
 
     def calculate(series: Series) -> xr.Dataset:
-        return dominant_period(series, request.method, request.seed)
+        return identify_periods(series, request)
 
     with run_analysis(
         store,
@@ -48,7 +47,17 @@ def get_period(
             )
         return PeriodResponse(
             **run.metadata.model_dump(),
+            method=request.method,
+            period_range=result.attrs["period_range"],
+            significance_level=request.significance_level,
+            peaks={
+                method: [
+                    PeriodPeak(period=period, statistic=score, p_value=p_value)
+                    for period, score, p_value in result[f"{method}_peaks"].values.tolist()
+                ]
+                for method in PERIOD_METHODS
+                if f"{method}_peaks" in result
+            },
             period=period if significance else None,
             significance=significance,
-            method=request.method,
         )

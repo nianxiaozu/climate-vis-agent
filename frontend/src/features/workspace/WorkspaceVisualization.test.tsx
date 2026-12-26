@@ -182,7 +182,7 @@ describe('time-series analysis workspace', () => {
     dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
     time_range: [2000, 2001],
   }
-  const run = () => screen.getByRole('button', { name: '运行分析' })
+  const run = () => screen.getByRole('button', { name: /^(运行|执行)分析$/ })
 
   it('uses the existing selection for REDFIT and lets users inspect a pointwise spectrum', async () => {
     const user = userEvent.setup()
@@ -381,37 +381,47 @@ describe('time-series analysis workspace', () => {
     expect(screen.getByText('当前响应未提供全局显著性阈值。')).toBeVisible()
   })
 
-  it('ignores obsolete period results and reports a candidate and its significance on retry', async () => {
+  it('uses the target range for both period methods and ignores obsolete results', async () => {
     const user = userEvent.setup()
     let complete!: (value: unknown) => void
     mocks.getPeriod.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
       .mockRejectedValueOnce(new ApiError('采样间隔不规则。', { code: 'IRREGULAR_SAMPLING', status: 422 }))
       .mockResolvedValueOnce({
-        ...resultBase, method: 'autocorrelation', period: 16,
-        significance: { model: 'ar1_monte_carlo', p_value: 0.015, significant: true, level: 0.95, simulations: 199, seed: 0, lag1: 0.3 },
+        ...resultBase, method: 'both', period_range: [8.5, 40], significance_level: 0.95,
+        peaks: {
+          spectral_peak: [{ period: 16, statistic: 40, p_value: 0.015 }],
+          autocorrelation: [{ period: 17, statistic: 0.8, p_value: 0.025 }, { period: 34, statistic: 0.7, p_value: 0.04 }],
+        },
       })
     await openAnalysis(user, '周期识别')
-    await user.selectOptions(screen.getByLabelText('周期识别方法'), 'autocorrelation')
+    expect(screen.queryByLabelText('周期识别方法')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '执行分析' })).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('目标周期下限'), { target: { value: '8.5' } })
+    expect(run()).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('目标周期上限'), { target: { value: '40' } })
     await user.click(run())
     const signal = mocks.getPeriod.mock.calls[0][2] as AbortSignal
     await user.clear(screen.getByLabelText('时间范围结束'))
     expect(signal.aborted).toBe(true)
     expect(run()).toBeDisabled()
     await act(async () => complete({ ...resultBase, period: 777 }))
-    expect(screen.queryByText('候选周期')).not.toBeInTheDocument()
+    expect(screen.queryByRole('table', { name: '功率谱峰值' })).not.toBeInTheDocument()
 
     await user.type(screen.getByLabelText('时间范围结束'), '2002')
     expect(mocks.getPeriod).toHaveBeenCalledTimes(1)
     await user.click(run())
     expect(await screen.findByText('IRREGULAR_SAMPLING')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '重试' }))
-    expect(await screen.findByText('16 年')).toBeVisible()
+    const spectralPeaks = await screen.findByRole('table', { name: '功率谱峰值' })
+    const autocorrelationPeaks = screen.getByRole('table', { name: '自相关峰值' })
+    expect(within(spectralPeaks).getByRole('row', { name: '16 40 0.015' })).toBeVisible()
+    expect(within(autocorrelationPeaks).getByRole('row', { name: '17 0.8 0.025' })).toBeVisible()
+    expect(within(autocorrelationPeaks).getByRole('row', { name: '34 0.7 0.04' })).toBeVisible()
+    expect(screen.getByText('目标周期 8.5 – 40 年 · 置信水平 95%')).toBeVisible()
     expect(screen.getByText(/实际分析时间范围 2000\.125 – 2000\.875/)).toBeVisible()
-    expect(screen.getByText('0.015')).toBeVisible()
-    expect(screen.getByText('显著', { exact: true })).toBeVisible()
     expect(mocks.getPeriod).toHaveBeenNthCalledWith(3, DATASET_ID, {
       selection: { ...selection, time_range: [2000, 2002], reduce_dims: ['latitude', 'longitude'] },
-      method: 'autocorrelation', missing: 'error', significance_level: 0.95,
+      method: 'both', period_range: [8.5, 40], missing: 'error', significance_level: 0.95,
     }, expect.any(AbortSignal))
   })
 })

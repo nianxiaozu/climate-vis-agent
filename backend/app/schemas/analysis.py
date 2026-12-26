@@ -2,12 +2,21 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveFloat, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, PositiveFloat
 
 from app.schemas.datasets import RangeBound, VariableDataRequest
 
 ConfidenceLevel = Literal[0.9, 0.95, 0.99]
 PeriodMethod = Literal["spectral_peak", "autocorrelation"]
+
+
+def _ordered_period_range(value: tuple[float, float]) -> tuple[float, float]:
+    if value[0] >= value[1]:
+        raise ValueError("周期下限必须小于上限。")
+    return value
+
+
+PeriodRange = Annotated[tuple[PositiveFloat, PositiveFloat], AfterValidator(_ordered_period_range)]
 
 
 class AnalysisRequest(BaseModel):
@@ -26,14 +35,7 @@ class PowerSpectrumRequest(AnalysisRequest):
     hifac: PositiveFloat = 1.0
     n50: int = Field(default=1, strict=True, ge=1)
     iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = "rectangular"
-    period_range: tuple[PositiveFloat, PositiveFloat] | None = None
-
-    @field_validator("period_range")
-    @classmethod
-    def ordered_periods(cls, value):
-        if value is not None and value[0] >= value[1]:
-            raise ValueError("周期下限必须小于上限。")
-        return value
+    period_range: PeriodRange | None = None
 
 
 class RegularAnalysisRequest(AnalysisRequest):
@@ -58,7 +60,8 @@ class WaveletRequest(RegularAnalysisRequest):
 
 
 class PeriodRequest(RegularAnalysisRequest):
-    method: PeriodMethod = "spectral_peak"
+    method: PeriodMethod | Literal["both"] = "spectral_peak"
+    period_range: PeriodRange | None = None
     significance_level: ConfidenceLevel = 0.95 # type: ignore
     seed: Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)] = 0
 
@@ -117,9 +120,18 @@ class PeriodSignificance(BaseModel):
     lag1: float
 
 
-class PeriodResponse(AnalysisResponse):
-    """没有候选谱峰或正自相关峰时，period 和 significance 均为 null。"""
+class PeriodPeak(BaseModel):
+    period: float
+    statistic: float
+    p_value: float
 
+
+class PeriodResponse(AnalysisResponse):
+    """每种方法的显著峰；单方法调用还返回最强候选及其显著性。"""
+
+    method: PeriodMethod | Literal["both"]
+    period_range: tuple[float, float]
+    significance_level: ConfidenceLevel
+    peaks: dict[PeriodMethod, list[PeriodPeak]]
     period: float | None
     significance: PeriodSignificance | None
-    method: PeriodMethod

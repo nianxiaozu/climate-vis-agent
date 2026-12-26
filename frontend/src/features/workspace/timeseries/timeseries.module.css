@@ -29,7 +29,7 @@
   font-size: var(--font-size-base);
 }
 
-.source span, .hint, .field, .check, .legend, .metrics dt {
+.source span, .hint, .field, .check, .legend {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
@@ -126,22 +126,8 @@
   font-size: var(--font-size-base);
 }
 
-.metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3) var(--space-8);
-  margin: 0;
-  padding-block: var(--space-3);
-  border-top: 1px solid var(--color-border);
-}
-
-.metrics dd {
-  margin: var(--space-1) 0 0;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-lg);
-  font-variant-numeric: tabular-nums;
-}
-
-.metrics .significant {
-  color: var(--color-success);
+.periodTables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
 }

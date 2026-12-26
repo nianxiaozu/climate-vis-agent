@@ -139,8 +139,9 @@ export interface WaveletRequest extends AnalysisRequest {
 }
 
 export interface PeriodRequest extends AnalysisRequest {
-  method?: PeriodMethod
+  method?: PeriodMethod | 'both'
   missing?: RegularMissingPolicy
+  period_range?: [number, number] | null
   seed?: number
 }
 
@@ -180,9 +181,18 @@ export interface WaveletResponse extends TimeSeriesAnalysisResponse {
   global_signif?: number[]
 }
 
+export interface PeriodPeak {
+  period: number
+  statistic: number
+  p_value: number
+}
+
 export interface PeriodResponse extends TimeSeriesAnalysisResponse {
   period: number | null
-  method: PeriodMethod
+  method: PeriodMethod | 'both'
+  period_range: [number, number]
+  significance_level: ConfidenceLevel
+  peaks: Partial<Record<PeriodMethod, PeriodPeak[]>>
   significance: {
     model: 'ar1_monte_carlo'
     p_value: number

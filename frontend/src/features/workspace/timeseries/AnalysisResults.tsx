@@ -163,29 +163,45 @@ export function WaveletResult({ result, periodRange }: { result: WaveletResponse
   )
 }
 
+const periodTables = [
+  { method: 'spectral_peak', title: '功率谱峰值', statistic: '谱峰功率' },
+  { method: 'autocorrelation', title: '自相关峰值', statistic: '自相关系数' },
+] as const
+
 export function PeriodResult({ result }: { result: PeriodResponse }) {
-  const title = result.method === 'spectral_peak' ? '谱峰识别结果' : '自相关峰识别结果'
-  const significance = result.significance
+  const [min, max] = result.period_range
+  const unit = timeUnit(result.time_unit)
+  const confidence = Math.round(result.significance_level * 100)
   return (
     <div className={workspaceStyles.chartPanel}>
-      <AnalysisResultHeader title={title} result={result} />
-      {result.period === null ? <EmptyState compact title="未识别到候选周期" /> : (
-        <dl className={styles.metrics}>
-          <div><dt>候选周期</dt><dd>{formatNumberValue(result.period)} {timeUnit(result.time_unit)}</dd></div>
-          {significance && (
-            <>
-              <div><dt>p 值</dt><dd>{formatNumberValue(significance.p_value, 6)}</dd></div>
-              <div><dt>置信水平</dt><dd>{significance.level * 100}%</dd></div>
-              <div>
-                <dt>AR(1) 检验</dt>
-                <dd className={significance.significant ? styles.significant : undefined}>
-                  {significance.significant ? '显著' : '未达阈值'}
-                </dd>
-              </div>
-            </>
-          )}
-        </dl>
-      )}
+      <AnalysisResultHeader title="周期识别结果" result={result} />
+      <p className={styles.hint}>目标周期 {formatNumberValue(min, 6)} – {formatNumberValue(max, 6)} {unit} · 置信水平 {confidence}%</p>
+      <div className={styles.periodTables}>
+        {periodTables.map(({ method, title, statistic }) => {
+          const peaks = result.peaks[method] ?? []
+          return (
+            <div className={styles.peakTableWrap} key={method}>
+              <table className={styles.peakTable}>
+                <caption>{title}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">周期（{unit}）</th><th scope="col">{statistic}</th><th scope="col">p 值（AR(1)）</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {peaks.map((peak) => (
+                    <tr key={peak.period}>
+                      <th scope="row">{formatNumberValue(peak.period, 6)}</th>
+                      <td>{formatNumberValue(peak.statistic, 6)}</td><td>{formatNumberValue(peak.p_value, 6)}</td>
+                    </tr>
+                  ))}
+                  {!peaks.length && <tr><td colSpan={3}>目标范围内未识别到显著周期。</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

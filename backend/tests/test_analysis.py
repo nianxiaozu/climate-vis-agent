@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from scipy.signal import welch
 from scipy.stats import chi2
 
+from app.processing.analysis.periodicity import _separated_peaks
 from app.schemas.analysis import PeriodRequest
 from app.services.analysis import AnalysisError, get_period
 from app.services.dataset_store import DatasetStore
@@ -322,6 +323,40 @@ def test_autocorrelation_without_a_peak_returns_null(client, analysis_id):
     assert response.status_code == 200, response.text
     assert response.json()["period"] is None
     assert response.json()["significance"] is None
+
+
+def test_period_comparison_uses_the_target_range_and_keeps_multiple_significant_peaks(client, analysis_id):
+    options = {"method": "both", "period_range": [25.5, 70], "significance_level": 0.99}
+    response = post(client, analysis_id, "period", "signal", **options)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["method"] == "both"
+    assert body["period_range"] == [25.5, 70]
+    assert body["significance_level"] == 0.99
+    assert [peak["period"] for peak in body["peaks"]["spectral_peak"]] == [32]
+    assert [peak["period"] for peak in body["peaks"]["autocorrelation"]] == [32, 64]
+    for peaks in body["peaks"].values():
+        assert all(0 < peak["p_value"] <= 0.01 for peak in peaks)
+    assert post(client, analysis_id, "period", "signal", **options).json() == {**body, "cache_hit": True}
+
+    narrow = post(client, analysis_id, "period", "signal", method="both", period_range=[60, 64])
+    assert narrow.status_code == 200, narrow.text
+    assert narrow.json()["peaks"]["spectral_peak"] == []
+    assert [peak["period"] for peak in narrow.json()["peaks"]["autocorrelation"]] == [64]
+
+    empty = post(client, analysis_id, "period", "signal", method="both", period_range=[1, 2])
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["peaks"] == {"spectral_peak": [], "autocorrelation": []}
+    invalid = post(client, analysis_id, "period", "signal", method="both", period_range=[20, 10])
+    assert invalid.status_code == 422
+
+
+def test_period_peak_spacing_prioritizes_stronger_peaks_and_rejects_equal_spacing():
+    periods = np.array([20.5, 29.5, 30.5, 31, 60, 70, 81, 120])
+    scores = np.array([12, 9, 7, 6, 2, 4, 3, 13])
+    p_values = np.array([0.01, 0.05, 0.02, 0.02, 0.06, 0.01, 0.04, 0.1])
+    selected = _separated_peaks(periods, scores, p_values, 0.95, (20, 220))
+    assert periods[selected].tolist() == [20.5, 31, 70, 81]
 
 
 def test_direct_service_and_http_share_the_same_result_cache(

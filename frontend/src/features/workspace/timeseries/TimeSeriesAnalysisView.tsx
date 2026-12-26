@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 
 import { getPeriod, getPowerSpectrum, getWavelet } from '../../../api/client'
 import type {
-  ConfidenceLevel, PeriodMethod, PeriodRequest, PeriodResponse, PowerSpectrumRequest, PowerSpectrumResponse,
+  ConfidenceLevel, PeriodRequest, PeriodResponse, PowerSpectrumRequest, PowerSpectrumResponse,
   SpectrumMethod, SpectrumWindow, WaveletMother, WaveletRequest, WaveletResponse, WaveletSigtest,
 } from '../../../api/types'
 import { AppButton } from '../../../components/common/AppButton'
@@ -74,6 +74,15 @@ function NumberField({ label, value, onChange, placeholder, step = 'any' }: {
   )
 }
 
+function readPeriodRange(minText: string, maxText: string): { range: [number, number] | null; error: string | null } {
+  if (!minText && !maxText) return { range: null, error: null }
+  const min = Number(minText), max = Number(maxText)
+  if (!Number.isFinite(min) || !Number.isFinite(max) || !(0 < min && min < max)) {
+    return { range: null, error: '请同时填写正数周期下限和上限，且下限须小于上限。' }
+  }
+  return { range: [min, max], error: null }
+}
+
 const SPECTRUM_METHODS = [['periodogram', '周期图'], ['redfit', 'REDFIT']] as const
 const SPECTRUM_TESTS = [['chi2', '卡方检验'], ['mc', '蒙特卡洛检验']] as const
 const WINDOWS = [
@@ -86,7 +95,6 @@ const GLOBAL_SIGTESTS = [
   ['regular chi-square test', '常规卡方检验'],
   [DEFAULT_GLOBAL_SIGTEST, '时间平均检验'],
 ] as const
-const PERIOD_METHODS = [['spectral_peak', '谱峰'], ['autocorrelation', '自相关峰']] as const
 const MISSING_POLICIES = [['error', '遇到缺测时报错'], ['linear', '线性插值']] as const
 const REDFIT_MISSING_POLICIES = [...MISSING_POLICIES, ['drop', '丢弃缺测点']] as const
 const LEVELS = [[0.9, '90%'], [0.95, '95%'], [0.99, '99%']] as const
@@ -103,7 +111,8 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const [iwin, setIwin] = useState<SpectrumWindow>('rectangular')
   const [spectrumMin, setSpectrumMin] = useState('')
   const [spectrumMax, setSpectrumMax] = useState('')
-  const [periodMethod, setPeriodMethod] = useState<PeriodMethod>('spectral_peak')
+  const [targetPeriodMin, setTargetPeriodMin] = useState('')
+  const [targetPeriodMax, setTargetPeriodMax] = useState('')
   const [reduction, setReduction] = useState<'mean' | 'pointwise'>('mean')
   const [missing, setMissing] = useState<NonNullable<PowerSpectrumRequest['missing']>>('error')
   const [level, setLevel] = useState<ConfidenceLevel>(0.95)
@@ -133,16 +142,12 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
     }
     if (!Number.isFinite(Number(ofac)) || Number(ofac) < 1) return { error: '过采样因子必须大于或等于 1。' }
     if (!Number.isSafeInteger(Number(n50)) || Number(n50) < 1) return { error: '分段数量必须为正整数。' }
-    let range: [number, number] | null = null
-    if (spectrumMin || spectrumMax) {
-      const min = Number(spectrumMin), max = Number(spectrumMax)
-      if (!Number.isFinite(min) || !Number.isFinite(max) || !(0 < min && min < max)) {
-        return { error: '请同时填写正数周期下限和上限，且下限须小于上限。' }
-      }
-      range = [min, max]
-    }
+    const { range, error } = readPeriodRange(spectrumMin, spectrumMax)
+    if (error) return { error }
     return { options: { mctest: spectrumTest === 'mc', nsim: simulations, ofac: Number(ofac), n50: Number(n50), iwin, period_range: range } }
   }, [spectrumTest, nsim, ofac, n50, iwin, spectrumMin, spectrumMax, usesSimulations])
+
+  const targetPeriodRange = useMemo(() => readPeriodRange(targetPeriodMin, targetPeriodMax), [targetPeriodMin, targetPeriodMax])
 
   const waveletPeriodRange = useMemo<{ range: [number, number] | null; error: string | null }>(() => {
     const minText = waveletPeriodMin.trim()
@@ -189,9 +194,13 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           period_range: waveletPeriodRange.range,
         } }
       case 'period':
-        return { view, body: { selection: input, method: periodMethod, missing: regularMissing, significance_level: level } }
+        if (targetPeriodRange.error) return null
+        return { view, body: {
+          selection: input, method: 'both', period_range: targetPeriodRange.range,
+          missing: regularMissing, significance_level: level,
+        } }
     }
-  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, spectrumMethod, spectrumParams, periodMethod, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range])
+  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, spectrumMethod, spectrumParams, targetPeriodRange, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range])
   // 输入变化时立即使旧请求失效，包括切换回来后尚未重新提交的情况。
   const query = useAbortableQuery(datasetId, submission?.draft === draft ? submission : null, loadAnalysis)
 
@@ -199,6 +208,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
     return <EmptyState title={dataset ? '请先选择数据变量' : '请先选择数据集'} />
   }
   const timeRange = selection?.time_range
+  const runLabel = view === 'period' ? '执行分析' : '运行分析'
   const selectionError = !selection ? errors.join(' ')
     : !timeDim ? '请在侧边栏的「维度角色映射」中指定时间维度。'
     : !numeric ? '时序分析需要实数变量。' : null
@@ -222,9 +232,14 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
                 if (value !== 'redfit' && missing === 'drop') setMissing('error')
               }} />
           )}
-          {view === 'period' && <SelectField label="周期识别方法" value={periodMethod} options={PERIOD_METHODS} onChange={setPeriodMethod} />}
           {reductionSelectable && <SelectField label="序列处理" value={reduction} options={REDUCTIONS} onChange={setReduction} />}
           <SelectField label="缺测处理" value={missing} options={redfit ? REDFIT_MISSING_POLICIES : MISSING_POLICIES} onChange={setMissing} />
+          {view === 'period' && (
+            <>
+              <NumberField label="目标周期下限" value={targetPeriodMin} onChange={setTargetPeriodMin} placeholder="自动" />
+              <NumberField label="目标周期上限" value={targetPeriodMax} onChange={setTargetPeriodMax} placeholder="自动" />
+            </>
+          )}
           {view === 'power-spectrum' && (
             <>
               <SelectField label="显著性检验" value={spectrumTest} options={SPECTRUM_TESTS} onChange={setSpectrumTest} />
@@ -249,14 +264,15 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           {view !== 'power-spectrum' && (
             <SelectField label="置信水平" value={level} options={LEVELS} onChange={setLevel} />
           )}
-          <AppButton variant="primary" htmlType="submit" aria-label="运行分析" disabled={!draft || query.loading} loading={query.loading} size="small">
-            运行分析
+          <AppButton variant="primary" htmlType="submit" aria-label={runLabel} disabled={!draft || query.loading} loading={query.loading} size="small">
+            {runLabel}
           </AppButton>
         </div>
         {averaging && otherDims.length > 0 && <p className={styles.hint}>等权平均维度 {otherDims.join('、')}</p>}
       </form>
       {selectionError && <RequestError message={selectionError} />}
       {view === 'power-spectrum' && spectrumParams.error && <RequestError message={spectrumParams.error} />}
+      {view === 'period' && targetPeriodRange.error && <RequestError message={targetPeriodRange.error} />}
       {view === 'wavelet' && waveletParamError && <RequestError message={waveletParamError} />}
       {query.loading && <RequestLoading label="正在运行时序分析…" />}
       {query.error && <RequestError {...query.error} onRetry={query.reload} />}

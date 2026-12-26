@@ -321,7 +321,8 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
     "spatial_range": {"lat": [10, 20], "lon": [100, 120]},
     "reduce_dims": ["latitude", "longitude"]
   },
-  "method": "spectral_peak",
+  "method": "both",
+  "period_range": [8, 64],
   "significance_level": 0.95
 }
 ```
@@ -331,7 +332,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 | `power-spectrum` | `method: "periodogram"`（默认）计算单边功率谱密度，省略零频率。未归约的维度逐点计算，`power` 的末轴对应 `freq`，其余轴见 `dims` 和 `coordinates`。全缺测或常数格点返回 `null` 功率，全部序列均不可用时返回 422。 |
 | `power-spectrum` | `method: "redfit"` 支持不规则的一维序列，返回偏差修正功率。两种功率谱方法均返回 `thresholds["90"]`、`thresholds["95"]`、`thresholds["99"]`，各自与 `power` 形状相同。旧客户端仍可读取 REDFIT 的 `significance`，其水平由 `significance_level` 指定（默认 0.95）。 |
 | `wavelet` | 一维 Morlet 小波。返回 `time`、`period`、`power[period][time]`、`significance[period][time]` 和 `coi[time]`。显著性矩阵为功率与局部 AR(1) 阈值的比值。比值大于 1 且周期未超过对应的 COI 时，可标记为影响锥内的显著点。阈值水平可选 0.90、0.95（默认）、0.99。 |
-| `period` | 一维 `spectral_peak`（默认）或 `autocorrelation`。至少要求记录内有两个周期的长度。返回候选 `period`、`method` 及 `significance`，后者包含从 199 次平稳 AR(1) 模拟估计的全搜索范围 `p_value`、`level`、`significant`、`lag1` 和 `seed`。无峰时两个结果字段为 `null`。 |
+| `period` | `method: "both"` 在同一条一维序列上执行功率谱峰值和正自相关峰值识别。`period_range` 指定目标周期下限和上限，省略时使用两倍采样间隔至半个记录长度。`peaks` 按方法返回显著周期、峰值统计量和经目标范围校正的 AR(1) 蒙特卡洛 `p_value`。同一方法中任意两个保留峰的间隔严格大于目标范围宽度的 1/20。单独指定 `spectral_peak`（默认）或 `autocorrelation` 时，仍返回最强候选 `period` 和 `significance`。 |
 
 - 功率谱默认使用 AR(1) 红噪声卡方检验。`mctest: true` 使用蒙特卡洛逐频率阈值，`nsim` 默认为 1000。REDFIT 在卡方模式下也使用 `nsim` 次模拟估计谱偏差。
 - 两种功率谱都支持频率过采样因子 `ofac`（默认 1）、50% 重叠分段数 `n50`（默认 1）和窗函数 `iwin`（`rectangular` 默认，另有 `welch`、`hanning`、`triangular`、`blackmanharris`）。周期图对各窗的单边功率谱密度取平均。
