@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveFloat, field_validator
 
 from app.schemas.datasets import VariableDataRequest
 
@@ -20,6 +20,20 @@ class PowerSpectrumRequest(AnalysisRequest):
     method: Literal["periodogram", "redfit"] = "periodogram"
     missing: Literal["error", "linear", "drop"] = "error"
     significance_level: ConfidenceLevel = 0.95 # type: ignore
+    mctest: bool = False
+    nsim: int = Field(default=1000, strict=True, ge=1)
+    ofac: float = Field(default=1.0, ge=1)
+    hifac: PositiveFloat = 1.0
+    n50: int = Field(default=1, strict=True, ge=1)
+    iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = "rectangular"
+    period_range: tuple[PositiveFloat, PositiveFloat] | None = None
+
+    @field_validator("period_range")
+    @classmethod
+    def ordered_periods(cls, value):
+        if value is not None and value[0] >= value[1]:
+            raise ValueError("周期下限必须小于上限。")
+        return value
 
 
 class RegularAnalysisRequest(AnalysisRequest):
@@ -61,13 +75,16 @@ class AnalysisResponse(BaseModel):
 
 
 class PowerSpectrumResponse(AnalysisResponse):
-    """power 的末轴为频率；REDFIT 的 significance 为同频率的功率阈值。"""
+    """thresholds 含 90、95、99 三组逐频率阈值，形状与 power 相同。"""
 
     method: Literal["periodogram", "redfit"]
     freq: list[float]
     power: JsonValue
     dims: list[str]
     coordinates: dict[str, list[JsonValue]]
+    thresholds: dict[str, JsonValue]
+    mctest: bool
+    hifac: float
     significance: list[float] | None = None
     significance_level: ConfidenceLevel | None = None # type: ignore
 

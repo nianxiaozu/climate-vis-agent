@@ -329,10 +329,13 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 | `tool` | 方法及主要返回字段 |
 |---|---|
 | `power-spectrum` | `method: "periodogram"`（默认）计算单边功率谱密度，省略零频率。未归约的维度逐点计算，`power` 的末轴对应 `freq`，其余轴见 `dims` 和 `coordinates`。全缺测或常数格点返回 `null` 功率，全部序列均不可用时返回 422。 |
-| `power-spectrum` | `method: "redfit"` 支持不规则的一维序列，返回偏差修正功率和同频率的 AR(1) 卡方阈值 `significance`。阈值可选 0.90、0.95（默认）、0.99。 |
+| `power-spectrum` | `method: "redfit"` 支持不规则的一维序列，返回偏差修正功率。两种功率谱方法均返回 `thresholds["90"]`、`thresholds["95"]`、`thresholds["99"]`，各自与 `power` 形状相同。旧客户端仍可读取 REDFIT 的 `significance`，其水平由 `significance_level` 指定（默认 0.95）。 |
 | `wavelet` | 一维 Morlet 小波。返回 `time`、`period`、`power[period][time]`、`significance[period][time]` 和 `coi[time]`。显著性矩阵为功率与局部 AR(1) 阈值的比值。比值大于 1 且周期未超过对应的 COI 时，可标记为影响锥内的显著点。阈值水平可选 0.90、0.95（默认）、0.99。 |
 | `period` | 一维 `spectral_peak`（默认）或 `autocorrelation`。至少要求记录内有两个周期的长度。返回候选 `period`、`method` 及 `significance`，后者包含从 199 次平稳 AR(1) 模拟估计的全搜索范围 `p_value`、`level`、`significant`、`lag1` 和 `seed`。无峰时两个结果字段为 `null`。 |
 
+- 功率谱默认使用 AR(1) 红噪声卡方检验。`mctest: true` 使用蒙特卡洛逐频率阈值，`nsim` 默认为 1000。REDFIT 在卡方模式下也使用 `nsim` 次模拟估计谱偏差。
+- 两种功率谱都支持频率过采样因子 `ofac`（默认 1）、50% 重叠分段数 `n50`（默认 1）和窗函数 `iwin`（`rectangular` 默认，另有 `welch`、`hanning`、`triangular`、`blackmanharris`）。周期图对各窗的单边功率谱密度取平均。
+- 可传入 `period_range: [最短周期, 最长周期]`，两个界限均以 `time_unit` 计，可含小数。后端用 `2 × 采样间隔 / 最短周期` 计算 `hifac`，REDFIT 使用有效样本的平均间隔。周期图最高到奈奎斯特频率。省略周期范围时可直接指定 `hifac`（默认 1）。响应包含实际使用的 `hifac` 和 `mctest`。
 - 先按选择切片，再对 `reduce_dims` 指定的维度做等权平均，最后沿时间去均值。需要一维的方法会要求显式归约剩余维度。默认 `missing: "error"`；`"linear"` 只填内部缺测，`"drop"` 仅用于 REDFIT。
 - 周期图、小波及周期识别校验等间隔采样。数值时间轴继承坐标单位，无单位时标为 `coordinate`。稳定的日历月或年按 `month` 或 `year` 计算，其他日期按经过的 `day` 计算。频率使用 `1/time_unit`，周期和 COI 使用 `time_unit`。结果回传 `sampling_interval`（不规则时为 `null`）和 `sample_count`。
 - 结果写入独立派生 DataNode，缓存键包含选择、方法参数、分析版本和相关库版本。REDFIT 限 1024 个样本，周期模拟限 16384 个样本，所有输出受 `max_result_values` 限制。

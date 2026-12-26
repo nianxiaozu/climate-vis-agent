@@ -107,6 +107,7 @@ export interface RegionalMeanResponse {
 export type ConfidenceLevel = 0.9 | 0.95 | 0.99
 export type RegularMissingPolicy = 'error' | 'linear'
 export type SpectrumMethod = 'periodogram' | 'redfit'
+export type SpectrumWindow = 'rectangular' | 'welch' | 'hanning' | 'triangular' | 'blackmanharris'
 export type PeriodMethod = 'spectral_peak' | 'autocorrelation'
 export type WaveletMother = 'morlet' | 'paul' | 'dog'
 export type WaveletSigtest = 'regular chi-square test' | 'time-average test' | 'scale-average test'
@@ -119,6 +120,13 @@ interface AnalysisRequest {
 export interface PowerSpectrumRequest extends AnalysisRequest {
   method?: SpectrumMethod
   missing?: RegularMissingPolicy | 'drop'
+  mctest?: boolean
+  nsim?: number
+  ofac?: number
+  hifac?: number
+  n50?: number
+  iwin?: SpectrumWindow
+  period_range?: [number, number] | null
 }
 
 export interface WaveletRequest extends AnalysisRequest {
@@ -151,6 +159,9 @@ export interface PowerSpectrumResponse extends TimeSeriesAnalysisResponse {
   power: JsonValue
   dims: string[]
   coordinates: Record<string, JsonValue[]>
+  thresholds: Record<'90' | '95' | '99', JsonValue>
+  mctest: boolean
+  hifac: number
   significance: number[] | null
   significance_level: ConfidenceLevel | null
 }

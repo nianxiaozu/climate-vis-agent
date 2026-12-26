@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 import xarray as xr
 from fastapi.testclient import TestClient
+from scipy.signal import welch
+from scipy.stats import chi2
 
 from app.schemas.analysis import PeriodRequest
 from app.services.analysis import AnalysisError, get_period
@@ -89,6 +91,22 @@ def test_periodogram_uses_time_units_and_reuses_cache(client, analysis_id, store
     assert body["time_unit"] == "year"
     assert body["sampling_interval"] == 2
     assert body["significance"] is None
+    assert body["mctest"] is False
+    freq = np.array(body["freq"])
+    values = np.sin(2 * np.pi * np.arange(256) / 16)
+    rho = np.dot(values[1:], values[:-1]) / np.dot(values, values)
+    background = (
+        4
+        * values.var()
+        * (1 - rho**2)
+        / (1 + rho**2 - 2 * rho * np.cos(4 * np.pi * freq))
+    )
+    for level in (90, 95, 99):
+        curve = body["thresholds"][str(level)]
+        assert curve[:-1] == pytest.approx(
+            background[:-1] * chi2.ppf(level / 100, 2) / 2
+        )
+        assert curve[-1] == pytest.approx(background[-1] / 2 * chi2.ppf(level / 100, 1))
     assert not body["cache_hit"]
     repeated = post(client, analysis_id, "power-spectrum", "signal").json()
     assert repeated == {**body, "cache_hit": True}
@@ -107,6 +125,10 @@ def test_pointwise_spectrum_and_explicit_reduction(client, analysis_id):
     assert np.array(body["power"][0][1]) == pytest.approx(
         4 * np.array(body["power"][0][0])
     )
+    for curve in body["thresholds"].values():
+        assert np.shape(curve) == np.shape(body["power"])
+        assert curve[1] == body["power"][1]
+        assert curve[0][1] == pytest.approx(4 * np.array(curve[0][0]))
 
     rejected = post(client, analysis_id, "period", "field")
     assert rejected.json()["error"]["code"] == "ANALYSIS_REQUIRES_1D"
@@ -130,12 +152,89 @@ def test_redfit_returns_threshold_for_an_uneven_axis(client, analysis_id):
     peak = np.argmax(body["power"])
     assert 1 / body["freq"][peak] == pytest.approx(32, rel=0.05)
     assert len(body["freq"]) == len(body["significance"])
+    assert body["thresholds"]["95"] == body["significance"]
+    assert set(body["thresholds"]) == {"90", "95", "99"}
     assert body["power"][peak] > body["significance"][peak]
     assert body["time_unit"] == "yr BP"
     assert body["sampling_interval"] is None
     assert post(
         client, analysis_id, "power-spectrum", "irregular", "age", method="redfit"
     ).json()["cache_hit"]
+
+
+def test_redfit_mc_with_configured_grid(client, analysis_id):
+    options = dict(
+        method="redfit",
+        period_range=[8.5, 50],
+        n50=3,
+        iwin="hanning",
+        ofac=2,
+        mctest=True,
+        nsim=199,
+    )
+    response = post(
+        client, analysis_id, "power-spectrum", "irregular", "age", **options
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    time = 2000 + 2 * np.arange(128)
+    offsets = time + 0.3 * np.sin(time)
+    assert body["hifac"] == pytest.approx(2 * np.diff(offsets).mean() / 8.5)
+    freq = np.array(body["freq"])
+    assert np.all((1 / 50 <= freq) & (freq <= 1 / 8.5 + 1e-7))
+    assert 1 / freq[np.argmax(body["power"])] == pytest.approx(32, rel=0.12)
+    curves = np.array([body["thresholds"][str(level)] for level in (90, 95, 99)])
+    assert curves.shape == (3, freq.size)
+    assert np.all(np.diff(curves, axis=0) > 0)
+    assert body["mctest"] and body["significance"] == body["thresholds"]["95"]
+
+
+def test_periodogram_mc_uses_window_segments_and_period_range(client, analysis_id):
+    options = dict(period_range=[8.5, 64], ofac=2, n50=3, iwin="hanning", nsim=199)
+    response = post(
+        client, analysis_id, "power-spectrum", "field", **options, mctest=True
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["mctest"] and body["hifac"] == pytest.approx(4 / 8.5)
+    values = np.sin(2 * np.pi * np.arange(256) / 16)
+    freq, power = welch(
+        values, fs=0.5, window="hann", nperseg=128, noverlap=64, nfft=256, detrend=False
+    )
+    keep = (freq >= 1 / 64) & (freq <= 1 / 8.5)
+    assert body["freq"] == pytest.approx(freq[keep])
+    assert body["power"][0][0] == pytest.approx(power[keep])
+    curves = body["thresholds"]
+    assert np.all(
+        np.diff([curves[str(level)][0][0] for level in (90, 95, 99)], axis=0) > 0
+    )
+    for curve in curves.values():
+        assert curve[0][1] == pytest.approx(4 * np.array(curve[0][0]))
+        assert curve[1] == body["power"][1]
+    chi = post(
+        client, analysis_id, "power-spectrum", "field", **options, mctest=False
+    ).json()
+    assert chi["cache_key"] != body["cache_key"] and chi["power"] == body["power"]
+    assert chi["thresholds"] != curves
+    options["nsim"] = 400
+    more = post(client, analysis_id, "power-spectrum", "field", **options, mctest=True).json()
+    assert more["power"] == body["power"] and more["thresholds"] != curves
+
+
+def test_spectrum_parameter_limits(client, analysis_id):
+    for options in (
+        {"period_range": [10, 2]},
+        {"ofac": 0},
+        {"nsim": 0},
+        {"iwin": "other"},
+        {"n50": 1000},
+        {"hifac": 0},
+        {"period_range": [0.25, 0.5]},
+    ):
+        response = post(client, analysis_id, "power-spectrum", "signal", **options)
+        assert response.status_code == 422, (options, response.text)
+    limited = post(client, analysis_id, "power-spectrum", "signal", hifac=0.5)
+    assert max(limited.json()["freq"]) == pytest.approx(0.125)
 
 
 def test_wavelet_preserves_cf_dates_coi_and_scale_order(client, analysis_id):

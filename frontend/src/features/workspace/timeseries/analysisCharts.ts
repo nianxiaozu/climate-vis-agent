@@ -1,34 +1,49 @@
-import type { EChartsOption, HeatmapSeriesOption, LineSeriesOption, YAXisComponentOption } from 'echarts'
+import type { EChartsOption, HeatmapSeriesOption, LineSeriesOption, XAxisComponentOption, YAXisComponentOption } from 'echarts'
 
-import type { PowerSpectrumResponse, WaveletResponse } from '../../../api/types'
+import type { WaveletResponse } from '../../../api/types'
 import { chart as chartTokens, colors } from '../../../theme/tokens'
 import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from '../chartOptions'
 import { createColorScale } from '../map/colorScale'
 import { matrixRange } from '../variableData'
+import type { SpectrumData } from './spectrumData'
 
 export function timeUnit(unit: string) {
   const labels: Record<string, string> = { day: '天', month: '月', year: '年', coordinate: '坐标单位' }
   return Object.hasOwn(labels, unit) ? labels[unit] : unit
 }
 
-function withSignificanceThreshold(option: EChartsOption, xValues: number[], threshold: number[], name: string): EChartsOption {
-  const series: LineSeriesOption = {
+function thresholdLine(xValues: number[], threshold: (number | null)[], name: string, color: string): LineSeriesOption {
+  return {
     type: 'line', name,
     data: xValues.map((value, index) => [value, threshold[index]]),
-    showSymbol: false,
-    lineStyle: { type: 'dashed', width: 2, color: chartTokens.palette[1] },
-    itemStyle: { color: chartTokens.palette[1] },
+    showSymbol: xValues.length === 1,
+    lineStyle: { type: 'dashed', width: 2, color },
+    itemStyle: { color },
   }
-  return { ...option, series: [...option.series as LineSeriesOption[], series] }
 }
 
-export function buildSpectrumOption(result: PowerSpectrumResponse, power: (number | null)[]): EChartsOption {
+export function buildSpectrumOption(data: SpectrumData, unit: string, scale: 'value' | 'log'): EChartsOption {
   const option = buildLineOption({
-    xValues: result.freq, yValues: power, xName: `频率（1/${timeUnit(result.time_unit)}）`, seriesName: '功率谱密度',
+    xValues: data.periods, yValues: data.power, xName: `周期（${timeUnit(unit)}）`, seriesName: '功率谱密度',
   })
-  return result.significance
-    ? withSignificanceThreshold(option, result.freq, result.significance, '红噪声显著性阈值')
-    : option
+  const [powerLine] = option.series as LineSeriesOption[]
+  const [min, max] = data.range
+  const xAxis = option.xAxis as XAxisComponentOption
+  return {
+    ...option,
+    xAxis: { ...xAxis, type: scale, ...(min < max && { min, max }),
+      axisLabel: { ...xAxis.axisLabel, hideOverlap: true, formatter: (value: number) => formatNumberValue(value, 6) },
+    } as XAxisComponentOption,
+    series: [
+      { ...powerLine, markPoint: {
+        symbol: 'circle', symbolSize: 19,
+        itemStyle: { color: colors.primaryHover, borderColor: colors.background, borderWidth: 1 },
+        label: { show: true, position: 'inside', formatter: '{b}', color: colors.background, fontSize: 11 },
+        data: data.peaks.map((peak, index) => ({ name: String(index + 1), coord: [peak.period, peak.power] })),
+      } },
+      ...data.thresholds.map(({ level, color, values }) => thresholdLine(data.periods, values, `${level}% 显著性阈值`, color)),
+    ],
+  }
 }
 
 export function buildGlobalWaveletOption(result: WaveletResponse) {
@@ -44,7 +59,7 @@ export function buildGlobalWaveletOption(result: WaveletResponse) {
   })
   const threshold = global_signif?.length === period.length ? global_signif : undefined
   return {
-    option: threshold ? withSignificanceThreshold(option, period, threshold, '全局显著性阈值') : option,
+    option: threshold ? { ...option, series: [...option.series as LineSeriesOption[], thresholdLine(period, threshold, '全局显著性阈值', chartTokens.palette[1])] } : option,
     hasThreshold: !!threshold,
   }
 }

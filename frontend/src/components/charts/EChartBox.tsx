@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { LineChart, HeatmapChart } from 'echarts/charts'
 import {
   GridComponent,
+  MarkPointComponent,
   TooltipComponent,
   VisualMapComponent,
 } from 'echarts/components'
@@ -16,6 +17,7 @@ echarts.use([
   LineChart,
   HeatmapChart,
   GridComponent,
+  MarkPointComponent,
   TooltipComponent,
   VisualMapComponent,
   CanvasRenderer,

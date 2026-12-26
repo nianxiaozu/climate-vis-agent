@@ -45,6 +45,7 @@ vi.mock('echarts/charts', () => ({
 }))
 vi.mock('echarts/components', () => ({
   GridComponent: {},
+  MarkPointComponent: {},
   TitleComponent: {},
   TooltipComponent: {},
   VisualMapComponent: {},
@@ -185,43 +186,82 @@ describe('time-series analysis workspace', () => {
   it('uses the existing selection for REDFIT and lets users inspect a pointwise spectrum', async () => {
     const user = userEvent.setup()
     mocks.getPowerSpectrum.mockResolvedValueOnce({
-      ...resultBase, method: 'redfit', freq: [0.1, 0.2], power: [4, 2], dims: ['freq'],
-      coordinates: { freq: [0.1, 0.2] }, significance: [3, 2], significance_level: 0.9,
+      ...resultBase, method: 'redfit', freq: [1/16, 1/10, 1/8, 1/6, 1/5], power: [1, 20, 1, 7, 2], dims: ['freq'],
+      coordinates: {}, mctest: true, thresholds: { '90': [4, 3, 2, 7, 1], '95': [5, 4, 3, 8, 2], '99': [6, 5, 4, 9, 3] },
     }).mockResolvedValueOnce({
-      ...resultBase, method: 'periodogram', freq: [0.1, 0.2], power: [[[1, 2], [3, 4]], [[5, 6], [7, 8]]],
+      ...resultBase, method: 'periodogram', freq: [0.0625, 0.1, 0.2], power: [[[1, 2, 3], [3, 4, 1]], [[5, 6, 1], [7, 18, 8]]],
       dims: ['latitude', 'longitude', 'freq'],
-      coordinates: { latitude: [10, 20], longitude: [100, 110], freq: [0.1, 0.2] },
+      coordinates: { latitude: [10, 20], longitude: [100, 110], freq: [0.0625, 0.1, 0.2] },
       significance: null, significance_level: null,
+      mctest: false, thresholds: {
+        '90': [[[1, 2, 3], [2, 3, 4]], [[3, 4, 5], [4, 5, 6]]],
+        '95': [[[2, 3, 4], [3, 4, 5]], [[4, 5, 6], [5, 6, 7]]],
+        '99': [[[3, 4, 5], [4, 5, 6]], [[5, 6, 7], [6, 7, 8]]],
+      },
     })
 
     await openAnalysis(user, '功率谱')
     expect(mocks.getPowerSpectrum).not.toHaveBeenCalled()
     await user.selectOptions(screen.getByLabelText('功率谱方法'), 'redfit')
-    await user.selectOptions(screen.getByLabelText('置信水平'), '0.9')
+    await user.selectOptions(screen.getByLabelText('显著性检验'), 'mc')
+    fireEvent.change(screen.getByLabelText('模拟次数 nsim'), { target: { value: '250' } })
+    fireEvent.change(screen.getByLabelText('周期下限'), { target: { value: '4.5' } })
+    expect(run()).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('周期上限'), { target: { value: '20' } })
+    fireEvent.change(screen.getByLabelText('频率过采样因子 ofac'), { target: { value: '2' } })
+    fireEvent.change(screen.getByLabelText('50% 重叠分段数 n50'), { target: { value: '3' } })
+    await user.selectOptions(screen.getByLabelText('窗函数 iwin'), 'hanning')
     await user.selectOptions(screen.getByLabelText('缺测处理'), 'drop')
     await user.click(run())
     expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
     expect(mocks.getPowerSpectrum).toHaveBeenNthCalledWith(1, DATASET_ID, {
       selection: { ...selection, reduce_dims: ['latitude', 'longitude'] },
-      method: 'redfit', missing: 'drop', significance_level: 0.9,
+      method: 'redfit', missing: 'drop', mctest: true, nsim: 250,
+      period_range: [4.5, 20], ofac: 2, n50: 3, iwin: 'hanning',
     }, expect.any(AbortSignal))
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
-      series: [expect.objectContaining({ data: [[0.1, 4], [0.2, 2]] }), expect.objectContaining({ data: [[0.1, 3], [0.2, 2]] })],
+      xAxis: expect.objectContaining({ type: 'value', name: '周期（年）', min: 4.5, max: 20 }),
+      series: [
+        expect.objectContaining({ data: [[5, 2], [6, 7], [8, 1], [10, 20], [16, 1]], markPoint: expect.objectContaining({
+          data: [{ name: '1', coord: [6, 7] }, { name: '2', coord: [10, 20] }],
+        }) }),
+        expect.objectContaining({ name: '90% 显著性阈值', data: [[5, 1], [6, 7], [8, 2], [10, 3], [16, 4]], itemStyle: { color: '#ef8989' } }),
+        expect.objectContaining({ name: '95% 显著性阈值', data: [[5, 2], [6, 8], [8, 3], [10, 4], [16, 5]], itemStyle: { color: '#dc4444' } }),
+        expect.objectContaining({ name: '99% 显著性阈值', data: [[5, 3], [6, 9], [8, 4], [10, 5], [16, 6]], itemStyle: { color: '#991b1b' } }),
+      ],
     }), expect.anything())
+    const table = screen.getByRole('table', { name: '显著性峰值' })
+    expect(within(table).getByRole('row', { name: '1 6 7 90% 7' })).toBeVisible()
+    expect(within(table).getByRole('row', { name: '2 10 20 99% 5' })).toBeVisible()
+    const linearSeries = chartMocks.chart.setOption.mock.lastCall?.[0].series
+    await user.selectOptions(screen.getByLabelText('横坐标刻度'), 'log')
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ type: 'log', name: '周期（年）' }), series: linearSeries,
+    }), expect.anything())
+    expect(mocks.getPowerSpectrum).toHaveBeenCalledTimes(1)
 
     await user.selectOptions(screen.getByLabelText('功率谱方法'), 'periodogram')
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('序列处理'), 'pointwise')
+    await user.selectOptions(screen.getByLabelText('显著性检验'), 'chi2')
     await user.click(run())
     expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
     expect(mocks.getPowerSpectrum).toHaveBeenNthCalledWith(2, DATASET_ID, {
-      selection, method: 'periodogram', missing: 'error',
+      selection, method: 'periodogram', missing: 'error', mctest: false, nsim: 1000,
+      period_range: [4.5, 20], ofac: 2, n50: 3, iwin: 'hanning',
     }, expect.any(AbortSignal))
+    expect(screen.getByText('所选周期范围内未检出达到 90% 阈值的局部峰。')).toBeVisible()
     await user.selectOptions(screen.getByLabelText('latitude'), '1')
     await user.selectOptions(screen.getByLabelText('longitude'), '1')
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
-      series: [expect.objectContaining({ data: [[0.1, 7], [0.2, 8]] })],
+      series: [
+        expect.objectContaining({ data: [[5, 8], [10, 18], [16, 7]], markPoint: expect.objectContaining({ data: [{ name: '1', coord: [10, 18] }] }) }),
+        expect.objectContaining({ data: [[5, 6], [10, 5], [16, 4]] }),
+        expect.objectContaining({ data: [[5, 7], [10, 6], [16, 5]] }),
+        expect.objectContaining({ data: [[5, 8], [10, 7], [16, 6]] }),
+      ],
     }), expect.anything())
+    expect(screen.getByRole('row', { name: '1 10 18 99% 7' })).toBeVisible()
     expect(mocks.getPowerSpectrum).toHaveBeenCalledTimes(2)
   })
 

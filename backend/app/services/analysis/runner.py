@@ -31,7 +31,7 @@ EASYCLIMATE_LIBRARIES = ("scipy", "easyclimate", "easyclimate-backend")
 @dataclass(frozen=True, kw_only=True)
 class AnalysisSpec:
     tool: str
-    estimate_result_values: Callable[[xr.DataArray], int]
+    estimate_result_values: Callable[[xr.DataArray], int] | None = None
     requires_1d: bool = True
     requires_regular_sampling: bool = True
     min_samples: int = MIN_SAMPLES
@@ -109,11 +109,12 @@ def run_analysis(
                     "INSUFFICIENT_SAMPLES",
                     f"分析至少需要 {spec.min_samples} 个时间样本。",
                 )
-            _check_size(
-                spec.estimate_result_values(data),
-                output_limit,
-                "ANALYSIS_RESULT_TOO_LARGE",
-            )
+            if spec.estimate_result_values is not None:
+                _check_size(
+                    spec.estimate_result_values(data),
+                    output_limit,
+                    "ANALYSIS_RESULT_TOO_LARGE",
+                )
 
             cache = DerivedCache(
                 opened.node_dir,

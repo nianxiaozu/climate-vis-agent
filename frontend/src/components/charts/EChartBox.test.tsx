@@ -20,6 +20,7 @@ vi.mock('echarts/charts', () => ({
 }))
 vi.mock('echarts/components', () => ({
   GridComponent: {},
+  MarkPointComponent: {},
   TitleComponent: {},
   TooltipComponent: {},
   VisualMapComponent: {},

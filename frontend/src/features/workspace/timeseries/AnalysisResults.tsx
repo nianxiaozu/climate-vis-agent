@@ -5,10 +5,10 @@ import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { chart as chartTokens } from '../../../theme/tokens'
 import { formatNumberValue } from '../chartOptions'
-import { asNumericVector } from '../variableData'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
 import { buildGlobalWaveletOption, buildSpectrumOption, buildWaveletOption, timeUnit } from './analysisCharts'
+import { spectrumAtPosition } from './spectrumData'
 import styles from './timeseries.module.css'
 
 function AnalysisResultHeader({ title, result }: { title: string; result: TimeSeriesAnalysisResponse }) {
@@ -18,13 +18,12 @@ function AnalysisResultHeader({ title, result }: { title: string; result: TimeSe
   return <ResultHeader title={title} meta={`${result.variable} · ${result.sample_count} 个样本 · ${interval}`} />
 }
 
-export function PowerSpectrumResult({ result }: { result: PowerSpectrumResponse }) {
+export function PowerSpectrumResult({ result, periodRange }: { result: PowerSpectrumResponse; periodRange: [number, number] | null }) {
   const [positions, setPositions] = useState(() => new Map<string, number>())
+  const [scale, setScale] = useState<'value' | 'log'>('value')
   const dimensions = result.dims.slice(0, -1)
-  const spectrum = dimensions.reduce((values, dim) =>
-    Array.isArray(values) ? values[positions.get(dim) ?? 0] ?? [] : [], result.power)
-  const power = asNumericVector(spectrum)
-  const option = power.some((value) => value !== null) ? buildSpectrumOption(result, power) : null
+  const data = useMemo(() => spectrumAtPosition(result, positions, periodRange), [result, positions, periodRange])
+  const option = useMemo(() => data && buildSpectrumOption(data, result.time_unit, scale), [data, result.time_unit, scale])
   return (
     <div className={workspaceStyles.chartPanel}>
       <AnalysisResultHeader title={result.method === 'redfit' ? 'REDFIT 功率谱' : '周期图'} result={result} />
@@ -45,15 +44,45 @@ export function PowerSpectrumResult({ result }: { result: PowerSpectrumResponse 
           ))}
         </div>
       )}
-      {option ? (
+      {data && option ? (
         <>
-          {result.significance_level !== null && (
-            <p className={styles.legend}>
-              <span className={styles.legendLine} style={{ color: chartTokens.palette[1] }} aria-hidden="true" />
-              红噪声显著性阈值（{result.significance_level * 100}%）
-            </p>
-          )}
+          <div className={styles.controls} aria-label="显著性阈值图例">
+            <span className={styles.hint}>AR(1) {result.mctest ? '蒙特卡洛' : '卡方'}显著性阈值</span>
+            {data.thresholds.map(({ level, color }) => (
+              <span key={level} className={styles.legend}>
+                <span className={styles.legendLine} style={{ color }} aria-hidden="true" />{level}%
+              </span>
+            ))}
+          </div>
           <EChartBox option={option} height={370} ariaLabel="功率谱图" />
+          <label className={styles.field}>
+            <span>横坐标刻度</span>
+            <select value={scale} onChange={event => setScale(event.target.value === 'log' ? 'log' : 'value')}>
+              <option value="value">线性刻度</option>
+              <option value="log">对数刻度</option>
+            </select>
+          </label>
+          <div className={styles.peakTableWrap}>
+            <table className={styles.peakTable}>
+              <caption>显著性峰值</caption>
+              <thead>
+                <tr>
+                  <th scope="col">编号</th><th scope="col">周期（{timeUnit(result.time_unit)}）</th>
+                  <th scope="col">功率谱密度</th><th scope="col">最高显著性水平</th><th scope="col">对应阈值</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.peaks.map((peak, index) => (
+                  <tr key={peak.period}>
+                    <th scope="row">{index + 1}</th><td>{formatNumberValue(peak.period, 6)}</td>
+                    <td>{formatNumberValue(peak.power, 6)}</td><td>{peak.level}%</td>
+                    <td>{formatNumberValue(peak.threshold, 6)}</td>
+                  </tr>
+                ))}
+                {!data.peaks.length && <tr><td colSpan={5}>所选周期范围内未检出达到 90% 阈值的局部峰。</td></tr>}
+              </tbody>
+            </table>
+          </div>
         </>
       ) : <EmptyState compact title="该位置没有可绘制的功率" />}
     </div>
