@@ -1,6 +1,5 @@
 import { MessageOutlined } from '@ant-design/icons'
 
-import { FeatureStatusTag } from '../../components/common/FeatureStatusTag'
 import styles from './chat.module.css'
 
 export function ChatEmptyState() {
@@ -9,11 +8,9 @@ export function ChatEmptyState() {
       <span className={styles.emptyChatIcon} aria-hidden="true">
         <MessageOutlined />
       </span>
-      <div className={styles.emptyChatCopy}>
-        <div className={styles.emptyChatTitleRow}>
-          <h2>Agent 工作流尚未接入</h2>
-          <FeatureStatusTag status="planned" />
-        </div>
+      <div>
+        <h2>开始对话</h2>
+        <p>可以询问当前数据集的变量，或识别所选时间序列的周期。</p>
       </div>
     </div>
   )

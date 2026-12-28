@@ -15,6 +15,7 @@ import {
   getWavelet,
   previewPreprocess,
   savePreprocess,
+  sendAgentMessage,
   uploadDataset,
 } from './client'
 import type { DatasetItem, DatasetMetadata } from './types'
@@ -32,6 +33,22 @@ afterEach(() => {
 })
 
 describe('API client', () => {
+  it('posts the message and current selection to the Agent chat endpoint', async () => {
+    const body = {
+      message: '识别周期',
+      context: { dataset_id: 'a'.repeat(32), selection: { variable: 'tas', dimensions: { time: 'year' } } },
+    }
+    const signal = new AbortController().signal
+    const response = { status: 'completed', answer: '已完成', tool_calls: [], results: [] }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(200, response))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(sendAgentMessage(body, signal)).resolves.toEqual(response)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/v1/agent/chat', expect.objectContaining({
+      method: 'POST', body: JSON.stringify(body), signal,
+    }))
+  })
+
   it.each([
     [getPowerSpectrum, 'power-spectrum'],
     [getWavelet, 'wavelet'],

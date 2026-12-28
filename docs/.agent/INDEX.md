@@ -100,6 +100,8 @@
 | E-009 | 预处理 + 收尾（2026-12-24~26）。`backend/app/processing/preprocess/`、`backend/app/services/preprocess_service.py`、`backend/app/schemas/preprocess.py`、`backend/app/api/datasets.py`（preprocess/save 路由）、`frontend/src/features/workspace/preprocess/`、`frontend/src/components/navigation/Sidebar.tsx`、`frontend/src/features/registry.ts` | 已运行：后端 `.venv/bin/python -m pytest -q` → **116 passed**（2026-12-26，需设可写 TMPDIR/MPLCONFIGDIR）；前端 `npm test` → **104 passed**、`npm run build` 成功。未提交改动：空间函数迁移（spatial.py 删除 → spatial_field.py）+ save 文件名修复（stem）。详见 STATE S-007、DECISIONS D-027~D-032、MEMORY EXP-010~EXP-015。 |
 | E-010 | B3 首批时序接口（2026-12-26）。`backend/tests/test_analysis.py`、`backend/app/{api,schemas}/analysis.py`、`backend/app/processing/analysis/`、`backend/app/services/time_series_analysis.py`、README「时序分析 API」 | 124 项后端测试通过，含 8 项新增用例。OpenAPI 确认三个 POST 分别引用独立的请求与响应模型。见 STATE S-008 和 EXP-016。 |
 | E-011 | B3 时序服务重构（2026-12-26）。`backend/app/services/analysis/`、`backend/app/api/analysis.py`、`backend/tests/test_analysis.py` | 126 项后端测试通过。对照重构前后完整 OpenAPI 和 10 组响应，验证新计算一致并命中基线生成的派生缓存。见 STATE S-009 和 EXP-017。 |
+| E-012 | F3 聊天页接入 A1（2026-12-27）。`frontend/src/test/app-shell.test.tsx`、`frontend/src/api/client.test.ts`、`backend/tests/test_agent.py` | 前端 122 项测试通过，生产构建成功；后端 5 项 Agent 测试通过。Chromium 在 1440px 和 760px 用模拟 HTTP 响应核对当前选择、答复、工具记录和周期表。见 STATE S-010。 |
+| E-013 | A2/A3 Agent 框架迁移（2026-12-27）。`backend/app/agent/`、`backend/tests/test_agent.py`、`backend/uv.lock` | 后端 146 项测试通过，包含 9 项 Agent 测试。模拟模型 HTTP 传输经过 ChatOpenAI、LangGraph 与真实周期服务，并验证与工作台分析结果及缓存一致。见 STATE S-011。 |
 
 新增证据格式：ID / 关联任务 / 日期 / 类型 / 实际相对路径或 commit / 行号、章节、测试名或日志定位 / 简述 / 可访问性 / 验证状态。
 

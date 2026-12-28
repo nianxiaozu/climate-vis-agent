@@ -1,4 +1,6 @@
 import type {
+  AgentChatRequest,
+  AgentChatResponse,
   ClimatologyResponse,
   DatasetItem,
   DatasetMetadata,
@@ -278,4 +280,13 @@ export async function getWavelet(datasetId: string, body: WaveletRequest, signal
 
 export function getPeriod(datasetId: string, body: PeriodRequest, signal?: AbortSignal) {
   return postDatasetJson<PeriodResponse>(datasetId, 'analysis/period', body, signal)
+}
+
+export function sendAgentMessage(body: AgentChatRequest, signal?: AbortSignal): Promise<AgentChatResponse> {
+  return requestJson<AgentChatResponse>('/agent/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
 }

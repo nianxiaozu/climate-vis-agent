@@ -172,12 +172,19 @@ export function PeriodResult({ result }: { result: PeriodResponse }) {
   const [min, max] = result.period_range
   const unit = timeUnit(result.time_unit)
   const confidence = Math.round(result.significance_level * 100)
+  const tables = periodTables.filter(({ method }) => result.method === 'both' || result.method === method)
   return (
     <div className={workspaceStyles.chartPanel}>
       <AnalysisResultHeader title="周期识别结果" result={result} />
       <p className={styles.hint}>目标周期 {formatNumberValue(min, 6)} – {formatNumberValue(max, 6)} {unit} · 置信水平 {confidence}%</p>
+      {result.period !== null && result.significance && (
+        <p className={styles.hint}>
+          最强候选周期 {formatNumberValue(result.period, 6)} {unit} · p 值 {formatNumberValue(result.significance.p_value, 6)}
+          {' · '}{result.significance.significant ? '达到显著性阈值' : '未达到显著性阈值'}
+        </p>
+      )}
       <div className={styles.periodTables}>
-        {periodTables.map(({ method, title, statistic }) => {
+        {tables.map(({ method, title, statistic }) => {
           const peaks = result.peaks[method] ?? []
           return (
             <div className={styles.peakTableWrap} key={method}>

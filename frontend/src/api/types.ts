@@ -203,3 +203,52 @@ export interface PeriodResponse extends TimeSeriesAnalysisResponse {
     lag1: number
   } | null
 }
+
+export interface AgentChatRequest {
+  message: string
+  context: {
+    dataset_id: string | null
+    selection: VariableDataRequest | null
+  }
+}
+
+export interface AgentToolCall {
+  id: string
+  name: string
+  arguments: Record<string, JsonValue>
+  duration_ms: number
+  error: { code: string; message: string; details: Record<string, JsonValue> } | null
+}
+
+interface AgentDatasetField {
+  name: string
+  dimensions: string[]
+  shape: number[]
+  dtype: string
+  units: string | null
+  calendar: string | null
+}
+
+export type AgentToolResult = {
+  tool_call_id: string
+  dataset_id: string
+} & (
+  | {
+    tool: 'inspect_dataset'
+    data: {
+      filename: string
+      variable_count: number
+      coordinate_count: number
+      variables: AgentDatasetField[]
+      coordinates: AgentDatasetField[]
+    }
+  }
+  | { tool: 'identify_period'; selection: VariableDataRequest; data: PeriodResponse }
+)
+
+export interface AgentChatResponse {
+  status: 'completed' | 'limit_reached'
+  answer: string
+  tool_calls: AgentToolCall[]
+  results: AgentToolResult[]
+}

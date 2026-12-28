@@ -2,7 +2,9 @@ import { Navigate, createBrowserRouter } from 'react-router-dom'
 
 import { AppShell } from './components/layout/AppShell'
 import { ChatLayout } from './features/chat/ChatLayout'
+import { ChatSessionProvider } from './features/chat/ChatSessionContext'
 import { DatasetSessionProvider } from './features/workspace/DatasetSessionContext'
+import { WorkspaceAnalysisProvider } from './features/workspace/WorkspaceAnalysisContext'
 import { WorkspaceLayout } from './features/workspace/WorkspaceLayout'
 import { ChatPage } from './pages/ChatPage'
 import { WorkspacePage } from './pages/WorkspacePage'
@@ -11,7 +13,11 @@ export const appRoutes = [
   {
     element: (
       <DatasetSessionProvider>
-        <AppShell />
+        <WorkspaceAnalysisProvider>
+          <ChatSessionProvider>
+            <AppShell />
+          </ChatSessionProvider>
+        </WorkspaceAnalysisProvider>
       </DatasetSessionProvider>
     ),
     children: [

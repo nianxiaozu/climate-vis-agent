@@ -39,15 +39,6 @@ class LoggingConfig:
 
 
 @dataclass
-class LLMConfig:
-    """大模型相关配置"""
-
-    model_name: str = ""
-    api_key: str = ""
-    base_url: str = ""
-
-
-@dataclass
 class AppConfig:
     """项目级总配置入口"""
 
@@ -55,14 +46,10 @@ class AppConfig:
     max_result_values: int = 1_000_000
     # 预处理输入和中间网格的值数上限，允许先归约再返回较小的结果。
     max_preprocess_values: int = 20_000_000
-    # 当前只配置日志时，允许 LLM 配置缺省，后续接入模型时再填写
-    llm: LLMConfig = field(default_factory=LLMConfig)
 
 
 project_root = Path(__file__).parents[2]
 config_file = project_root / "config" / "app_config.yaml"
-
-load_dotenv(project_root / ".env")
 
 context = OmegaConf.load(config_file)
 

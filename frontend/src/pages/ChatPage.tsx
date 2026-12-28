@@ -1,20 +1,53 @@
-import { ChatComposerPlaceholder } from '../features/chat/ChatComposerPlaceholder'
+import { useEffect, useRef, useState } from 'react'
+
+import { ChatComposer } from '../features/chat/ChatComposer'
 import { ChatEmptyState } from '../features/chat/ChatEmptyState'
+import { useChatSession } from '../features/chat/ChatSessionContext'
+import { ChatTurnView } from '../features/chat/ChatTurn'
 import { useDatasetSession } from '../features/workspace/DatasetSessionContext'
+import { varyingDimensions } from '../features/workspace/dimensionMapping'
+import { useWorkspaceAnalysis } from '../features/workspace/WorkspaceAnalysisContext'
 import styles from '../features/chat/chat.module.css'
 
 export function ChatPage() {
-  const { dataset } = useDatasetSession()
+  const { dataset, phase, isDeleting } = useDatasetSession()
+  const { selectedVariable, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
+  const { turns, send, pending } = useChatSession()
+  const messages = useRef<HTMLDivElement>(null)
+  const [averagedSelection, setAveragedSelection] = useState<string | null>(null)
+  const timeDimension = selection?.dimensions.time
+  const otherDimensions = selectedVariable && timeDimension
+    ? varyingDimensions(selectedVariable).filter((dimension) => dimension !== timeDimension)
+    : []
+  const reductionKey = JSON.stringify([dataset?.dataset_id, selection?.variable, timeDimension, otherDimensions])
+  const average = averagedSelection === reductionKey && otherDimensions.length > 0
+  const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
+    : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}` : null
+
+  useEffect(() => {
+    if (messages.current) messages.current.scrollTop = messages.current.scrollHeight
+  }, [turns])
+
+  function sendMessage() {
+    send({
+      dataset_id: dataset?.dataset_id ?? null,
+      selection: selection && average ? { ...selection, reduce_dims: otherDimensions } : selection,
+    }, dataset?.filename ?? null)
+  }
 
   return (
     <div className={styles.page}>
       <header className={styles.pageHeader}>
         <h1>Climate Agent</h1>
-        <div className={styles.contextChip}>
-          <span className={styles.contextChipLabel}>当前数据集</span>
-          <span className={styles.contextChipValue}>
-            {dataset ? dataset.filename : '未选择'}
-          </span>
+        <div className={styles.contextChips}>
+          <div className={styles.contextChip}>
+            <span className={styles.contextChipLabel}>当前数据集</span>
+            <span className={styles.contextChipValue} title={dataset?.filename}>{dataset?.filename ?? '未选择'}</span>
+          </div>
+          {dataset && <div className={styles.contextChip}>
+            <span className={styles.contextChipLabel}>当前变量</span>
+            <span className={styles.contextChipValue} title={selectedVariable?.name}>{selectedVariable?.name ?? '未选择'}</span>
+          </div>}
         </div>
       </header>
 
@@ -24,13 +57,25 @@ export function ChatPage() {
       >
         <div
           className={styles.messages}
+          ref={messages}
           role="log"
           aria-label="聊天消息"
         >
-          <ChatEmptyState />
+          {turns.length ? (
+            <ol className={styles.turns}>
+              {turns.map((turn) => <ChatTurnView key={turn.id} turn={turn} />)}
+            </ol>
+          ) : <ChatEmptyState />}
         </div>
 
-        <ChatComposerPlaceholder />
+        {otherDimensions.length > 0 && (
+          <label className={styles.reduction}>
+            <input type="checkbox" checked={average} disabled={pending}
+              onChange={(event) => setAveragedSelection(event.target.checked ? reductionKey : null)} />
+            <span>对 {otherDimensions.join('、')} 等权平均以分析周期</span>
+          </label>
+        )}
+        <ChatComposer onSend={sendMessage} blockedReason={blockedReason} />
       </section>
     </div>
   )

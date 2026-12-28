@@ -63,6 +63,7 @@
 - **EXP-015 / 2026-12-26 / easyclimate 时序分析能力核验（为 B3 铺路）**：`calc_time_spectrum(data, time_dim)` 多维逐点（沿 time），返回 `(谱, 频率/周期)` tuple（docstring 说返回 DataNode，实为 tuple，勿照抄）；`calc_timeseries_wavelet_transform` 仅 1D、需 `dt`/`mother`/`significance_level`，返回 Dataset；`calc_redfit` 支持非均匀时间；**无相关性函数**，需 xarray/scipy 自实现。证据：`.venv/.../easyclimate/filter/{spectrum,wavelet,redfit}.py` 源码核验。
 - **EXP-016 / 2026-12-26 / 首批时序接口**。锁定 SciPy 1.18.1 和 EasyClimate 2026.12.0。实验对周期为 32 的信号测得周期图 32.0、小波最大平均功率尺度对应周期 33.06、不规则 REDFIT 谱峰对应周期约 32.02。EasyClimate 该版本的 `calc_time_spectrum` 安装源码实际构造 DataNode，时间间隔硬编码为 1，修正 EXP-015 的对应记述。本实现用 SciPy 周期图显式指定采样率。REDFIT 在临时子进程运行，隔离其 `chdir` 和固定文件名。小波 `sig` 为功率除以阈值，且需要结合 COI 判读。复现见 E-010。
 - **EXP-017 / 2026-12-26 / 校验服务重构的缓存兼容性**。用同一合成数据分别保存重构前的冷启动响应及派生 DataNode。重构后以全新数据目录再算一次，并用旧目录重放相同请求，分别核对数值一致和实际缓存命中。两个路径均对照原始缓存键。结果见 E-011。
+- **EXP-018 / 2026-12-27 / LangChain 与 LangGraph**。`ToolRuntime` 注入本轮数据选择，工具结果的 `content` 进入模型请求，`artifact` 用于 HTTP 结果。LangChain 将解析失败的调用放入 `AIMessage.invalid_tool_calls`，工作流按调用 ID 补齐错误消息。OpenAI SDK 3 的无密钥兼容端点需要显式省略认证头，已通过模拟传输验证。证据 E-013。
 
 ## 5. 学习日志
 

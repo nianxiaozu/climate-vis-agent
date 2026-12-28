@@ -1,0 +1,73 @@
+"""同步聊天接口的请求、工具记录与结果。"""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
+
+from app.core.errors import ErrorDetail
+from app.schemas.analysis import PeriodResponse
+from app.schemas.datasets import VariableDataRequest
+
+
+class ChatContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
+    selection: VariableDataRequest | None = None
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    context: ChatContext = Field(default_factory=ChatContext)
+
+
+class ToolCallRecord(BaseModel):
+    id: str
+    name: str
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
+    duration_ms: float
+    error: ErrorDetail | None = None
+
+
+class DatasetField(BaseModel):
+    name: str
+    dimensions: list[str]
+    shape: list[int]
+    dtype: str
+    units: str | None
+    calendar: str | None
+
+
+class DatasetInspection(BaseModel):
+    filename: str
+    variable_count: int
+    coordinate_count: int
+    variables: list[DatasetField]
+    coordinates: list[DatasetField]
+
+
+class DatasetInspectionResult(BaseModel):
+    tool_call_id: str
+    tool: Literal["inspect_dataset"] = "inspect_dataset"
+    dataset_id: str
+    data: DatasetInspection
+
+
+class PeriodResult(BaseModel):
+    tool_call_id: str
+    tool: Literal["identify_period"] = "identify_period"
+    dataset_id: str
+    selection: VariableDataRequest
+    data: PeriodResponse
+
+
+ToolResult = Annotated[DatasetInspectionResult | PeriodResult, Field(discriminator="tool")]
+
+
+class ChatResponse(BaseModel):
+    status: Literal["completed", "limit_reached"]
+    answer: str
+    tool_calls: list[ToolCallRecord]
+    results: list[ToolResult]

@@ -143,6 +143,7 @@
 ## 6. Agent、前端工程与验收
 
 - 先原生 SDK Tool Calling，再 LangChain 对照重构，再按需 LangGraph；A1 保留 tag，A2 比较同一评估集，无收益可保留原生版本。
+- 当前聊天实现遵循 D-035，使用 LangChain 模型与工具和 LangGraph `StateGraph`。HTTP 结果由实际工具消息中的结构化 artifact 生成，模型收到用于总结的精简结果。
 - 第一版只读工具白名单、Pydantic 校验、有限步数/重试/预算；不开放删除、覆盖、任意代码或 SQL。只注册实际实现的工具。
 - 工具结果返回小摘要和真实 result ID；完整图表通过 API/结果资源，不把大型数组塞入模型上下文。
 - LangGraph State 候选：messages、request_id、context_snapshot、intent、plan、result_ids、errors、retry_count、step_count、status。跨轮澄清时再引入 checkpoint/thread_id；恢复校验数据集存在与版本一致，不保存大型 Dataset 或矩阵。

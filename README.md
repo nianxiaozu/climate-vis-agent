@@ -19,7 +19,7 @@
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
 
-`/chat` 已建立独立的页面骨架，但 Agent 工作流尚未接入。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
+`/chat` 通过 [Agent 聊天 API](#agent-聊天-api) 使用工作台当前的数据集和变量选择，展示模型答复、实际工具调用和周期识别结果。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
 
 ## 后端环境准备
 
@@ -343,6 +343,34 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 算法参考见 [SciPy 周期图](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html)、[Schulz 与 Mudelsee 的 REDFIT](https://doi.org/10.1016/S0098-3004(01)00044-9) 和 [Torrence 与 Compo 的小波分析指南](https://paos.colorado.edu/research/wavelets/)。
 
+## Agent 聊天 API
+
+`POST /api/v1/agent/chat` 同步处理一条消息。后端用 LangChain 的 `ChatOpenAI` 连接支持函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。在 `backend/` 运行 `uv sync` 安装锁定依赖，将以下变量写入项目根目录的 `.env`，然后重启后端。`LLM_BASE_URL` 填接口前缀（例如 `https://api.openai.com/v1`）。环境变量可以覆盖 `.env` 中的值。
+
+```dotenv
+LLM_MODEL_NAME=your-tool-capable-model
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=your-api-key
+```
+
+请求示例中的 `dataset_id`、变量和时间维度应替换为当前数据集的实际值。
+
+```json
+{
+  "message": "检查当前变量，并识别 20 到 80 年之间的显著周期。",
+  "context": {
+    "dataset_id": "00000000000000000000000000000000",
+    "selection": {"variable": "temperature", "dimensions": {"time": "year"}}
+  }
+}
+```
+
+- `inspect_dataset` 读取当前数据集的元数据。`identify_period` 使用当前选择，复用时序分析 API 的周期识别服务。工具结果使用 `tool_call_id` 与调用记录对应。
+- 响应包含 `answer`、`tool_calls` 和 `results`。每条结果标明 `tool` 和 `dataset_id`，周期结果包含实际 `selection` 和分析响应。工具失败会在对应调用的 `error` 中记录。
+- 单次请求最多处理四个工具调用。超出额度时返回 `status: "limit_reached"` 和本轮已完成的结果。模型未配置时返回 `503`，上游模型失败或超时分别返回 `502` 和 `504`。
+
+后端从 [`runner.py`](backend/app/agent/runner.py) 编译工作流。模型节点审核本批调用的 ID 和预算，`ToolNode` 执行 [`tools.py`](backend/app/agent/tools.py) 注册的工具，工具消息回到模型后继续生成答复。无法解析的调用也会按调用 ID 回传错误。工具通过 `ToolRuntime` 读取本轮数据选择，通过 `ToolMessage.artifact` 保留完整分析结果及调用记录，模型收到供总结使用的结果摘要。
+
 ## 前端环境准备
 
 需要 Node.js `^20.19.0` 或 `>=22.12.0`，使用 npm 与 `package-lock.json` 锁定依赖。在 `frontend/` 目录执行：
@@ -365,7 +393,7 @@ npm run dev
 应用包含两个独立路由：
 
 - `/workspace`：专业分析工作台，保留数据集、变量选择、时间范围、空间范围侧栏，以及数据/地图/图表/分析四个视图区域。
-- `/chat`：独立的 Climate Agent 页面，保留会话导航、当前数据上下文、消息区、工具记录/结果预留区和输入区。
+- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集、变量和维度，再发消息。多维变量需要分析周期时，可在发送前勾选对非时间维度等权平均。应用内切换页面时保留聊天记录，刷新后清空。每次请求提交当前消息及数据选择。
 
 全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
 
@@ -389,7 +417,7 @@ npm run dev
 - `src/components/layout|navigation|common/`：Header、Toolbar 溢出、Sidebar、按钮、状态标签与空状态组件。
 - `src/features/registry.ts`：Toolbar 分组、功能入口、状态与可用性约定。
 - `src/features/workspace/`：上传/下载会话 Context、工作台侧栏、数据结构、地图、图表与分析视图。
-- `src/features/chat/`：Chat 侧栏、空状态与禁用输入区。
+- `src/features/chat/`：聊天会话、输入区、工具调用记录和分析结果展示。
 - `src/pages/` 与 `src/router.tsx`：`WorkspacePage`、`ChatPage` 和双路由配置。
 - `src/api/`：集中封装健康检查、数据集管理和计算接口。
 

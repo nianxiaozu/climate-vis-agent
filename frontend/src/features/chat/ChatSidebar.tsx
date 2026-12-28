@@ -8,21 +8,26 @@ import { useNavigate } from 'react-router-dom'
 import { AppButton } from '../../components/common/AppButton'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from '../workspace/DatasetSessionContext'
+import { useWorkspaceAnalysis } from '../workspace/WorkspaceAnalysisContext'
+import { useChatSession } from './ChatSessionContext'
 import styles from './chat.module.css'
 
 export function ChatSidebar() {
   const navigate = useNavigate()
   const { dataset } = useDatasetSession()
+  const { selectedVariable } = useWorkspaceAnalysis()
+  const { turns, draft, reset } = useChatSession()
 
   return (
     <>
-      <SidebarSection title="会话" status="planned">
+      <SidebarSection title="会话">
         <AppButton
           block
           size="small"
           icon={<PlusOutlined />}
-          disabled
-          title="Agent 工作流尚未接入"
+          disabled={!turns.length && !draft}
+          title="清空当前对话，开始新对话"
+          onClick={reset}
         >
           新对话
         </AppButton>
@@ -41,6 +46,7 @@ export function ChatSidebar() {
               <span className={styles.contextFileId} title={dataset.dataset_id}>
                 {dataset.dataset_id}
               </span>
+              {selectedVariable && <span className={styles.contextFileId}>{selectedVariable.name}</span>}
             </span>
           </div>
         ) : (

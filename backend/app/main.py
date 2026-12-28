@@ -6,6 +6,9 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 
+from app.agent.model import create_chat_model
+from app.agent.runner import ClimateAgent
+from app.api.agent import router as agent_router
 from app.api.analysis import analysis_error_handler
 from app.api.analysis import router as analysis_router
 from app.api.datasets import STORAGE_ERRORS, storage_error_handler
@@ -22,7 +25,9 @@ from core.log import logger
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
-    """记录应用启动与关闭的生命周期日志。"""
+    """初始化 Agent 并记录应用启动和关闭。"""
+    model = create_chat_model()
+    application.state.climate_agent = ClimateAgent(model) if model else None
     logger.info(
         "应用启动 title={} version={}",
         application.title,
@@ -45,6 +50,7 @@ for error_type in STORAGE_ERRORS:
 app.include_router(health_router)
 app.include_router(datasets_router)
 app.include_router(analysis_router)
+app.include_router(agent_router)
 
 
 @app.middleware("http")

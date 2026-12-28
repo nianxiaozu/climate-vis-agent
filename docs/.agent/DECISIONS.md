@@ -45,6 +45,10 @@
 
 用户确认三个工具采用独立服务、公共 runner 和单独的 REDFIT 子进程封装，并以现有 API、派生缓存键和计算结果作为兼容契约。服务入口供 HTTP 和未来的进程内 Agent 调用，HTTP 层负责错误状态码映射。验证见 E-011。
 
+### D-035 — Agent 迁移到 LangChain 和 LangGraph
+
+用户要求以代码可读性和可扩展性为主迁移聊天接口。使用 `ChatOpenAI` 和 `@tool` 替换模型请求与工具声明，通过显式 `StateGraph` 和内置 `ToolNode` 编排。模型节点在工具执行前审核调用预算和 ID，工具的完整结果通过 `ToolMessage.artifact` 交给 HTTP 响应。保持单轮接口和科学服务契约。验证见 E-013。
+
 ## 尚待确认的具体取舍
 
 - 本轮追加的 `variable-data` 纯切片不缓存/`reduce_dims` 缓存与降序无序坐标排序行为验收；原精简后的单变量计算接口/独立派生结果 DataNode 结构验收；`variable-data` 顶层动态坐标字段与 `coordinates/dims` 辅助字段是否符合前端预期；是否将 B2-01 的阶段增量正式验收。

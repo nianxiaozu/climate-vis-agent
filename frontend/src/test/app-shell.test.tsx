@@ -11,7 +11,7 @@ import { ConfigProvider } from 'antd'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { DatasetMetadata } from '../api/types'
+import type { AgentChatResponse, DatasetMetadata } from '../api/types'
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   getVariablePreview: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
+  sendAgentMessage: vi.fn(),
 }))
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -116,6 +117,7 @@ beforeEach(() => {
   mocks.getVariablePreview.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
+  mocks.sendAgentMessage.mockReset()
 })
 
 describe('Application shell', () => {
@@ -757,10 +759,10 @@ describe('Application shell', () => {
     expect(
       screen.getByRole('log', { name: '聊天消息' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Agent 工作流尚未接入')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '开始对话' })).toBeInTheDocument()
     expect(
-      screen.getByRole('textbox', { name: '消息输入（尚未接入）' }),
-    ).toBeDisabled()
+      screen.getByRole('textbox', { name: '消息输入' }),
+    ).toBeEnabled()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
     expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
       'aria-current',
@@ -773,6 +775,91 @@ describe('Application shell', () => {
       await screen.findByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/workspace')
+  })
+
+  it('sends the current workspace selection and renders the tool record and period result', async () => {
+    const user = userEvent.setup()
+    const selection = {
+      variable: 'temperature', dimensions: { time: 'time', lat: 'lat', lon: null },
+      time_range: [2000, 2100] as [number, number], reduce_dims: ['lat'],
+    }
+    const response: AgentChatResponse = {
+      status: 'completed',
+      answer: '识别到约 32 年的显著周期。',
+      tool_calls: [{ id: 'period-1', name: 'identify_period', arguments: { period_range: [20, 80] }, duration_ms: 42, error: null }],
+      results: [{
+        tool: 'identify_period', tool_call_id: 'period-1', dataset_id: DATASET_ID, selection,
+        data: {
+          variable: 'temperature', time_unit: 'year', sampling_interval: 1, sample_count: 101,
+          time_range: selection.time_range, cache_hit: false, cache_key: 'test-period',
+          method: 'spectral_peak', period: 32, period_range: [20, 80], significance_level: 0.95,
+          peaks: { spectral_peak: [{ period: 32, statistic: 8, p_value: 0.01 }] },
+          significance: { model: 'ar1_monte_carlo', p_value: 0.01, level: 0.95, significant: true, simulations: 999, seed: 0, lag1: 0.1 },
+        },
+      }],
+    }
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    mocks.sendAgentMessage.mockResolvedValue(response)
+    renderAt('/workspace')
+    await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
+
+    await screen.findByText('float32')
+    const variable = screen.getByRole('combobox', { name: '变量选择' })
+    await user.click(variable)
+    const options = await screen.findAllByText('temperature', { selector: '.ant-select-item-option-content' })
+    await user.click(options[options.length - 1])
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2100')
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    await user.click(await screen.findByRole('checkbox', { name: /对 lat 等权平均/ }))
+    await user.type(screen.getByRole('textbox', { name: '消息输入' }), '识别 20 到 80 年之间的显著周期')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+
+    expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
+      message: '识别 20 到 80 年之间的显著周期',
+      context: { dataset_id: DATASET_ID, selection },
+    }, expect.any(AbortSignal))
+    expect(await screen.findByText(response.answer)).toBeVisible()
+    const tools = screen.getByRole('region', { name: '工具调用记录' })
+    expect(within(tools).getByText('完成 · 42 ms')).toBeVisible()
+    await user.click(within(tools).getByText('周期识别'))
+    expect(within(tools).getByText('period-1')).toBeVisible()
+    const result = screen.getByRole('table', { name: '功率谱峰值' })
+    expect(within(result).getByText('32')).toBeVisible()
+    expect(within(result).getByText('0.01')).toBeVisible()
+    expect(screen.queryByRole('table', { name: '自相关峰值' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+    expect(await screen.findByLabelText('时间范围起始')).toHaveValue('2000')
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    expect(await screen.findByText(response.answer)).toBeVisible()
+  })
+
+  it('shows chat API errors and ignores a late answer after starting a new chat', async () => {
+    const user = userEvent.setup()
+    let finish!: (response: AgentChatResponse) => void
+    mocks.sendAgentMessage
+      .mockRejectedValueOnce(new ApiError('Agent 尚未配置模型。', { status: 503, code: 'AGENT_NOT_CONFIGURED' }))
+      .mockReturnValueOnce(new Promise<AgentChatResponse>((resolve) => { finish = resolve }))
+    renderAt('/chat')
+    const input = screen.getByRole('textbox', { name: '消息输入' })
+
+    await user.type(input, '检查当前数据集')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    expect(await screen.findByText('Agent 尚未配置模型。')).toBeVisible()
+    expect(screen.getByText('AGENT_NOT_CONFIGURED')).toBeVisible()
+
+    await user.type(input, '第二条消息')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    expect(await screen.findByText('正在等待 Agent 回复…')).toBeVisible()
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+    const signal = mocks.sendAgentMessage.mock.calls[1][1] as AbortSignal
+    await user.click(screen.getByRole('button', { name: '新对话' }))
+    expect(signal.aborted).toBe(true)
+    await act(async () => finish({ status: 'completed', answer: '过期的答复', tool_calls: [], results: [] }))
+    expect(screen.queryByText('过期的答复')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
   })
 
   it('collapses and expands the sidebar without removing the route layout', async () => {
