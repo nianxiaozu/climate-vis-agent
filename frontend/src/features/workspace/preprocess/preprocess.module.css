@@ -113,4 +113,9 @@
 .axes, .invalid { margin-top: var(--space-2); }
 .invalid { color: var(--color-danger); font-size: var(--font-size-sm); }
 .actions span[role="status"] { overflow-wrap: anywhere; color: var(--color-success); }
-.result { display: grid; gap: var(--space-3); min-width: 0; }
+.result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+}

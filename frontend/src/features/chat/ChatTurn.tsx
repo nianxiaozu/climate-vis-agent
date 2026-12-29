@@ -3,7 +3,8 @@ import { Alert } from 'antd'
 
 import type { AgentChatResponse, AgentPlotResult } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
-import { PeriodResult } from '../workspace/timeseries/AnalysisResults'
+import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
+import { PeriodResult, PowerSpectrumResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
 import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
 import workspaceStyles from '../workspace/workspace.module.css'
 import type { ChatTurn } from './ChatSessionContext'
@@ -13,6 +14,9 @@ import styles from './chat.module.css'
 const TOOL_LABELS: Record<string, string> = {
   inspect_dataset: '数据集检查',
   identify_period: '周期识别',
+  power_spectrum: '计算功率谱',
+  wavelet_analysis: '小波分析',
+  preview_preprocessing: '预处理预览',
   plot_time_series: '绘制时间序列',
   plot_spatial_field: '绘制空间场',
 }
@@ -77,7 +81,7 @@ export function ChatTurnView({ turn }: { turn: ChatTurn }) {
         <div className={styles.messageMeta}>
           <strong>你</strong>
           {source && <span>{source}</span>}
-          {!!reduced?.length && <span>等权平均 {reduced.join('、')}</span>}
+          {!!reduced?.length && <span>时序分析前等权平均 {reduced.join('、')}</span>}
         </div>
         <p className={styles.messageBody}>{request.message}</p>
       </div>
@@ -99,6 +103,15 @@ export function ChatTurnView({ turn }: { turn: ChatTurn }) {
               switch (result.tool) {
                 case 'identify_period':
                   return <PeriodResult key={result.tool_call_id} result={result.data} />
+                case 'power_spectrum':
+                  return <PowerSpectrumResult key={result.tool_call_id} result={result.data} periodRange={result.period_range} />
+                case 'wavelet_analysis':
+                  return <WaveletResult key={result.tool_call_id} result={result.data} periodRange={result.period_range} />
+                case 'preview_preprocessing': {
+                  const { time = null, lat = null, lon = null } = result.data.dimensions
+                  return <PreprocessResult key={result.tool_call_id} result={result.data}
+                    mapping={{ time, lat, lon }} numeric showOperations />
+                }
                 case 'plot_time_series':
                 case 'plot_spatial_field':
                   return <ChatPlot key={result.tool_call_id} result={result} turnId={turn.id} />

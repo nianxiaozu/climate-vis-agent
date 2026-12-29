@@ -91,7 +91,7 @@ export function ChatPage() {
           <label className={styles.reduction}>
             <input type="checkbox" checked={average} disabled={pending}
               onChange={(event) => setAveragedSelection(event.target.checked ? reductionKey : null)} />
-            <span>对 {otherDimensions.join('、')} 等权平均以分析周期</span>
+            <span>对 {otherDimensions.join('、')} 等权平均后进行时序分析</span>
           </label>
         )}
         <ChatComposer onSend={sendMessage} blockedReason={blockedReason} />

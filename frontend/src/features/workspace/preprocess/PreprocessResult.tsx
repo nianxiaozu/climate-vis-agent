@@ -4,12 +4,14 @@ import type { PreprocessResponse, RoleKey } from '../../../api/types'
 import { formatNumberValue } from '../chartOptions'
 import { squeezeVariableData } from '../variableData'
 import { VariablePreviewPlot } from '../WorkspaceResultView'
+import { OPERATORS, type Operator } from './pipeline'
 import styles from './preprocess.module.css'
 
-export function PreprocessResult({ result, mapping, numeric }: {
+export function PreprocessResult({ result, mapping, numeric, showOperations = false }: {
   result: PreprocessResponse
   mapping: Record<RoleKey, string | null>
   numeric: boolean
+  showOperations?: boolean
 }) {
   const [indices, setIndices] = useState<Record<string, number>>({})
   const data = useMemo(() => squeezeVariableData(result, result.dims.filter((_, i) => result.shape[i] === 1)), [result])
@@ -25,6 +27,11 @@ export function PreprocessResult({ result, mapping, numeric }: {
   return (
     <section className={styles.result} aria-label="预处理结果">
       <h2>预处理结果</h2>
+      {showOperations && (
+        <p className={styles.muted}>
+          {result.operations.map(({ op }) => OPERATORS[op as Operator] ?? op).join(' → ')}
+        </p>
+      )}
       {fixedCount > 0 && <div className={styles.fields}>
         {data.dims.slice(0, fixedCount).map((dim, i) => {
           const index = indices[dim] ?? 0

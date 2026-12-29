@@ -11,10 +11,12 @@ from langchain.tools import InjectedToolArg, ToolRuntime, tool
 from langgraph.graph import MessagesState
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveInt, ValidationError, field_validator
 
 from app.agent.plotting import plot_summary, plot_variable
+from app.agent.result_summaries import analysis_summary
 from app.core.errors import ApiError, ErrorDetail
+from app.processing.preprocess.time_series import DeseasonalizeParams, DetrendParams, SmoothParams, StandardizeParams
 from app.schemas.agent import (
     DatasetField,
     DatasetInspection,
@@ -23,20 +25,27 @@ from app.schemas.agent import (
     PlotCheckpoint,
     PlotResult,
     PlotTool,
+    PowerSpectrumResult,
+    PreprocessingResult,
     ToolCallRecord,
     ToolResult,
+    WaveletResult,
 )
 from app.schemas.analysis import (
     ConfidenceLevel,
     PeriodMethod,
     PeriodRange,
     PeriodRequest,
+    PowerSpectrumRequest,
+    WaveletRequest,
 )
-from app.schemas.datasets import DimensionMapping, VariableDataRequest, VariableMetadata
-from app.services.analysis import AnalysisError, get_period
+from app.schemas.datasets import DimensionMapping, Selection, VariableDataRequest, VariableMetadata
+from app.schemas.preprocess import OperationSpec, PreprocessRequest
+from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_wavelet
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
 from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
+from app.services.preprocess_service import get_preprocess
 
 
 @dataclass(frozen=True)
@@ -50,6 +59,11 @@ class ToolContext:
         if self.dataset_id is None:
             raise AnalysisError("MISSING_DATASET", "请先选择要分析的数据集。")
         return self.dataset_id
+
+    def require_selection(self) -> VariableDataRequest:
+        if self.selection is None:
+            raise AnalysisError("MISSING_SELECTION", "请先在工作台选择要分析的变量。")
+        return self.selection
 
 
 class ToolArguments(BaseModel):
@@ -74,6 +88,64 @@ class PeriodArguments(ToolArguments):
 class PlotArguments(ToolArguments):
     variable: str | None = Field(
         default=None, min_length=1, description="工作台未选变量时，可传入用户指定的变量名。"
+    )
+
+
+class PowerSpectrumArguments(ToolArguments):
+    method: Literal["periodogram", "redfit"] = "periodogram"
+    period_range: PeriodRange | None = Field(default=None, description="最短和最长周期，单位与所选时间轴一致。")
+    missing: Literal["error", "linear", "drop"] = Field(default="error", description="drop 仅供 REDFIT。")
+    mctest: bool = Field(default=False, description="是否使用蒙特卡洛显著性阈值。")
+    nsim: int = Field(default=1000, strict=True, ge=1, description="红噪声模拟次数。")
+    significance_level: ConfidenceLevel = 0.95 # type: ignore
+    n50: int = Field(default=1, strict=True, ge=1, description="50% 重叠的分段数。")
+    iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = "rectangular"
+
+
+class WaveletArguments(ToolArguments):
+    mother: Literal["morlet", "paul", "dog"] = "morlet"
+    period_range: tuple[PositiveInt, PositiveInt] | None = Field(
+        default=None, description="最短和最长周期，使用与所选时间轴相同单位的正整数。"
+    )
+    missing: Literal["error", "linear"] = "error"
+    significance_level: ConfidenceLevel = 0.95 # type: ignore
+
+    @field_validator("period_range")
+    @classmethod
+    def check_period_range(cls, value: tuple[int, int] | None) -> tuple[int, int] | None:
+        if value is not None and value[0] >= value[1]:
+            raise ValueError("周期下限必须小于上限。")
+        return value
+
+
+class DetrendStep(DetrendParams):
+    op: Literal["detrend"]
+    dim: str | None = None
+
+
+class StandardizeStep(StandardizeParams):
+    op: Literal["standardize"]
+    dim: str | None = None
+
+
+class SmoothStep(SmoothParams):
+    op: Literal["smooth"]
+    dim: str | None = None
+    window: int = Field(default=3, ge=1, description="以样本数计的滑动平均窗口。")
+
+
+class DeseasonalizeStep(DeseasonalizeParams):
+    op: Literal["deseasonalize"]
+    dim: str | None = None
+
+
+PreprocessStep = Annotated[DetrendStep | StandardizeStep | SmoothStep | DeseasonalizeStep, Field(discriminator="op")]
+
+
+class PreprocessingArguments(ToolArguments):
+    operations: list[PreprocessStep] = Field(
+        min_length=1, max_length=8,
+        description="按顺序执行的操作。dim 是当前变量的实际维度名，省略时使用已映射的时间轴。",
     )
 
 
@@ -149,6 +221,65 @@ def identify_period(
     )
 
 
+@tool(args_schema=PowerSpectrumArguments, response_format="content_and_artifact")
+def power_spectrum(
+    runtime: ToolRuntime[ToolContext, MessagesState], **options: Any
+) -> tuple[str, PowerSpectrumResult]:
+    """对当前选中的变量计算周期图或 REDFIT 功率谱及 AR(1) 显著性阈值。周期图支持逐格点计算，REDFIT 需要一维序列。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    request = PowerSpectrumRequest(selection=context.require_selection(), **options)
+    result = PowerSpectrumResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
+        period_range=request.period_range, data=get_power_spectrum(context.store, dataset_id, request),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
+@tool(args_schema=WaveletArguments, response_format="content_and_artifact")
+def wavelet_analysis(
+    runtime: ToolRuntime[ToolContext, MessagesState], **options: Any
+) -> tuple[str, WaveletResult]:
+    """在当前选中的一维等间隔时间序列上执行连续小波分析，生成局部功率、影响锥和全局小波谱。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    request = WaveletRequest(selection=context.require_selection(), **options)
+    result = WaveletResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
+        period_range=request.period_range, data=get_wavelet(context.store, dataset_id, request),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
+@tool(args_schema=PreprocessingArguments, response_format="content_and_artifact")
+def preview_preprocessing(
+    runtime: ToolRuntime[ToolContext, MessagesState], operations: list[PreprocessStep]
+) -> tuple[str, PreprocessingResult]:
+    """按给定顺序在当前变量上预览去趋势、标准化、滑动平均或去季节循环，保留未操作的维度。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    selection = Selection.model_validate(context.require_selection().model_dump(exclude={"reduce_dims"}))
+    specs = []
+    for index, step in enumerate(operations):
+        dim = step.dim if step.dim is not None else selection.dimensions.get("time")
+        if dim is None:
+            raise AnalysisError(
+                "MISSING_ROLE_DIMENSION", "请指定预处理维度或先在工作台设置时间维度映射。",
+                details={"operation_index": index, "op": step.op},
+            )
+        params = step.model_dump(mode="json", exclude={"op", "dim"})
+        specs.append(OperationSpec(op=step.op, params={**params, "dim": dim}))
+    request = PreprocessRequest(selection=selection, operations=specs)
+    result = PreprocessingResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=selection,
+        data=get_preprocess(context.store, dataset_id, request),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
 def _render_plot(
     runtime: ToolRuntime[ToolContext, MessagesState], variable: str | None, tool_name: PlotTool
 ) -> tuple[str, PlotResult | PlotCheckpoint]:
@@ -179,7 +310,10 @@ def plot_spatial_field(
     return _render_plot(runtime, variable, "plot_spatial_field")
 
 
-TOOLS = (inspect_dataset, identify_period, plot_time_series, plot_spatial_field)
+TOOLS = (
+    inspect_dataset, identify_period, plot_time_series, plot_spatial_field,
+    power_spectrum, wavelet_analysis, preview_preprocessing,
+)
 
 
 @dataclass(frozen=True)

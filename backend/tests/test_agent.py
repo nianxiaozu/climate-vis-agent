@@ -114,7 +114,10 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
 
     first, second, third = requests
     schemas = {entry["function"]["name"]: entry["function"]["parameters"] for entry in first["tools"]}
-    assert set(schemas) == {"inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field"}
+    assert set(schemas) == {
+        "inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field",
+        "power_spectrum", "wavelet_analysis", "preview_preprocessing",
+    }
     assert schemas["inspect_dataset"]["properties"] == {}
     assert set(schemas["identify_period"]["properties"]) == {"method", "period_range", "significance_level"}
     assert set(schemas["plot_time_series"]["properties"]) == {"variable"}
@@ -137,6 +140,84 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     assert direct.status_code == 200, direct.text
     assert result["data"]["cache_hit"] is False
     assert direct.json() == {**result["data"], "cache_hit": True}
+
+
+def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client, dataset_id):
+    client, replies, requests = agent_client
+    conversation = str(uuid4())
+    calls = [
+        tool_call("spectrum", "power_spectrum", '{"period_range":[8,80]}'),
+        tool_call("redfit", "power_spectrum", '{"method":"redfit","nsim":40}'),
+        tool_call("wavelet", "wavelet_analysis", '{"period_range":[8,64]}'),
+        tool_call("preview", "preview_preprocessing", '{"operations":[{"op":"detrend"},{"op":"smooth","window":3}]}'),
+    ]
+    replies.extend([
+        {"tool_calls": calls},
+        {"content": "已完成分析与预处理预览。"},
+        {"content": "可在上一轮查看小波影响锥。"},
+    ])
+    payload = {
+        **chat_input(dataset_id), "message": "计算功率谱、REDFIT、小波，并预览去趋势后做三点滑动平均",
+        "conversation_id": conversation,
+    }
+
+    response = client.post(CHAT, json={**payload, "create_conversation": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "completed"
+    assert [call["error"] for call in body["tool_calls"]] == [None] * 4
+    spectrum, redfit, wavelet, preview = body["results"]
+    assert spectrum["period_range"] == [8, 80]
+    assert redfit["data"]["method"] == "redfit"
+    assert wavelet["period_range"] == [8, 64]
+    assert all(step["params"]["dim"] == "year" for step in preview["data"]["operations"])
+    assert preview["data"]["values"][0] is None
+
+    summaries = [json.loads(item["content"]) for item in requests[1]["messages"][-4:]]
+    assert summaries[0]["max_power_bin"]["period"] == pytest.approx(32)
+    assert summaries[2]["max_global_power_scale"]["period"] == pytest.approx(32, rel=0.2)
+    assert all(not {"freq", "power", "time", "values", "thresholds", "coi"} & item.keys() for item in summaries)
+    schema = {entry["function"]["name"]: entry["function"]["parameters"] for entry in requests[0]["tools"]}
+    for name in ("power_spectrum", "wavelet_analysis", "preview_preprocessing"):
+        assert not {"runtime", "dataset_id", "selection"} & schema[name]["properties"].keys()
+
+    selection = payload["context"]["selection"]
+    base = f"/api/v1/datasets/{dataset_id}"
+    pairs = [
+        ("analysis/power-spectrum", {"selection": selection, "period_range": [8, 80]}, spectrum),
+        ("analysis/power-spectrum", {"selection": selection, "method": "redfit", "nsim": 40}, redfit),
+        ("analysis/wavelet", {"selection": selection, "period_range": [8, 64]}, wavelet),
+        ("preprocess", {"selection": selection, "operations": preview["data"]["operations"]}, preview),
+    ]
+    for route, request, result in pairs:
+        direct = client.post(f"{base}/{route}", json=request)
+        assert direct.status_code == 200, direct.text
+        assert result["data"]["cache_hit"] is False
+        assert direct.json() == {**result["data"], "cache_hit": True}
+
+    history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
+    assert history["turns"][0]["response"] == body
+    assert client.post(CHAT, json={**payload, "message": "小波图在哪里？"}).status_code == 200
+    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == summaries
+
+
+def test_chat_analysis_tools_report_invalid_arguments_and_missing_time(agent_client, dataset_id):
+    client, replies, _ = agent_client
+    replies.extend([
+        {"tool_calls": [
+            tool_call("range", "wavelet_analysis", '{"period_range":[16,8]}'),
+            tool_call("unknown-step", "preview_preprocessing", '{"operations":[{"op":"regrid"}]}'),
+            tool_call("axis", "preview_preprocessing", '{"operations":[{"op":"smooth"}]}'),
+            tool_call("override", "power_spectrum", '{"selection":{"variable":"other"}}'),
+        ]},
+        {"content": "请指定时间轴和有效参数。"},
+    ])
+    response = client.post(CHAT, json=chat_input(dataset_id, time_dimension=False))
+    assert response.status_code == 200, response.text
+    assert response.json()["results"] == []
+    assert [call["error"]["code"] for call in response.json()["tool_calls"]] == [
+        "INVALID_TOOL_ARGUMENTS", "INVALID_TOOL_ARGUMENTS", "MISSING_ROLE_DIMENSION", "INVALID_TOOL_ARGUMENTS",
+    ]
 
 
 def test_chat_plots_only_dataset_selection(agent_client, dataset_id):

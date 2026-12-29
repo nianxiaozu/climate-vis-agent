@@ -7,8 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from app.core.errors import ErrorDetail
-from app.schemas.analysis import PeriodResponse
-from app.schemas.datasets import DimensionMapping, DimensionRole, VariableDataRequest, VariableDataResponse
+from app.schemas.analysis import PeriodResponse, PowerSpectrumResponse, WaveletResponse
+from app.schemas.datasets import DimensionMapping, DimensionRole, Selection, VariableDataRequest, VariableDataResponse
+from app.schemas.preprocess import PreprocessResponse
 
 
 PlotTool = Literal["plot_time_series", "plot_spatial_field"]
@@ -76,6 +77,32 @@ class PeriodResult(BaseModel):
     data: PeriodResponse
 
 
+class PowerSpectrumResult(BaseModel):
+    tool_call_id: str
+    tool: Literal["power_spectrum"] = "power_spectrum"
+    dataset_id: str
+    selection: VariableDataRequest
+    period_range: tuple[float, float] | None
+    data: PowerSpectrumResponse
+
+
+class WaveletResult(BaseModel):
+    tool_call_id: str
+    tool: Literal["wavelet_analysis"] = "wavelet_analysis"
+    dataset_id: str
+    selection: VariableDataRequest
+    period_range: tuple[int, int] | None
+    data: WaveletResponse
+
+
+class PreprocessingResult(BaseModel):
+    tool_call_id: str
+    tool: Literal["preview_preprocessing"] = "preview_preprocessing"
+    dataset_id: str
+    selection: Selection
+    data: PreprocessResponse
+
+
 class PlotSelection(BaseModel):
     tool_call_id: str
     tool: PlotTool
@@ -101,7 +128,10 @@ class ResumePlotRequest(BaseModel):
     replace: bool = False
 
 
-ToolResult = Annotated[DatasetInspectionResult | PeriodResult | PlotResult, Field(discriminator="tool")]
+ToolResult = Annotated[
+    DatasetInspectionResult | PeriodResult | PlotResult | PowerSpectrumResult | WaveletResult | PreprocessingResult,
+    Field(discriminator="tool"),
+]
 
 
 class ChatResponse(BaseModel):

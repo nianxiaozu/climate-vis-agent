@@ -885,6 +885,68 @@ describe('Application shell', () => {
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
   })
 
+  it('renders spectrum, wavelet and preprocessing results saved in chat history', async () => {
+    const dimensions = { time: 'year' }
+    const selection = { variable: 'signal', dimensions }
+    const time = [2000, 2001, 2002]
+    const base = {
+      variable: 'signal', time_unit: 'year', sample_count: 3, sampling_interval: 1,
+      cache_hit: false, cache_key: 'test',
+    }
+    const response: AgentChatResponse = {
+      status: 'completed',
+      answer: '已完成工作台分析。',
+      tool_calls: [
+        { id: 'power', name: 'power_spectrum', arguments: {}, duration_ms: 12, error: null },
+        { id: 'wavelet', name: 'wavelet_analysis', arguments: {}, duration_ms: 13, error: null },
+        { id: 'preview', name: 'preview_preprocessing', arguments: {}, duration_ms: 14, error: null },
+      ],
+      results: [
+        {
+          tool: 'power_spectrum', tool_call_id: 'power', dataset_id: DATASET_ID, selection, period_range: null,
+          data: {
+            ...base, method: 'periodogram', dims: ['freq'], coordinates: { freq: [0.1, 0.2, 0.3] },
+            freq: [0.1, 0.2, 0.3], power: [1, 4, 2], thresholds: { '90': [1, 2, 1], '95': [1, 3, 1], '99': [1, 5, 1] },
+            mctest: false, hifac: 1, significance: null, significance_level: null,
+          },
+        },
+        {
+          tool: 'wavelet_analysis', tool_call_id: 'wavelet', dataset_id: DATASET_ID, selection, period_range: [2, 8],
+          data: {
+            ...base, time, period: [2, 4, 8], power: [[1, 1, 2], [1, 6, 1], [1, 1, 1]],
+            significance: [[0, 0, 1], [0, 2, 0], [0, 0, 0]], coi: [0, 5, 0], mother: 'morlet',
+            significance_level: 0.95, lag1: 0.1, global_ws: [1, 4, 1], global_signif: [2, 3, 2],
+          },
+        },
+        {
+          tool: 'preview_preprocessing', tool_call_id: 'preview', dataset_id: DATASET_ID, selection,
+          data: {
+            variable: 'signal', dimensions, dims: ['year'], coordinates: { year: time },
+            shape: [3], values: [null, 1, null], units: 'K', long_name: null, cache_hit: false, cache_key: 'preview',
+            operations: [{ op: 'detrend', params: { dim: 'year' } }, { op: 'smooth', params: { dim: 'year', window: 3 } }],
+          },
+        },
+      ],
+    }
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION])
+    mocks.getAgentConversationHistory.mockResolvedValue({
+      turns: [{
+        id: 1, message: '计算功率谱和小波谱，预览去趋势和平滑', filename: 'signal.nc',
+        context: { dataset_id: DATASET_ID, selection }, response, error: null,
+      }],
+      next_before: null,
+    })
+    renderAt('/chat')
+
+    expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
+    expect(screen.getByRole('img', { name: '小波功率热力图与影响锥' })).toBeVisible()
+    expect(screen.getByRole('img', { name: '全局小波谱图' })).toBeVisible()
+    const preview = screen.getByRole('region', { name: '预处理结果' })
+    expect(within(preview).getByText('去趋势 → 滑动平均')).toBeVisible()
+    expect(within(preview).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(mocks.getVariableData).not.toHaveBeenCalled()
+  })
+
   it('renders both charts from a saved turn independently of the current dataset', async () => {
     const dimensions = { time: 'year', lat: 'latitude', lon: 'longitude' }
     const data = { variable: 'temperature', dimensions, long_name: '地表温度', units: 'K', cache_hit: false }

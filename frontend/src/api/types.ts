@@ -250,6 +250,9 @@ export type AgentToolResult = {
     }
   }
   | { tool: 'identify_period'; selection: VariableDataRequest; data: PeriodResponse }
+  | { tool: 'power_spectrum'; selection: VariableDataRequest; period_range: [number, number] | null; data: PowerSpectrumResponse }
+  | { tool: 'wavelet_analysis'; selection: VariableDataRequest; period_range: [number, number] | null; data: WaveletResponse }
+  | { tool: 'preview_preprocessing'; selection: SelectionRequest; data: PreprocessResponse }
   | AgentPlotResult
 )
 

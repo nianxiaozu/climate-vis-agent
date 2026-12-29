@@ -40,8 +40,8 @@ def create_chat_model() -> ChatOpenAI | None:
         model_kwargs=request_options,
         use_responses_api=False,
         http_socket_options=(),
-        timeout=30,
-        max_retries=0,
+        timeout=60,
+        max_retries=3,
     )
 
 
@@ -62,3 +62,10 @@ def invoke_chat_model(
     if reply.response_metadata.get("finish_reason") in {"length", "content_filter"}:
         raise ModelError("模型响应提前结束。")
     return reply
+
+
+
+if __name__ == "__main__":
+    model = create_chat_model()
+    response = invoke_chat_model(model, ["Hello, how are you?"])
+    print(response)
