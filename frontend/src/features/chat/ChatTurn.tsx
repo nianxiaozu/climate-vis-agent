@@ -96,9 +96,10 @@ const ToolCallCard = memo(function ToolCallCard({ call, result, checkpoint, turn
   )
 })
 
-function ActivityTimeline({ response, timeline, turnId, live, runningIds, failed }: {
-  response: ChatContent; timeline: ChatTimelineEntry[]; turnId: number; live: boolean; runningIds: string[]; failed: boolean
+function ActivityTimeline({ response, timeline, turnId, live, runningIds, failed, cardRevision }: {
+  response: ChatContent; timeline: ChatTimelineEntry[]; turnId: number; live: boolean; runningIds: string[]; failed: boolean; cardRevision: string
 }) {
+  const [expanded, setExpanded] = useState(true)
   const calls = new Map(response.tool_calls.map((call) => [call.id, call]))
   const results = new Map(response.results.map((result) => [result.tool_call_id, result]))
   const checkpoints = new Map(response.plot_checkpoints?.map((checkpoint) => [checkpoint.tool_call_id, checkpoint]))
@@ -112,23 +113,25 @@ function ActivityTimeline({ response, timeline, turnId, live, runningIds, failed
 
   return (
     <section className={styles.timeline} aria-label="执行过程">
-      <h3>执行过程</h3>
-      <ol className={styles.timelineItems}>
-        {entries.map((entry, index) => {
-          if (entry.type === 'reply') return (
-            <li key={`reply-${index}`}><StreamTextCard title="中间回复" text={entry.text} streaming={live} /></li>
-          )
-          const call = calls.get(entry.id)
-          if (!call) return null
-          return (
-            <li key={`tool-${call.id}`}>
-              <ToolCallCard call={call} result={results.get(call.id)} checkpoint={checkpoints.get(call.id)}
-                turnId={turnId} live={live} running={live && runningIds.includes(call.id)}
-                interrupted={failed && runningIds.includes(call.id)} />
-            </li>
-          )
-        })}
-      </ol>
+      <details open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+        <summary className={styles.timelineSummary}>执行过程</summary>
+        <ol key={cardRevision} className={styles.timelineItems}>
+          {entries.map((entry, index) => {
+            if (entry.type === 'reply') return (
+              <li key={`reply-${index}`}><StreamTextCard title="中间回复" text={entry.text} streaming={live} /></li>
+            )
+            const call = calls.get(entry.id)
+            if (!call) return null
+            return (
+              <li key={`tool-${call.id}`}>
+                <ToolCallCard call={call} result={results.get(call.id)} checkpoint={checkpoints.get(call.id)}
+                  turnId={turnId} live={live} running={live && runningIds.includes(call.id)}
+                  interrupted={failed && runningIds.includes(call.id)} />
+              </li>
+            )
+          })}
+        </ol>
+      </details>
     </section>
   )
 }
@@ -215,7 +218,7 @@ export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTur
         <div className={styles.messageContent}>
           <div className={styles.messageMeta}><strong>Climate Agent</strong></div>
           {summary && <StreamTextCard key={`summary-${cardRevision}`} title="思考摘要" text={summary} streaming={streaming} />}
-          {content && <ActivityTimeline key={`timeline-${cardRevision}`} response={content} timeline={timeline} turnId={turn.id}
+          {content && <ActivityTimeline cardRevision={cardRevision} response={content} timeline={timeline} turnId={turn.id}
             live={live} runningIds={progress?.runningIds ?? []} failed={outcome.status === 'failed'} />}
           {outcome.status !== 'failed' && content?.answer && <MessageBody>{content.answer}</MessageBody>}
           {response?.status === 'limit_reached' && <p className={styles.limit}>已达到本轮工具调用上限</p>}

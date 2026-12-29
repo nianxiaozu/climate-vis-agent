@@ -998,7 +998,7 @@ describe('Application shell', () => {
     expect(screen.getByText('核对时间维度。')).toBeVisible()
     const tools = within(screen.getByRole('region', { name: '执行过程' }))
     expect(tools.getByText('运行中…')).toBeVisible()
-    const timelineLabels = () => Array.from(screen.getByRole('region', { name: '执行过程' }).querySelectorAll('summary'),
+    const timelineLabels = () => Array.from(screen.getByRole('region', { name: '执行过程' }).querySelectorAll('ol > li > details > summary'),
       (item) => item.firstChild?.textContent)
     expect(timelineLabels()).toEqual(['中间回复', '绘制时间序列'])
 
@@ -1031,7 +1031,10 @@ describe('Application shell', () => {
     expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
     expect(screen.queryByText('Agent 正在处理…')).not.toBeInTheDocument()
     expect(timelineLabels()).toEqual(expectedOrder)
-    const chartCard = within(screen.getByRole('region', { name: '执行过程' })).getByText('完成 · 12 ms').closest('details')!
+    const timeline = within(screen.getByRole('region', { name: '执行过程' }))
+    const timelineHeading = timeline.getByText('执行过程')
+    expect(timelineHeading.closest('details')).toHaveAttribute('open')
+    const chartCard = timeline.getByText('完成 · 12 ms').closest('details')!
     const reasoningCard = screen.getByText('思考摘要')
     const intermediateCards = screen.getAllByText('中间回复')
     for (const card of [chartCard, reasoningCard.closest('details'), ...intermediateCards.map((item) => item.closest('details'))]) {
@@ -1047,6 +1050,14 @@ describe('Application shell', () => {
     expect(screen.getByText('再核对数据集。')).toBeVisible()
     expect(within(chartCard).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
 
+    await user.click(timelineHeading)
+    expect(timelineHeading.closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByText('先读取时间坐标。')).not.toBeVisible()
+    expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
+    await user.click(timelineHeading)
+    expect(screen.getByText('先读取时间坐标。')).toBeVisible()
+    expect(within(chartCard).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+
     mocks.getAgentConversationHistory.mockImplementation(async (id: string) => ({
       turns: id === CONVERSATION.id ? [{
         id: 42, message: '绘制时间序列', filename: null, context: { dataset_id: null, selection: null }, response, error: null,
@@ -1057,6 +1068,7 @@ describe('Application shell', () => {
     renderAt('/chat')
     const [restored] = await screen.findAllByText('中间回复')
     expect(timelineLabels()).toEqual(expectedOrder)
+    expect(screen.getByText('执行过程').closest('details')).toHaveAttribute('open')
     expect(restored.closest('details')).not.toHaveAttribute('open')
     await user.click(restored)
     expect(screen.getByText('先读取时间坐标。')).toBeVisible()
