@@ -1,4 +1,4 @@
-"""同步聊天接口的请求、工具记录与结果。"""
+"""Agent 聊天请求、工具记录与历史结果。"""
 
 from datetime import datetime
 from typing import Annotated, Literal
@@ -136,6 +136,7 @@ ToolResult = Annotated[
 class ChatResponse(BaseModel):
     status: Literal["completed", "limit_reached", "awaiting_mapping"]
     answer: str
+    reasoning_summary: str | None = None
     tool_calls: list[ToolCallRecord]
     results: list[ToolResult]
     plot_checkpoints: list[PlotCheckpoint] = Field(default_factory=list)

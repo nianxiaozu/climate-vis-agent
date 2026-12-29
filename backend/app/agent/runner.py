@@ -9,17 +9,19 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from app.agent.model import ModelError, invoke_chat_model
+from app.agent.model import ModelError, invoke_chat_model, reasoning_summary, visible_answer
 from app.agent.plotting import plot_summary
 from app.agent.result_summaries import analysis_summary
-from app.agent.tools import TOOLS, ToolContext, record_tool_call, rejected_tool_call
+from app.agent.tools import TOOLS, ToolContext, publish_tool_result, record_tool_call, rejected_tool_call
 from app.schemas.agent import (
     ChatContext, ChatRequest, ChatResponse, ConversationTurn, PeriodResult, PlotResult,
     PowerSpectrumResult, PreprocessingResult, WaveletResult,
 )
 from app.schemas.datasets import DimensionMapping
+from app.schemas.agent_stream import ModelStarted, PublishProgress
 from app.services.dataset_store import DatasetStore
 
 
@@ -51,10 +53,13 @@ def build_chat_graph(model: BaseChatModel):
     model_with_tools = model.bind_tools(TOOLS)
 
     def call_model(
-        state: ChatState,
+        state: ChatState, runtime: Runtime[ToolContext],
     ) -> Command[Literal["tools", "report_invalid_calls", "__end__"]]:
         messages = state["messages"]
-        reply = invoke_chat_model(model_with_tools, messages)
+        publish = runtime.stream_writer if runtime.context.streaming else None
+        if publish:
+            publish(ModelStarted())
+        reply = invoke_chat_model(model_with_tools, messages, publish)
         calls = [*reply.tool_calls, *reply.invalid_tool_calls]
         used_ids = {
             message.tool_call_id for message in messages if isinstance(message, ToolMessage)
@@ -73,7 +78,7 @@ def build_chat_graph(model: BaseChatModel):
             destination = "tools"
         elif reply.invalid_tool_calls:
             destination = "report_invalid_calls"
-        elif reply.text.strip():
+        elif visible_answer(reply).strip():
             destination = END
         else:
             raise ModelError("模型未返回可用的答复。")
@@ -91,16 +96,16 @@ def build_chat_graph(model: BaseChatModel):
     )
 
 
-def report_invalid_calls(state: ChatState) -> dict[str, list[ToolMessage]]:
+def report_invalid_calls(state: ChatState, runtime: Runtime[ToolContext]) -> dict[str, list[ToolMessage]]:
     # LangChain 将解析失败的调用与可执行调用分开。为每个失败调用补上对应消息。
     reply = next(
         message for message in reversed(state["messages"]) if isinstance(message, AIMessage)
     )
-    return {
-        "messages": [
-            rejected_tool_call(call["id"], call["name"]) for call in reply.invalid_tool_calls
-        ]
-    }
+    messages = [rejected_tool_call(call["id"], call["name"]) for call in reply.invalid_tool_calls]
+    if runtime.context.streaming:
+        for message in messages:
+            publish_tool_result(runtime.stream_writer, message)
+    return {"messages": messages}
 
 
 def after_tools(state: ChatState) -> Literal["model", "__end__"]:
@@ -171,7 +176,7 @@ class ClimateAgent:
 
     def chat(
         self, request: ChatRequest, store: DatasetStore, history: Sequence[ConversationTurn] = (),
-        *, saved_plot_mappings: dict[str, DimensionMapping] | None = None,
+        *, saved_plot_mappings: dict[str, DimensionMapping] | None = None, publish: PublishProgress | None = None,
     ) -> ChatResponse:
         context = request.context
         previous_preprocessing = {
@@ -186,23 +191,29 @@ class ClimateAgent:
             "dataset_selected": context.dataset_id is not None,
             "selection": context.selection.model_dump(mode="json") if context.selection else None,
         }
-        state = self.graph.invoke(
-            {
-                "messages": [
-                    SystemMessage(content=SYSTEM_PROMPT),
-                    *_history_messages(history, context),
-                    HumanMessage(content=json.dumps(user_input, ensure_ascii=False)),
-                ],
-                "limit_reached": False,
-            },
-            # 同一轮只访问一个数据集。保留工具执行顺序，避免并行占用计算资源。
-            config={"max_concurrency": 1, "recursion_limit": 3 * MAX_TOOL_CALLS + 2},
-            context=ToolContext(
-                store=store, selection=context.selection, dataset_id=context.dataset_id,
-                saved_plot_mappings=saved_plot_mappings or {},
-                previous_preprocessing=previous_preprocessing,
-            ),
+        state: ChatState = {
+            "messages": [
+                SystemMessage(content=SYSTEM_PROMPT),
+                *_history_messages(history, context),
+                HumanMessage(content=json.dumps(user_input, ensure_ascii=False)),
+            ],
+            "limit_reached": False,
+        }
+        # 同一轮只访问一个数据集。保留工具执行顺序，避免并行占用计算资源。
+        config = {"max_concurrency": 1, "recursion_limit": 3 * MAX_TOOL_CALLS + 2}
+        tool_context = ToolContext(
+            store=store, selection=context.selection, dataset_id=context.dataset_id,
+            saved_plot_mappings=saved_plot_mappings or {}, previous_preprocessing=previous_preprocessing,
+            streaming=publish is not None,
         )
+        if publish is None:
+            state = self.graph.invoke(state, config=config, context=tool_context)
+        else:
+            for mode, value in self.graph.stream(state, config=config, context=tool_context, stream_mode=["custom", "values"]):
+                if mode == "custom":
+                    publish(value)
+                else:
+                    state = value
         messages = state["messages"]
         executions = [message.artifact for message in messages if isinstance(message, ToolMessage)]
         checkpoints = [execution.checkpoint for execution in executions if execution.checkpoint is not None]
@@ -211,10 +222,11 @@ class ClimateAgent:
         elif state["limit_reached"]:
             status, answer = "limit_reached", "本轮工具调用已达到上限。你可以缩小问题范围后再试。"
         else:
-            status, answer = "completed", messages[-1].text
+            status, answer = "completed", visible_answer(messages[-1])
         return ChatResponse(
             status=status,
             answer=answer,
+            reasoning_summary="\n\n".join(filter(None, (reasoning_summary(message) for message in messages))) or None,
             tool_calls=[execution.record for execution in executions],
             results=[execution.result for execution in executions if execution.result is not None],
             plot_checkpoints=checkpoints,

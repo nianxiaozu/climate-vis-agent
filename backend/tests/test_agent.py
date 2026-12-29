@@ -3,12 +3,14 @@
 import json
 from collections import deque
 from functools import partial
+from threading import Event
 from uuid import UUID, uuid4
 
 import httpx2
 import numpy as np
 import pytest
 import xarray as xr
+from fastapi import WebSocketDisconnect
 from langchain_openai import ChatOpenAI
 
 from app.agent import model
@@ -18,6 +20,7 @@ from app.services.dataset_store import DatasetStore
 
 
 CHAT = "/api/v1/agent/chat"
+SOCKET = "/api/v1/agent/ws"
 CONVERSATIONS = "/api/v1/agent/conversations"
 
 
@@ -38,6 +41,7 @@ def agent_client(monkeypatch, request):
     monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
     monkeypatch.setenv("LLM_BASE_URL", "https://model.example/v1/")
     monkeypatch.setenv("LLM_API_KEY", api_key)
+    monkeypatch.setenv("LLM_REASONING_SUMMARY", "")
     replies = deque()
     requests = []
 
@@ -54,6 +58,8 @@ def agent_client(monkeypatch, request):
             raise reply
         if callable(reply):
             reply = reply(payload)
+        if isinstance(reply, httpx2.Response):
+            return reply
         return httpx2.Response(200, json={
             "id": "mock-completion",
             "model": "test-model",
@@ -83,6 +89,146 @@ def chat_input(dataset_id: str, *, time_dimension: bool = True) -> dict:
             "selection": {"variable": "signal", "dimensions": {"time": "year"} if time_dimension else {}},
         },
     }
+
+
+class ChatChunks(httpx2.SyncByteStream):
+    def __init__(self, deltas, finish="stop", pause_after=None):
+        self.deltas = deltas
+        self.finish = finish
+        self.pause_after = pause_after
+
+    def __iter__(self):
+        for index, delta in enumerate([*self.deltas, {}]):
+            payload = {
+                "id": "stream-completion", "model": "test-model", "object": "chat.completion.chunk", "created": 0,
+                "choices": [{"index": 0, "delta": delta, "finish_reason": self.finish if index == len(self.deltas) else None}],
+            }
+            yield f"data: {json.dumps(payload)}\n\n".encode()
+            if self.pause_after and index == self.pause_after[0]:
+                assert self.pause_after[1].wait(5), "The client did not receive a live model delta."
+        yield b"data: [DONE]\n\n"
+
+
+def stream_reply(deltas, *, finish="stop", pause_after=None):
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"},
+                           stream=ChatChunks(deltas, finish, pause_after))
+
+
+def test_websocket_streams_while_model_and_tool_are_running(agent_client, dataset_id, store, monkeypatch):
+    client, replies, requests = agent_client
+    allow_tool = Event()
+    allow_answer = Event()
+    read_metadata = store.get_metadata
+
+    def delayed_metadata(identifier):
+        assert allow_tool.wait(5), "The client did not receive tool_started during execution."
+        return read_metadata(identifier)
+
+    monkeypatch.setattr(store, "get_metadata", delayed_metadata)
+    replies.extend([
+        stream_reply([
+            {"role": "assistant", "tool_calls": [{"index": 0, **tool_call("inspect-live", "inspect_dataset", "{")}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]},
+        ], finish="tool_calls"),
+        stream_reply([
+            {"role": "assistant", "content": "<th"},
+            {"content": "ink>hidden sample</thi"},
+            {"content": "nk>已检查"},
+            {"content": "数据。"},
+        ], pause_after=(2, allow_answer)),
+        stream_reply([{"role": "assistant", "content": "下一轮回复。"}]),
+    ])
+    conversation = str(uuid4())
+
+    with client.websocket_connect(SOCKET, headers={"origin": "http://testserver"}) as socket:
+        socket.send_json({"type": "chat", "request": {
+            **chat_input(dataset_id), "conversation_id": conversation, "create_conversation": True,
+        }})
+        assert socket.receive_json() == {"type": "model_started"}
+        started = socket.receive_json()
+        assert started["type"] == "tool_started"
+        assert started["call"]["id"] == "inspect-live"
+        allow_tool.set()
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished"
+        assert finished["result"]["data"]["filename"] == "signal.nc"
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json() == {"type": "answer_delta", "text": "已检查"}
+        allow_answer.set()
+        assert socket.receive_json() == {"type": "answer_delta", "text": "数据。"}
+        completed = socket.receive_json()
+        assert completed["type"] == "completed"
+        result = completed["response"]
+        assert result["answer"] == "已检查数据。"
+        assert result["reasoning_summary"] is None
+        history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
+        assert history["turns"][0]["response"] == result
+
+        socket.send_json({"type": "chat", "request": {"message": "继续", "conversation_id": conversation}})
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["text"] == "下一轮回复。"
+        assert socket.receive_json()["type"] == "completed"
+
+    assert all(request["stream"] is True for request in requests)
+    assert requests[1]["messages"][-1]["tool_call_id"] == "inspect-live"
+
+
+def test_websocket_rejects_cross_origin_and_invalid_messages(client):
+    with pytest.raises(WebSocketDisconnect) as denied, client.websocket_connect(
+        SOCKET, headers={"origin": "https://other.example"},
+    ):
+        pytest.fail("A cross-origin connection was accepted")
+    assert denied.value.code == 1008
+
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_text("invalid json")
+        assert socket.receive_json()["status"] == 422
+        socket.send_bytes(b"unsupported binary message")
+        assert socket.receive_json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_websocket_streams_and_saves_only_public_reasoning_summary(monkeypatch, request):
+    monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
+    monkeypatch.setenv("LLM_BASE_URL", "https://model.example/v1/")
+    monkeypatch.setenv("LLM_API_KEY", "mock-key")
+    monkeypatch.setenv("LLM_REASONING_SUMMARY", "auto")
+
+    def respond(outbound):
+        assert outbound.url.path == "/v1/responses"
+        payload = json.loads(outbound.content)
+        assert payload["stream"] is True and payload["reasoning"] == {"summary": "auto"}
+        events = [
+            {"type": "response.output_item.added", "output_index": 0, "item": {
+                "id": "rs_demo", "type": "reasoning", "summary": [], "encrypted_content": "opaque-test-data",
+            }},
+            {"type": "response.reasoning_summary_text.delta", "output_index": 0, "item_id": "rs_demo",
+             "summary_index": 0, "delta": "先核对"},
+            {"type": "response.reasoning_summary_text.delta", "output_index": 0, "item_id": "rs_demo",
+             "summary_index": 0, "delta": "时间单位。"},
+            {"type": "response.output_text.delta", "output_index": 1, "content_index": 0,
+             "item_id": "msg_demo", "delta": "时间单位为年。", "logprobs": []},
+        ]
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content="".join(
+            f"data: {json.dumps({**event, 'sequence_number': number})}\n\n" for number, event in enumerate(events)
+        ).encode())
+
+    with httpx2.Client(transport=httpx2.MockTransport(respond)) as transport:
+        monkeypatch.setattr(model, "ChatOpenAI", partial(ChatOpenAI, http_client=transport))
+        client = request.getfixturevalue("client")
+        conversation = str(uuid4())
+        with client.websocket_connect(SOCKET) as socket:
+            socket.send_json({"type": "chat", "request": {
+                "message": "说明时间单位", "conversation_id": conversation, "create_conversation": True,
+            }})
+            assert socket.receive_json()["type"] == "model_started"
+            assert socket.receive_json() == {"type": "reasoning_delta", "text": "先核对"}
+            assert socket.receive_json() == {"type": "reasoning_delta", "text": "时间单位。"}
+            assert socket.receive_json() == {"type": "answer_delta", "text": "时间单位为年。"}
+            completed = socket.receive_json()
+            assert "opaque-test-data" not in json.dumps(completed)
+        history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
+        assert completed["response"] == history["turns"][0]["response"]
+        assert completed["response"]["reasoning_summary"] == "先核对时间单位。"
 
 
 def test_chat_inspects_and_identifies_period_through_real_services(agent_client, dataset_id):
@@ -470,9 +616,16 @@ def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selecte
     assert partial["results"][0]["data"]["values"] == ([5.5, 9.5] if selected else [1.5, 5.5, 9.5])
     assert client.post(resume_path, json=line_request).json() == partial
 
-    resumed = client.post(resume_path, json={"tool_call_id": "map", "dimensions": map_dims})
-    assert resumed.status_code == 200, resumed.text
-    complete = resumed.json()
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "resume_plot", "conversation_id": conversation_id, "turn_id": turn["id"],
+                          "request": {"tool_call_id": "map", "dimensions": map_dims}})
+        started = socket.receive_json()
+        assert started["type"] == "tool_started" and started["call"]["id"] == "map"
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished" and finished["result"]["tool_call_id"] == "map"
+        event = socket.receive_json()
+        assert event["type"] == "completed"
+        complete = event["response"]
     assert complete["status"] == "completed"
     assert complete["plot_checkpoints"] == []
     assert complete["results"][1]["data"]["values"] == ([[6, 7], [8, 9]] if selected else [[4, 5], [6, 7]])

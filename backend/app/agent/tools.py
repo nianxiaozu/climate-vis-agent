@@ -40,6 +40,7 @@ from app.schemas.analysis import (
     PowerSpectrumRequest,
     WaveletRequest,
 )
+from app.schemas.agent_stream import PublishProgress, ToolFinished, ToolStarted
 from app.schemas.datasets import DimensionMapping, Selection, VariableDataRequest, VariableMetadata
 from app.schemas.preprocess import OperationSpec, PreprocessRequest
 from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_wavelet
@@ -56,6 +57,7 @@ class ToolContext:
     dataset_id: str | None
     saved_plot_mappings: dict[str, DimensionMapping] = field(default_factory=dict)
     previous_preprocessing: dict[str, PreprocessingResult] = field(default_factory=dict)
+    streaming: bool = False
 
     def require_dataset(self) -> str:
         if self.dataset_id is None:
@@ -425,6 +427,23 @@ def record_tool_call(
     request: ToolCallRequest,
     execute: Callable[[ToolCallRequest], ToolMessage | Command],
 ) -> ToolMessage:
+    publish = request.runtime.stream_writer if request.runtime.context.streaming else None
+    message = _execute_tool_call(request, execute, publish)
+    if publish:
+        publish_tool_result(publish, message)
+    return message
+
+
+def publish_tool_result(publish: PublishProgress, message: ToolMessage) -> None:
+    execution = message.artifact
+    publish(ToolFinished(call=execution.record, result=execution.result, checkpoint=execution.checkpoint))
+
+
+def _execute_tool_call(
+    request: ToolCallRequest,
+    execute: Callable[[ToolCallRequest], ToolMessage | Command],
+    publish: PublishProgress | None,
+) -> ToolMessage:
     """保留经过校验的参数与耗时，将完整结果保存在 ToolMessage.artifact 中。"""
     started = perf_counter()
     call = request.tool_call
@@ -446,6 +465,8 @@ def record_tool_call(
                 "INVALID_TOOL_ARGUMENTS", "工具参数格式或取值无效。"
             ) from exc
         arguments = parsed.model_dump(mode="json")
+        if publish:
+            publish(ToolStarted(call=ToolCallRecord(id=call_id, name=call["name"], arguments=arguments, duration_ms=0)))
         message = execute(request)
         if not isinstance(message, ToolMessage):
             raise TypeError("气候分析工具须返回 ToolMessage。")

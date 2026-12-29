@@ -22,6 +22,7 @@ export function ChatPage() {
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
   } = useChatSession()
   const messages = useRef<HTMLDivElement>(null)
+  const stickToBottom = useRef(true)
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
     : activeId && (!current || current.loading) ? '正在读取数据集结构。'
     : current?.error ? '请在数据上下文中重试读取，或切换数据集。'
@@ -30,8 +31,12 @@ export function ChatPage() {
     : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。' : null
 
   const lastTurn = turns.at(-1)
+  const lastKey = lastTurn?.localId ?? lastTurn?.id
   useEffect(() => {
-    if (messages.current) messages.current.scrollTop = messages.current.scrollHeight
+    stickToBottom.current = true
+  }, [conversationId, lastKey])
+  useEffect(() => {
+    if (stickToBottom.current && messages.current) messages.current.scrollTop = messages.current.scrollHeight
   }, [lastTurn])
 
   function sendMessage() {
@@ -64,6 +69,9 @@ export function ChatPage() {
         <div
           className={styles.messages}
           ref={messages}
+          onScroll={({ currentTarget }) => {
+            stickToBottom.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64
+          }}
           role="log"
           aria-label="聊天消息"
         >
@@ -81,7 +89,7 @@ export function ChatPage() {
           </div>}
           {turns.length > 0 ? (
             <ol className={styles.turns}>
-              {turns.map((turn) => <ChatTurnView key={turn.id} turn={turn} />)}
+              {turns.map((turn) => <ChatTurnView key={turn.localId ?? turn.id} turn={turn} />)}
             </ol>
           ) : !historyLoading && !historyError && <ChatEmptyState />}
         </div>

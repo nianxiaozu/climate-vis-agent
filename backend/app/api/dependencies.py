@@ -2,12 +2,13 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends
+from starlette.requests import HTTPConnection
 
 from app.services.conversation_store import ConversationStore
 
 
-def get_conversation_store(request: Request) -> ConversationStore:
+def get_conversation_store(request: HTTPConnection) -> ConversationStore:
     return request.app.state.conversation_store
 
 

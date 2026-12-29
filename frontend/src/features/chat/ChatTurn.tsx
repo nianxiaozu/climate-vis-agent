@@ -1,15 +1,16 @@
-import { useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Alert } from 'antd'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import type { AgentChatResponse, AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult } from '../../api/types'
+import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
 import { PeriodResult, PowerSpectrumResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
 import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
 import workspaceStyles from '../workspace/workspace.module.css'
 import type { ChatTurn } from './ChatSessionContext'
+import type { ChatContent } from './chatProgress'
 import { PlotMappingForm } from './PlotMappingForm'
 import styles from './chat.module.css'
 
@@ -33,14 +34,26 @@ function MessageBody({ children }: { children: string }) {
   )
 }
 
-function ToolCallCard({ call, result, checkpoint, turnId }: {
+const ToolCallCard = memo(function ToolCallCard({ call, result, checkpoint, turnId, live, running, interrupted }: {
   call: AgentToolCall
   result: AgentToolResult | undefined
   checkpoint: AgentPlotSelection | undefined
   turnId: number
+  live: boolean
+  running: boolean
+  interrupted: boolean
 }) {
-  const [open, setOpen] = useState(Boolean(checkpoint))
+  const [open, setOpen] = useState(Boolean(checkpoint || (live && result && result.tool !== 'inspect_dataset')))
   const [hasOpened, setHasOpened] = useState(open)
+  const previous = useRef({ result, checkpoint })
+  useEffect(() => {
+    if ((checkpoint && !previous.current.checkpoint)
+      || (live && result && result !== previous.current.result && result.tool !== 'inspect_dataset')) {
+      setOpen(true)
+      setHasOpened(true)
+    }
+    previous.current = { result, checkpoint }
+  }, [checkpoint, result, live])
   const chained = result && 'input_result_id' in result ? result.input_result_id : null
   const averaged = result && 'selection' in result && 'reduce_dims' in result.selection
     ? result.selection.reduce_dims : undefined
@@ -54,8 +67,9 @@ function ToolCallCard({ call, result, checkpoint, turnId }: {
     }}>
       <summary>
         <span>{label}</span>
-        <span className={call.error ? styles.toolError : styles.muted}>
-          {call.error ? '失败' : checkpoint ? '等待映射' : '完成'} · {call.duration_ms} ms
+        <span className={call.error || interrupted ? styles.toolError : running ? styles.toolRunning : styles.muted}>
+          {interrupted ? '已中断' : running ? '运行中…'
+            : `${call.error ? '失败' : checkpoint ? '等待映射' : '完成'} · ${call.duration_ms} ms`}
           {chained && ' · 使用预处理结果'}
         </span>
       </summary>
@@ -80,9 +94,11 @@ function ToolCallCard({ call, result, checkpoint, turnId }: {
       )}
     </details>
   )
-}
+})
 
-function ToolCalls({ response, turnId }: { response: AgentChatResponse; turnId: number }) {
+function ToolCalls({ response, turnId, live, runningIds, failed }: {
+  response: ChatContent; turnId: number; live: boolean; runningIds: string[]; failed: boolean
+}) {
   const results = new Map(response.results.map((result) => [result.tool_call_id, result]))
   const checkpoints = new Map(response.plot_checkpoints?.map((checkpoint) => [checkpoint.tool_call_id, checkpoint]))
   return (
@@ -90,7 +106,8 @@ function ToolCalls({ response, turnId }: { response: AgentChatResponse; turnId: 
       <h3>工具调用记录</h3>
       {response.tool_calls.map((call) => (
         <ToolCallCard key={call.id} call={call} result={results.get(call.id)}
-          checkpoint={checkpoints.get(call.id)} turnId={turnId} />
+          checkpoint={checkpoints.get(call.id)} turnId={turnId} live={live}
+          running={live && runningIds.includes(call.id)} interrupted={failed && runningIds.includes(call.id)} />
       ))}
     </section>
   )
@@ -134,11 +151,25 @@ function ChatPlot({ result, turnId }: { result: AgentPlotResult; turnId: number 
   )
 }
 
-export function ChatTurnView({ turn }: { turn: ChatTurn }) {
-  const { request, outcome } = turn
+function ReasoningSummary({ text, live }: { text: string; live: boolean }) {
+  const [open, setOpen] = useState(live)
+  return (
+    <details className={styles.reasoning} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>思考摘要</summary>
+      <MessageBody>{text}</MessageBody>
+    </details>
+  )
+}
+
+export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTurn }) {
+  const { request, outcome, progress } = turn
   const { selection } = request.context
   const source = [turn.filename, selection?.variable, selection?.time_range?.join(' – ')].filter(Boolean).join(' · ')
   const reduced = selection?.reduce_dims
+  const response = outcome.status === 'answered' ? outcome.response : undefined
+  const content = progress?.content ?? response
+  const live = outcome.status === 'pending' || (outcome.status === 'answered' && Boolean(progress))
+  const summary = content?.reasoning_summary?.trim()
 
   return (
     <li className={styles.turn}>
@@ -157,18 +188,18 @@ export function ChatTurnView({ turn }: { turn: ChatTurn }) {
         <img className={styles.avatar} src={`${import.meta.env.BASE_URL}agent-icon.svg`} alt="" />
         <div className={styles.messageContent}>
           <div className={styles.messageMeta}><strong>Climate Agent</strong></div>
-          {outcome.status === 'pending' && <p className={`${styles.messageBody} ${styles.muted}`} role="status">正在等待 Agent 回复…</p>}
+          {summary && <ReasoningSummary text={summary} live={live} />}
+          {content?.answer && <MessageBody>{content.answer}</MessageBody>}
+          {response?.status === 'limit_reached' && <p className={styles.limit}>已达到本轮工具调用上限</p>}
+          {content && content.tool_calls.length > 0 && <ToolCalls response={content} turnId={turn.id} live={live}
+            runningIds={progress?.runningIds ?? []} failed={outcome.status === 'failed'} />}
+          {outcome.status === 'pending' && <p className={styles.muted} role="status">{
+            content?.answer || content?.tool_calls.length ? 'Agent 正在处理…' : '正在等待 Agent 回复…'
+          }</p>}
           {outcome.status === 'failed' && <Alert type="error" showIcon title={outcome.message}
             description={outcome.code && <code>{outcome.code}</code>} />}
-          {outcome.status === 'answered' && (
-            <>
-              {outcome.response.answer && <MessageBody>{outcome.response.answer}</MessageBody>}
-              {outcome.response.status === 'limit_reached' && <p className={styles.limit}>已达到本轮工具调用上限</p>}
-              {outcome.response.tool_calls.length > 0 && <ToolCalls response={outcome.response} turnId={turn.id} />}
-            </>
-          )}
         </div>
       </div>
     </li>
   )
-}
+})

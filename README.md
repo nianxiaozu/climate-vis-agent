@@ -19,7 +19,7 @@
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
 
-`/chat` 通过 [Agent 聊天 API](#agent-聊天-api) 使用工作台当前的数据集和变量选择，展示模型答复、实际工具调用、周期识别结果、时间序列图和经纬度空间场图。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
+`/chat` 使用 Agent 侧栏中标为「当前」的数据集和变量设置，实时展示模型回复、工具进度和分析结果。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。 [Agent 聊天 API](#agent-聊天-api)
 
 ## 后端环境准备
 
@@ -345,13 +345,33 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 ## Agent 聊天 API
 
-`POST /api/v1/agent/chat` 同步处理一条消息。后端用 LangChain 的 `ChatOpenAI` 连接支持函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。在 `backend/` 运行 `uv sync` 安装锁定依赖，将以下变量写入项目根目录的 `.env`，然后重启后端。`LLM_BASE_URL` 填接口前缀（例如 `https://api.openai.com/v1`）。环境变量可以覆盖 `.env` 中的值。
+Agent 页面通过 `/api/v1/agent/ws` 流式接收模型正文、工具进度和分析结果。后端用 LangChain 的 `ChatOpenAI` 连接支持流式输出和函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。在 `backend/` 运行 `uv sync` 安装锁定依赖，将以下变量写入项目根目录的 `.env`，然后重启后端。`LLM_BASE_URL` 填接口前缀（例如 `https://api.openai.com/v1`）。环境变量可以覆盖 `.env` 中的值。
 
 ```dotenv
 LLM_MODEL_NAME=your-tool-capable-model
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_API_KEY=your-api-key
 ```
+
+如果模型支持 OpenAI Responses API 的公开思考摘要，在 `.env` 中加上 `LLM_REASONING_SUMMARY=auto`。收到摘要时，Agent 页面实时显示可折叠的「思考摘要」，并随该轮保存。 [OpenAI 思考摘要文档](https://developers.openai.com/api/docs/guides/reasoning)
+
+### WebSocket 消息
+
+客户端连接 `WS /api/v1/agent/ws` 后，每次发送一条命令并等待本轮结束。连接可以复用来发送后续消息和确认绘图映射。
+
+| 方向 | `type` | 字段与用途 |
+| --- | --- | --- |
+| 客户端 → 服务端 | `chat` | `request` 使用下方的聊天请求格式 |
+| 客户端 → 服务端 | `resume_plot` | `conversation_id`、`turn_id` 和包含 `tool_call_id`、`dimensions` 的 `request` |
+| 服务端 → 客户端 | `model_started` | 一次模型调用开始，后续片段属于这次调用 |
+| 服务端 → 客户端 | `answer_delta`、`reasoning_delta` | `text` 为新增正文或公开摘要 |
+| 服务端 → 客户端 | `tool_started` | `call` 包含调用 ID、工具名和已校验参数 |
+| 服务端 → 客户端 | `tool_finished` | `call` 包含耗时与错误信息，`result` 或 `checkpoint` 在可用时返回 |
+| 服务端 → 客户端 | `completed`、`error` | `response` 为完整响应。失败时返回 `status` 和 `error` |
+
+命令成功写入历史后才发送 `completed`。浏览器断开时，已开始的操作仍可写入历史。下一条命令建立新连接。部署反向代理时，`/api/v1/agent/ws` 需要转发 WebSocket Upgrade，并保留浏览器使用的 `Host`。开发环境的 Vite 已配置这一代理。
+
+原有同步接口 `POST /api/v1/agent/chat` 和 HTTP 续画接口也可使用。
 
 请求示例中的 `dataset_id`、变量和时间维度应替换为当前数据集的实际值。
 
@@ -410,7 +430,7 @@ npm run dev
 应用包含两个独立路由：
 
 - `/workspace`：专业分析工作台，保留数据集、变量选择、时间范围、空间范围侧栏，以及数据/地图/图表/分析四个视图区域。
-- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集，再发消息。也可以先选好变量、维度和范围，供 Agent 使用。需要平均时可直接在消息里指定维度。侧栏可新建、切换会话，刷新后从后端加载历史。
+- `/chat`：独立的 Climate Agent 页面。可从数据集目录添加数据集，在侧栏配置变量、维度和范围。发消息时使用标为「当前」的数据集。侧栏可新建、切换会话，刷新后从后端加载历史。
 
 全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
 

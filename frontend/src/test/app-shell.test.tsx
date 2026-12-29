@@ -11,7 +11,7 @@ import { ConfigProvider } from 'antd'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentChatResponse, DatasetMetadata, SavedDimensionMapping } from '../api/types'
+import type { AgentChatResponse, AgentStreamProgress, DatasetMetadata, SavedDimensionMapping } from '../api/types'
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
@@ -26,12 +26,14 @@ const mocks = vi.hoisted(() => ({
   getVariablePreview: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
-  sendAgentMessage: vi.fn(),
-  resumeAgentPlot: vi.fn(),
   deleteAgentConversation: vi.fn(),
   getAgentConversations: vi.fn(),
   getAgentConversationHistory: vi.fn(),
 }))
+
+const agentSocket = vi.hoisted(() => ({ chat: vi.fn(), resumePlot: vi.fn(), close: vi.fn() }))
+
+vi.mock('../api/agentSocket', () => ({ createAgentSocket: () => agentSocket }))
 
 vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>()
@@ -132,8 +134,8 @@ beforeEach(() => {
   mocks.getVariablePreview.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
-  mocks.sendAgentMessage.mockReset()
-  mocks.resumeAgentPlot.mockReset()
+  agentSocket.chat.mockReset()
+  agentSocket.resumePlot.mockReset()
   mocks.deleteAgentConversation.mockReset().mockResolvedValue(undefined)
   mocks.getAgentConversations.mockReset().mockResolvedValue([])
   mocks.getAgentConversationHistory.mockReset().mockResolvedValue({ turns: [], next_before: null })
@@ -803,7 +805,7 @@ describe('Application shell', () => {
     mocks.getDatasetMetadata.mockImplementation(async (id: string) => id === DATASET_ID ? METADATA : {
       ...METADATA, filename: other.filename, variables: [{ ...METADATA.variables[0], name: 'precipitation' }],
     })
-    mocks.sendAgentMessage.mockResolvedValue({ status: 'completed', answer: '已读取数据。', tool_calls: [], results: [] })
+    agentSocket.chat.mockResolvedValue({ status: 'completed', answer: '已读取数据。', tool_calls: [], results: [] })
     const { router } = renderAt('/chat')
     const sidebar = within(screen.getByRole('complementary', { name: '对话侧栏' }))
 
@@ -838,12 +840,12 @@ describe('Application shell', () => {
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '读取所选变量')
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect(await screen.findByText('已读取数据。')).toBeVisible()
-    expect(mocks.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(agentSocket.chat).toHaveBeenCalledWith(expect.objectContaining({
       context: {
         dataset_id: DATASET_ID,
         selection: { variable: 'temperature', dimensions: { time: 'time', lat: 'lat', lon: null }, time_range: [1900, 2000] },
       },
-    }), expect.any(AbortSignal))
+    }), expect.any(AbortSignal), expect.any(Function))
 
     await user.click(sidebar.getByRole('button', { name: '返回工作台' }))
     expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
@@ -851,7 +853,7 @@ describe('Application shell', () => {
 
   it('renders Markdown in both sides of the conversation', async () => {
     const user = userEvent.setup()
-    mocks.sendAgentMessage.mockResolvedValue({
+    agentSocket.chat.mockResolvedValue({
       status: 'completed', tool_calls: [], results: [],
       answer: '## 分析结果\n\n| 变量 | 单位 |\n| --- | --- |\n| `temperature` | K |',
     })
@@ -892,7 +894,7 @@ describe('Application shell', () => {
     }
     mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
-    mocks.sendAgentMessage.mockResolvedValue(response)
+    agentSocket.chat.mockResolvedValue(response)
     renderAt('/workspace')
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
@@ -909,12 +911,12 @@ describe('Application shell', () => {
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), message)
     await user.click(screen.getByRole('button', { name: '发送' }))
 
-    await waitFor(() => expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
+    await waitFor(() => expect(agentSocket.chat).toHaveBeenCalledExactlyOnceWith({
       message,
       context: { dataset_id: DATASET_ID, selection },
       conversation_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
       create_conversation: true,
-    }, expect.any(AbortSignal)))
+    }, expect.any(AbortSignal), expect.any(Function)))
     expect(await screen.findByText(response.answer)).toBeVisible()
     const tools = screen.getByRole('region', { name: '工具调用记录' })
     expect(within(tools).getByText('完成 · 42 ms')).toBeVisible()
@@ -935,7 +937,7 @@ describe('Application shell', () => {
   it('shows chat API errors and keeps a late answer out of a new conversation', async () => {
     const user = userEvent.setup()
     let finish!: (response: AgentChatResponse) => void
-    mocks.sendAgentMessage
+    agentSocket.chat
       .mockRejectedValueOnce(new ApiError('Agent 尚未配置模型。', { status: 503, code: 'AGENT_NOT_CONFIGURED' }))
       .mockReturnValueOnce(new Promise<AgentChatResponse>((resolve) => { finish = resolve }))
     mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION, CONVERSATION])
@@ -958,6 +960,56 @@ describe('Application shell', () => {
     await act(async () => finish({ status: 'completed', answer: '过期的答复', tool_calls: [], results: [] }))
     expect(screen.queryByText('过期的答复')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
+  })
+
+  it('displays answer, reasoning summary and chart events before the turn finishes', async () => {
+    const user = userEvent.setup()
+    let finish!: (response: AgentChatResponse) => void
+    let receive!: (event: AgentStreamProgress) => void
+    agentSocket.chat.mockImplementation((_request, _signal, onProgress) => new Promise((resolve) => {
+      receive = onProgress
+      finish = resolve
+    }))
+    const call = { id: 'line-live', name: 'plot_time_series', arguments: {}, duration_ms: 12, error: null }
+    const result = {
+      tool: 'plot_time_series' as const, tool_call_id: call.id, dataset_id: DATASET_ID,
+      selection: { variable: 'signal', dimensions: { time: 'year' } },
+      data: {
+        variable: 'signal', dimensions: { time: 'year' }, dims: ['year'], shape: [2],
+        coordinates: { year: [2000, 2001] }, values: [1, 2], long_name: null, units: 'K', cache_hit: false,
+      },
+    }
+    renderAt('/chat')
+    await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+
+    act(() => {
+      receive({ type: 'model_started' })
+      receive({ type: 'reasoning_delta', text: '核对时间维度。' })
+      receive({ type: 'tool_started', call })
+    })
+    expect(screen.getByText('思考摘要')).toBeVisible()
+    expect(screen.getByText('核对时间维度。')).toBeVisible()
+    const tools = within(screen.getByRole('region', { name: '工具调用记录' }))
+    expect(tools.getByText('运行中…')).toBeVisible()
+
+    act(() => receive({ type: 'tool_finished', call, result, checkpoint: null }))
+    expect(await tools.findByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(tools.getByText('完成 · 12 ms')).toBeVisible()
+    act(() => {
+      receive({ type: 'model_started' })
+      receive({ type: 'answer_delta', text: '**已绘制**' })
+    })
+    expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+
+    await act(async () => finish({
+      turn_id: 42, status: 'completed', answer: '**已绘制**时间序列。',
+      reasoning_summary: '核对时间维度。', tool_calls: [call], results: [result],
+    }))
+    expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
+    expect(tools.getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(screen.queryByText('Agent 正在处理…')).not.toBeInTheDocument()
   })
 
   it('renders spectrum, wavelet and preprocessing results saved in chat history', async () => {
@@ -1115,8 +1167,8 @@ describe('Application shell', () => {
       saved = { dimensions }
       return saved
     })
-    mocks.sendAgentMessage.mockImplementation(async () => buildPlot())
-    mocks.resumeAgentPlot.mockImplementation(async (_conversationId, _turnId, body) => {
+    agentSocket.chat.mockImplementation(async () => buildPlot())
+    agentSocket.resumePlot.mockImplementation(async (_conversationId, _turnId, body) => {
       saved = { dimensions: { ...saved.dimensions, ...body.dimensions } }
       return buildPlot()
     })
@@ -1143,9 +1195,9 @@ describe('Application shell', () => {
     const tools = await screen.findByRole('region', { name: '工具调用记录' })
     await user.click(within(tools).getByText('绘制时间序列'))
     await screen.findByRole('img', { name: '变量序列 ECharts 图' })
-    expect(mocks.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(agentSocket.chat).toHaveBeenCalledWith(expect.objectContaining({
       context: { dataset_id: DATASET_ID, selection: { variable: 'temperature', dimensions: saved.dimensions } },
-    }), expect.any(AbortSignal))
+    }), expect.any(AbortSignal), expect.any(Function))
     await user.click(screen.getByRole('button', { name: '修改维度映射' }))
     const editor = screen.getByRole('form', { name: '维度角色映射' })
     await user.click(within(editor).getByRole('combobox', { name: '时间 (time)' }))
@@ -1193,7 +1245,7 @@ describe('Application shell', () => {
       }],
       next_before: null,
     })
-    mocks.resumeAgentPlot
+    agentSocket.resumePlot
       .mockRejectedValueOnce(new ApiError('绘图暂时失败。', { status: 500, code: 'DATASET_UNAVAILABLE' }))
       .mockResolvedValueOnce(completed)
     renderAt('/chat')
@@ -1211,11 +1263,11 @@ describe('Application shell', () => {
 
     expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
     expect(screen.queryByRole('form', { name: '维度角色映射' })).not.toBeInTheDocument()
-    expect(mocks.resumeAgentPlot).toHaveBeenCalledTimes(2)
-    expect(mocks.resumeAgentPlot).toHaveBeenLastCalledWith(
-      CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions }, expect.any(AbortSignal),
+    expect(agentSocket.resumePlot).toHaveBeenCalledTimes(2)
+    expect(agentSocket.resumePlot).toHaveBeenLastCalledWith(
+      CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions }, expect.any(AbortSignal), expect.any(Function),
     )
-    mocks.resumeAgentPlot.mockResolvedValueOnce(completed)
+    agentSocket.resumePlot.mockResolvedValueOnce(completed)
     await user.click(screen.getByRole('button', { name: '修改维度映射' }))
     const editor = screen.getByRole('form', { name: '维度角色映射' })
     expect(within(editor).getByRole('combobox', { name: /时间.*可选/ })).toHaveAttribute('aria-required', 'false')
@@ -1223,11 +1275,11 @@ describe('Application shell', () => {
     expect(save).toBeEnabled()
     await user.click(save)
     expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
-    expect(mocks.resumeAgentPlot).toHaveBeenLastCalledWith(
+    expect(agentSocket.resumePlot).toHaveBeenLastCalledWith(
       CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions: { ...dimensions, time: null }, replace: true },
-      expect.any(AbortSignal),
+      expect.any(AbortSignal), expect.any(Function),
     )
-    expect(mocks.sendAgentMessage).not.toHaveBeenCalled()
+    expect(agentSocket.chat).not.toHaveBeenCalled()
   })
 
   it('loads the selected conversation, switches histories, and loads earlier turns', async () => {
@@ -1257,7 +1309,7 @@ describe('Application shell', () => {
     const user = userEvent.setup()
     const saved = [CONVERSATION]
     mocks.getAgentConversations.mockImplementation(async () => [...saved])
-    mocks.sendAgentMessage.mockImplementation(async (request) => {
+    agentSocket.chat.mockImplementation(async (request) => {
       if (request.create_conversation) saved.unshift({ ...OTHER_CONVERSATION, id: request.conversation_id })
       return { status: 'completed', answer: '收到。', tool_calls: [], results: [] }
     })
@@ -1265,18 +1317,18 @@ describe('Application shell', () => {
     await screen.findByRole('button', { name: CONVERSATION.title })
     await user.click(screen.getByRole('button', { name: '新对话' }))
     await user.click(screen.getByRole('button', { name: '新对话' }))
-    expect(mocks.sendAgentMessage).not.toHaveBeenCalled()
+    expect(agentSocket.chat).not.toHaveBeenCalled()
     expect(within(screen.getByRole('list', { name: '历史会话' })).getAllByRole('listitem')).toHaveLength(1)
 
     const input = screen.getByRole('textbox', { name: '消息输入' })
     await user.type(input, '第一条消息')
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect(await screen.findByRole('button', { name: OTHER_CONVERSATION.title })).toHaveAttribute('aria-current', 'true')
-    const first = mocks.sendAgentMessage.mock.calls[0][0]
+    const first = agentSocket.chat.mock.calls[0][0]
     expect(first.create_conversation).toBe(true)
     await user.type(input, '继续追问')
     await user.click(screen.getByRole('button', { name: '发送' }))
-    const second = mocks.sendAgentMessage.mock.calls[1][0]
+    const second = agentSocket.chat.mock.calls[1][0]
     expect(second.conversation_id).toBe(first.conversation_id)
     expect(second.create_conversation).toBeUndefined()
   })

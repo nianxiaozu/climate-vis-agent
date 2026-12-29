@@ -283,11 +283,22 @@ export interface ResumePlotRequest {
 export interface AgentChatResponse {
   status: 'completed' | 'limit_reached' | 'awaiting_mapping'
   answer: string
+  reasoning_summary?: string | null
   tool_calls: AgentToolCall[]
   results: AgentToolResult[]
   plot_checkpoints?: AgentPlotSelection[]
   turn_id?: number | null
 }
+
+export type AgentStreamProgress =
+  | { type: 'model_started' }
+  | { type: 'answer_delta' | 'reasoning_delta'; text: string }
+  | { type: 'tool_started'; call: AgentToolCall }
+  | { type: 'tool_finished'; call: AgentToolCall; result: AgentToolResult | null; checkpoint: AgentPlotSelection | null }
+
+export type AgentStreamEvent = AgentStreamProgress
+  | { type: 'completed'; response: AgentChatResponse }
+  | { type: 'error'; status: number; error: { code: string; message: string; details: Record<string, JsonValue> } }
 
 export interface AgentConversation {
   id: string

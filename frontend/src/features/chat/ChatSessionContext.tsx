@@ -2,11 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom'
 
 import {
-  ApiError, deleteAgentConversation, getAgentConversationHistory, getAgentConversations, resumeAgentPlot, sendAgentMessage,
+  ApiError, deleteAgentConversation, getAgentConversationHistory, getAgentConversations,
 } from '../../api/client'
+import { createAgentSocket } from '../../api/agentSocket'
 import type {
-  AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory, ResumePlotRequest,
+  AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory, AgentStreamProgress, ResumePlotRequest,
 } from '../../api/types'
+import { updateChatProgress, type ChatProgress } from './chatProgress'
 
 type TurnOutcome =
   | { status: 'pending' }
@@ -15,9 +17,11 @@ type TurnOutcome =
 
 export interface ChatTurn {
   id: number
+  localId?: number
   request: AgentChatRequest
   filename: string | null
   outcome: TurnOutcome
+  progress?: ChatProgress
 }
 
 interface ChatSessionValue {
@@ -63,6 +67,7 @@ function errorMessage(error: unknown, fallback: string) {
 
 export function ChatSessionProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
+  const [connection] = useState(createAgentSocket)
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [listing, setListing] = useState(false)
@@ -87,7 +92,8 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     listRequest.current?.abort()
     historyRequest.current?.abort()
     sendRequest.current?.abort()
-  }, [])
+    connection.close()
+  }, [connection])
 
   const loadHistory = useCallback(async (id: string, before?: number) => {
     historyRequest.current?.abort()
@@ -171,6 +177,14 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     void refreshConversations()
   }
 
+  function showProgress(turnId: number, version: number, event: AgentStreamProgress) {
+    if (viewVersion.current !== version) return
+    setTurns((previous) => previous.map((turn) => turn.id === turnId ? {
+      ...turn,
+      progress: updateChatProgress(turn.progress, turn.outcome.status === 'answered' ? turn.outcome.response : undefined, event),
+    } : turn))
+  }
+
   async function send(context: AgentChatRequest['context'], filename: string | null) {
     const message = draft.trim()
     if (!message || message.length > MAX_MESSAGE_LENGTH || sendRequest.current) return
@@ -192,11 +206,11 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
       const version = viewVersion.current
       const id = --nextOptimisticId.current
       setDraft('')
-      setTurns((previous) => [...previous, { id, request, filename, outcome: { status: 'pending' } }])
+      setTurns((previous) => [...previous, { id, localId: id, request, filename, outcome: { status: 'pending' } }])
 
       let outcome: TurnOutcome
       try {
-        const response = await sendAgentMessage(request, controller.signal)
+        const response = await connection.chat(request, controller.signal, (event) => showProgress(id, version, event))
         outcome = { status: 'answered', response }
       } catch (error) {
         outcome = {
@@ -212,7 +226,9 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
       }
       if (viewVersion.current === version) {
         const savedId = outcome.status === 'answered' ? outcome.response.turn_id ?? id : id
-        setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, id: savedId, outcome } : turn))
+        setTurns((previous) => previous.map((turn) => turn.id === id ? {
+          ...turn, id: savedId, outcome, progress: outcome.status === 'failed' ? turn.progress : undefined,
+        } : turn))
       } else if (currentId.current === conversation) {
         // 用户切回了原会话，从 SQLite 重新读取后台刚完成的轮次。
         void loadHistory(conversation)
@@ -235,16 +251,22 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     sendRequest.current = controller
     setPending(true)
     try {
-      const response = await resumeAgentPlot(conversation, turnId, request, controller.signal)
+      const response = await connection.resumePlot(conversation, turnId, request, controller.signal,
+        (event) => showProgress(turnId, version, event))
       if (controller.signal.aborted) return
       if (viewVersion.current === version) {
         setTurns((previous) => previous.map((turn) => turn.id === turnId
-          ? { ...turn, outcome: { status: 'answered', response } }
+          ? { ...turn, outcome: { status: 'answered', response }, progress: undefined }
           : turn))
       } else if (currentId.current === conversation) {
         void loadHistory(conversation)
       }
       void refreshConversations()
+    } catch (error) {
+      if (viewVersion.current === version && !controller.signal.aborted) {
+        setTurns((previous) => previous.map((turn) => turn.id === turnId ? { ...turn, progress: undefined } : turn))
+      }
+      throw error
     } finally {
       if (!controller.signal.aborted) {
         sendRequest.current = null
