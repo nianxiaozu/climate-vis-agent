@@ -5,6 +5,7 @@ import { ApiError } from '../../api/client'
 import type { AgentPlotSelection, RoleKey } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { ROLE_KEYS, ROLE_LABELS } from '../workspace/dimensionMapping'
+import { useChatData } from './ChatDataContext'
 import { useChatSession } from './ChatSessionContext'
 import styles from './chat.module.css'
 
@@ -16,6 +17,7 @@ export function PlotMappingForm({ plot, turnId, plotLabel, onClose }: {
 }) {
   const id = useId()
   const { pending, historyLoading, resumePlot } = useChatSession()
+  const { controls } = useChatData()
   const roles = ROLE_KEYS.filter((role) => plot.dimension_options?.[role]?.length)
   const requiredRoles = plot.required_roles ?? roles
   const [dimensions, setDimensions] = useState<Partial<Record<RoleKey, string | null>>>(() =>
@@ -38,6 +40,8 @@ export function PlotMappingForm({ plot, turnId, plotLabel, onClose }: {
         dimensions,
         ...(onClose && { replace: true }),
       })
+      const analysis = controls[plot.dataset_id]?.analysis
+      if (analysis?.selectedVariable?.name === plot.selection.variable) analysis.retryMapping()
       onClose?.()
     } catch (failure) {
       setError(failure instanceof ApiError ? failure.message : '继续绘图失败，请重试。')

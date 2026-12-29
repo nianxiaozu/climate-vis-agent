@@ -1,26 +1,75 @@
 import {
   ArrowLeftOutlined,
+  CloseOutlined,
+  DownOutlined,
   DeleteOutlined,
   FileOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
-import { Modal } from 'antd'
-import { useState } from 'react'
+import { Modal, Spin } from 'antd'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
 import { ApiError } from '../../api/client'
-import type { AgentConversation } from '../../api/types'
+import type { AgentConversation, DatasetItem } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
+import { DatasetAnalysisControls } from '../workspace/DatasetAnalysisControls'
 import { useDatasetSession } from '../workspace/DatasetSessionContext'
-import { useWorkspaceAnalysis } from '../workspace/WorkspaceAnalysisContext'
+import { useChatData } from './ChatDataContext'
 import { useChatSession } from './ChatSessionContext'
 import styles from './chat.module.css'
 
+function ChatDatasetSettings({ dataset }: { dataset: DatasetItem }) {
+  const { activeId, controls, activateDataset, removeDataset } = useChatData()
+  const id = dataset.dataset_id
+  const active = activeId === id
+  const [expanded, setExpanded] = useState(active)
+  const current = controls[id]
+  const variable = current?.analysis.selectedVariableName
+
+  useEffect(() => {
+    if (active) setExpanded(true)
+  }, [active])
+
+  return (
+    <details className={styles.contextCard} open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className={styles.contextSummary}>
+        <span className={styles.contextIcon} aria-hidden="true"><FileOutlined /></span>
+        <span className={styles.contextCopy}>
+          <span className={styles.contextFileName} title={dataset.filename}>{dataset.filename}</span>
+          {variable && <span className={styles.contextFileId} title={variable}>{variable}</span>}
+        </span>
+        {active && <span className={styles.contextCurrent}>当前</span>}
+        <DownOutlined className={styles.contextChevron} aria-hidden="true" />
+      </summary>
+      <div className={styles.contextSettings}>
+        <div className={styles.contextActions}>
+          <code className={styles.contextFileId} title={id}>{id}</code>
+          {!active && <AppButton size="small" onClick={() => activateDataset(id)}>设为当前</AppButton>}
+          <AppButton size="small" variant="text" icon={<CloseOutlined />}
+            aria-label={`移出上下文 ${dataset.filename}`} title="移出上下文" onClick={() => removeDataset(id)} />
+        </div>
+        {!current || current.loading ? (
+          <div className={styles.contextStatus} role="status"><Spin size="small" /> 正在读取结构…</div>
+        ) : current.error ? (
+          <div className={styles.contextStatus}>
+            <p className={styles.toolError} role="alert">{current.error}</p>
+            <AppButton size="small" onClick={current.retry}>重试读取</AppButton>
+          </div>
+        ) : (
+          <DatasetAnalysisControls analysis={current.analysis} metadata={current.metadata} disabled={false} />
+        )}
+      </div>
+    </details>
+  )
+}
+
 export function ChatSidebar() {
   const navigate = useNavigate()
-  const { dataset } = useDatasetSession()
-  const { selectedVariable } = useWorkspaceAnalysis()
+  const { openDatasetPicker, phase, isDeleting } = useDatasetSession()
+  const { entries } = useChatData()
   const {
     conversations, conversationId, listing, listError,
     newConversation, selectConversation, refreshConversations, deleteConversation,
@@ -83,24 +132,10 @@ export function ChatSidebar() {
       </SidebarSection>
 
       <SidebarSection title="当前数据上下文">
-        {dataset ? (
-          <div className={styles.contextCard} title={dataset.filename}>
-            <span className={styles.contextIcon} aria-hidden="true">
-              <FileOutlined />
-            </span>
-            <span className={styles.contextCopy}>
-              <span className={styles.contextFileName}>
-                {dataset.filename}
-              </span>
-              <span className={styles.contextFileId} title={dataset.dataset_id}>
-                {dataset.dataset_id}
-              </span>
-              {selectedVariable && <span className={styles.contextFileId}>{selectedVariable.name}</span>}
-            </span>
-          </div>
-        ) : (
-          <p className={styles.sidebarHint}>尚未选择数据集</p>
-        )}
+        <AppButton block size="small" icon={<PlusOutlined />} onClick={openDatasetPicker}
+          disabled={phase !== 'idle' || isDeleting}>添加数据集</AppButton>
+        {entries.map(({ dataset }) => <ChatDatasetSettings key={dataset.dataset_id} dataset={dataset} />)}
+        {entries.length === 0 && <p className={styles.sidebarHint}>尚未选择数据集</p>}
       </SidebarSection>
 
       <div className={styles.sidebarBackArea}>

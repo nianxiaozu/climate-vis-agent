@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 
 import type { DatasetItem } from '../../api/types'
+import { useChatData } from '../../features/chat/ChatDataContext'
 import {
   type FeatureAvailabilityMap,
   type FeatureDefinition,
@@ -18,6 +19,8 @@ export function AppShell() {
   const location = useLocation()
   const navigate = useNavigate()
   const session = useDatasetSession()
+  const chatData = useChatData()
+  const inChat = location.pathname === '/chat'
   const [deleteTarget, setDeleteTarget] = useState<DatasetItem | null>(null)
   const hasDataset = session.dataset !== null
   const analysisAvailability = session.isDeleting
@@ -109,7 +112,9 @@ export function AppShell() {
     if (!deleteTarget || session.isDeleting) {
       return
     }
-    await session.deleteDataset(deleteTarget.dataset_id)
+    if (await session.deleteDataset(deleteTarget.dataset_id)) {
+      chatData.removeDataset(deleteTarget.dataset_id)
+    }
     setDeleteTarget(null)
   }
 
@@ -144,13 +149,18 @@ export function AppShell() {
       <DatasetPickerModal
         open={session.isDatasetPickerOpen}
         datasets={session.datasets}
-        currentDatasetId={session.dataset?.dataset_id ?? null}
+        currentDatasetId={inChat ? chatData.activeId : session.dataset?.dataset_id ?? null}
+        includedDatasetIds={inChat ? new Set(chatData.entries.map(({ dataset }) => dataset.dataset_id)) : undefined}
         loading={session.isDatasetListLoading}
         onClose={session.closeDatasetPicker}
         onSelect={(item) => {
           session.closeDatasetPicker()
-          navigate('/workspace?view=data')
-          void session.selectDataset(item)
+          if (inChat) {
+            chatData.addDataset(item)
+          } else {
+            navigate('/workspace?view=data')
+            void session.selectDataset(item)
+          }
         }}
       />
       <DeleteDatasetModal

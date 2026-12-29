@@ -9,6 +9,7 @@ interface DatasetPickerModalProps {
   open: boolean
   datasets: DatasetItem[]
   currentDatasetId: string | null
+  includedDatasetIds?: ReadonlySet<string>
   loading: boolean
   onSelect: (item: DatasetItem) => void
   onClose: () => void
@@ -18,6 +19,7 @@ export function DatasetPickerModal({
   open,
   datasets,
   currentDatasetId,
+  includedDatasetIds,
   loading,
   onSelect,
   onClose,
@@ -46,7 +48,7 @@ export function DatasetPickerModal({
   return (
     <Modal
       open={open}
-      title="选择已有数据集"
+      title={includedDatasetIds ? '添加数据集到 Agent' : '选择已有数据集'}
       footer={null}
       width={620}
       onCancel={onClose}
@@ -91,6 +93,7 @@ export function DatasetPickerModal({
         <ul className={styles.pickerList} aria-label="已有数据集列表">
           {filteredDatasets.map((item) => {
             const isCurrent = item.dataset_id === currentDatasetId
+            const action = isCurrent ? '当前' : includedDatasetIds?.has(item.dataset_id) ? '已加入' : includedDatasetIds ? '加入' : '选择'
             return (
               <li key={item.dataset_id}>
                 <button
@@ -113,7 +116,7 @@ export function DatasetPickerModal({
                     </span>
                   </span>
                   <span className={styles.pickerItemAction}>
-                    {isCurrent ? '当前' : '选择'}
+                    {action}
                   </span>
                 </button>
               </li>

@@ -1,6 +1,7 @@
 import { Navigate, createBrowserRouter } from 'react-router-dom'
 
 import { AppShell } from './components/layout/AppShell'
+import { ChatDataProvider } from './features/chat/ChatDataContext'
 import { ChatLayout } from './features/chat/ChatLayout'
 import { ChatSessionProvider } from './features/chat/ChatSessionContext'
 import { DatasetSessionProvider } from './features/workspace/DatasetSessionContext'
@@ -15,7 +16,9 @@ export const appRoutes = [
       <DatasetSessionProvider>
         <WorkspaceAnalysisProvider>
           <ChatSessionProvider>
-            <AppShell />
+            <ChatDataProvider>
+              <AppShell />
+            </ChatDataProvider>
           </ChatSessionProvider>
         </WorkspaceAnalysisProvider>
       </DatasetSessionProvider>

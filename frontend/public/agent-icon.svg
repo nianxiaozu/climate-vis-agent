@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="av04-t">
+  <title id="av04-t">机器人 · 浅色扁平</title>
+  <defs>
+    <linearGradient id="av04-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#av04-bg)"/>
+  <path d="M64 26 V40" stroke="#0ea5e9" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="64" cy="21" r="7" fill="#0ea5e9"/>
+  <rect x="14" y="58" width="12" height="22" rx="6" fill="#94a3b8"/>
+  <rect x="102" y="58" width="12" height="22" rx="6" fill="#94a3b8"/>
+  <rect x="26" y="40" width="76" height="62" rx="20" fill="#ffffff" stroke="#cbd5e1" stroke-width="3"/>
+  <circle cx="50" cy="66" r="8" fill="#0f172a"/>
+  <circle cx="78" cy="66" r="8" fill="#0f172a"/>
+  <circle cx="53" cy="63" r="2.6" fill="#ffffff"/>
+  <circle cx="81" cy="63" r="2.6" fill="#ffffff"/>
+  <path d="M53 85 H75" stroke="#94a3b8" stroke-width="5" stroke-linecap="round"/>
+</svg>

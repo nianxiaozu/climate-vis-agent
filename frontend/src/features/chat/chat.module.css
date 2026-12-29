@@ -8,7 +8,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  background: var(--color-background);
+  background: #f5f7fb;
 }
 
 .page {
@@ -76,7 +76,7 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  border-radius: 16px;
   background: var(--color-background);
 }
 
@@ -87,35 +87,16 @@
   padding: var(--space-5);
 }
 
-.emptyChat {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  max-width: 720px;
-  padding-top: var(--space-4);
-}
-
-.emptyChatIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  background: var(--color-background-secondary);
-  font-size: 15px;
+.emptyChat,
+.turns {
+  max-width: 1320px;
+  margin: 0 auto;
 }
 
 .emptyChat h2 {
-  color: var(--color-text-primary);
   font-size: var(--font-size-lg);
-  font-weight: 600;
 }
 
-.emptyChat p,
 .muted {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
@@ -123,30 +104,54 @@
 
 .turns {
   display: grid;
-  gap: var(--space-5);
-  max-width: 960px;
-  margin: 0 auto;
+  gap: var(--space-6);
   padding: 0;
   list-style: none;
 }
 
-.turn,
-.agentMessage,
+.turn {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.messageRow {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.userMessage {
+  grid-template-columns: minmax(0, 1fr) 38px;
+}
+
+.avatar {
+  display: block;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #e5ebf3;
+  object-fit: cover;
+}
+
+.userMessage .avatar {
+  grid-area: 1 / 2;
+}
+
+.messageContent,
 .tools {
   display: grid;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.userMessage {
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-background-secondary);
+.userMessage .messageContent {
+  justify-items: end;
 }
 
-.agentMessage {
-  padding: var(--space-2) 0;
+.tools {
+  width: min(100%, 1100px);
 }
 
 .plot {
@@ -193,36 +198,150 @@
   align-items: baseline;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
+  min-width: 0;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   overflow-wrap: anywhere;
 }
 
-.messageMeta strong,
+.userMessage .messageMeta {
+  justify-content: flex-end;
+}
+
+.messageMeta strong {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
+
 .tools h3 {
   color: var(--color-text-primary);
   font-size: var(--font-size-md);
   font-weight: 600;
 }
 
-.userMessage .messageBody {
-  margin-top: var(--space-1);
+.messageBody {
+  --markdown-overlay: rgba(40, 57, 87, 0.08);
+  justify-self: start;
+  width: fit-content;
+  min-width: 0;
+  max-width: min(100%, 840px);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 4px 15px 15px 15px;
+  background: #eff3f8;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
 }
 
-.messageBody {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.userMessage .messageBody {
+  --markdown-overlay: rgba(255, 255, 255, 0.18);
+  justify-self: end;
+  max-width: min(85%, 620px);
+  border-radius: 15px 4px 15px 15px;
+  color: #fff;
+  background: #5143d9;
+}
+
+.messageBody > * + * {
+  margin-block-start: 0.75em;
+}
+
+.messageBody h1,
+.messageBody h2,
+.messageBody h3,
+.messageBody h4,
+.messageBody h5,
+.messageBody h6 {
+  margin-block-end: 0;
+  line-height: 1.4;
+}
+
+.messageBody h1 { font-size: 1.45em; }
+.messageBody h2 { font-size: 1.25em; }
+.messageBody h3 { font-size: 1.12em; }
+.messageBody h4,
+.messageBody h5,
+.messageBody h6 { font-size: 1em; }
+
+.messageBody ul,
+.messageBody ol {
+  margin-block-end: 0;
+  padding-inline-start: 1.55em;
+}
+
+.messageBody li + li {
+  margin-block-start: 0.2em;
+}
+
+.messageBody a {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.messageBody img {
+  max-width: 100%;
+  height: auto;
+}
+
+.messageBody blockquote {
+  margin-inline: 0;
+  margin-block-end: 0;
+  padding: 0.25em 0.75em;
+  border-inline-start: 3px solid var(--markdown-overlay);
+}
+
+.messageBody pre {
+  margin-inline: 0;
+  margin-block-end: 0;
+  padding: 0.55em 0.75em;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--markdown-overlay);
+}
+
+.messageBody :not(pre) > code {
+  padding: 0.12em 0.28em;
+  border-radius: var(--radius-sm);
+  background: var(--markdown-overlay);
+}
+
+.messageBody table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: auto;
+  border-collapse: collapse;
+}
+
+.messageBody th,
+.messageBody td {
+  border: 1px solid var(--markdown-overlay);
+  padding: 0.25em 0.6em;
+}
+
+.messageBody th {
+  background: var(--markdown-overlay);
+}
+
+.messageBody hr {
+  border: 0;
+  border-top: 1px solid var(--markdown-overlay);
 }
 
 .toolCall {
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-background);
   overflow-wrap: anywhere;
 }
 
 .toolCall summary {
   padding: var(--space-2) var(--space-3);
   cursor: pointer;
+}
+
+.toolCall summary:hover {
+  background: var(--color-background-secondary);
 }
 
 .toolCall summary span:last-child {
@@ -242,6 +361,13 @@
   margin: 0;
   font-family: var(--font-mono);
   white-space: pre-wrap;
+}
+
+.toolView {
+  min-width: 0;
+  padding: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-background-secondary);
 }
 
 .toolError {
@@ -353,14 +479,78 @@
 }
 
 .contextCard {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.contextSummary {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
   padding: 7px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: inherit;
   background: var(--color-background-secondary);
+  cursor: pointer;
+}
+
+.contextSummary::-webkit-details-marker {
+  display: none;
+}
+
+.contextSummary:hover {
+  background: var(--color-background-hover);
+}
+
+.contextCard[open] > .contextSummary {
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+}
+
+.contextCurrent {
+  color: var(--color-primary-hover);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.contextChevron {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  transform: rotate(-90deg);
+}
+
+.contextCard[open] .contextChevron {
+  transform: none;
+}
+
+.contextSettings {
+  min-width: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.contextSettings > section {
+  padding: var(--space-2) var(--space-2) var(--space-3);
+}
+
+.contextActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.contextActions code {
+  flex: 1;
+}
+
+.contextStatus {
+  padding: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .contextIcon {
@@ -436,5 +626,24 @@
 
   .messages {
     padding: var(--space-3);
+  }
+
+  .messageRow {
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .userMessage {
+    grid-template-columns: minmax(0, 1fr) 30px;
+  }
+
+  .avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-lg);
+  }
+
+  .userMessage .messageBody {
+    max-width: 100%;
   }
 }

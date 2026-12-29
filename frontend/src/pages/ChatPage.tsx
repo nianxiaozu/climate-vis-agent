@@ -2,24 +2,31 @@ import { useEffect, useRef } from 'react'
 
 import { AppButton } from '../components/common/AppButton'
 import { ChatComposer } from '../features/chat/ChatComposer'
+import { useChatData } from '../features/chat/ChatDataContext'
 import { ChatEmptyState } from '../features/chat/ChatEmptyState'
 import { useChatSession } from '../features/chat/ChatSessionContext'
 import { ChatTurnView } from '../features/chat/ChatTurn'
 import { useDatasetSession } from '../features/workspace/DatasetSessionContext'
-import { useWorkspaceAnalysis } from '../features/workspace/WorkspaceAnalysisContext'
 import styles from '../features/chat/chat.module.css'
 
 export function ChatPage() {
-  const { dataset, phase, isDeleting } = useDatasetSession()
-  const { selectedVariable, mappingLoading, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
+  const { phase, isDeleting } = useDatasetSession()
+  const { activeId, entries, controls } = useChatData()
+  const dataset = entries.find((entry) => entry.dataset.dataset_id === activeId)?.dataset
+  const current = activeId ? controls[activeId] : undefined
+  const analysis = current?.analysis
+  const selectedVariable = analysis?.selectedVariable
+  const selection = analysis?.selectionResult.selection ?? null
   const {
     turns, send, pending, conversationId, listing,
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
   } = useChatSession()
   const messages = useRef<HTMLDivElement>(null)
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
-    : mappingLoading ? '正在读取维度映射。'
-    : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}`
+    : activeId && (!current || current.loading) ? '正在读取数据集结构。'
+    : current?.error ? '请在数据上下文中重试读取，或切换数据集。'
+    : analysis?.mappingLoading ? '正在读取维度映射。'
+    : selectedVariable && !selection ? `请在数据上下文中修正设置。${analysis.selectionResult.errors.join(' ')}`
     : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。' : null
 
   const lastTurn = turns.at(-1)

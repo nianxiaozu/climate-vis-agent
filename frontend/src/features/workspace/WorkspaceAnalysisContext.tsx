@@ -10,7 +10,7 @@ import {
 import { useLocation } from 'react-router-dom'
 
 import { ApiError, getDimensionMapping, saveDimensionMapping } from '../../api/client'
-import type { RoleKey, SavedDimensionMapping, VariableMetadata } from '../../api/types'
+import type { DatasetMetadata, RoleKey, SavedDimensionMapping, VariableMetadata } from '../../api/types'
 import {
   buildSelectionRequest,
   EMPTY_RANGE_FORM,
@@ -31,7 +31,15 @@ export type { RangeFormValues }
 
 type RoleMapping = Record<RoleKey, string | null>
 
-interface WorkspaceAnalysisValue {
+export interface DatasetAnalysisSnapshot {
+  variable: string | null
+  roleMapping: RoleMapping
+  savedMapping: RoleMapping | null
+  ranges: RangeFormValues
+}
+
+export interface DatasetAnalysisValue {
+  snapshot: DatasetAnalysisSnapshot
   selectedVariableName: string | null
   selectedVariable: VariableMetadata | null
   roleMapping: RoleMapping
@@ -53,7 +61,7 @@ interface WorkspaceAnalysisValue {
   resetRanges: () => void
 }
 
-const WorkspaceAnalysisContext = createContext<WorkspaceAnalysisValue | null>(null)
+const WorkspaceAnalysisContext = createContext<DatasetAnalysisValue | null>(null)
 
 interface SelectionFields {
   key: string | null
@@ -88,13 +96,25 @@ function readMapping(datasetId: string, params: { variable: string }, signal: Ab
 
 export function WorkspaceAnalysisProvider({ children }: { children: ReactNode }) {
   const { dataset, metadata } = useDatasetSession()
+  const analysis = useDatasetAnalysis(dataset?.dataset_id ?? null, metadata)
+  return <WorkspaceAnalysisContext.Provider value={analysis}>{children}</WorkspaceAnalysisContext.Provider>
+}
+
+export function useDatasetAnalysis(
+  datasetId: string | null,
+  metadata: DatasetMetadata | null,
+  initial?: DatasetAnalysisSnapshot,
+) {
   const { pathname } = useLocation()
-  const [selectedVariableName, setSelectedVariableName] = useState<string | null>(null)
-  const [selectionDatasetId, setSelectionDatasetId] = useState<string | null>(null)
-  const [fields, setFields] = useState(() => initialFields(null))
+  const [selectedVariableName, setSelectedVariableName] = useState(initial?.variable ?? null)
+  const [selectionDatasetId, setSelectionDatasetId] = useState(initial ? datasetId : null)
+  const [fields, setFields] = useState<SelectionFields>(() => initial?.variable ? {
+    ...initialFields(JSON.stringify([datasetId, initial.variable]), initial.roleMapping),
+    savedMapping: initial.savedMapping,
+    ranges: initial.ranges,
+  } : initialFields(null))
   const [mappingSaving, setMappingSaving] = useState(false)
   const [saveError, setSaveError] = useState<{ key: string; message: string } | null>(null)
-  const datasetId = dataset?.dataset_id ?? null
 
   const selectedVariable =
     selectionDatasetId === datasetId && selectedVariableName
@@ -208,7 +228,8 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
 
   const mappingReadError = mappingQuery.error?.message ?? null
   const mappingSaveError = saveError?.key === mappingKey ? saveError?.message ?? null : null
-  const value = useMemo<WorkspaceAnalysisValue>(() => ({
+  return useMemo<DatasetAnalysisValue>(() => ({
+    snapshot: { variable: selectedVariable?.name ?? null, roleMapping, savedMapping, ranges },
     selectedVariableName,
     selectedVariable,
     roleMapping,
@@ -229,12 +250,11 @@ export function WorkspaceAnalysisProvider({ children }: { children: ReactNode })
     updateRange,
     resetRanges,
   }), [
-    selectedVariableName, selectedVariable, roleMapping, inference, selectionResult, ranges,
+    selectedVariableName, selectedVariable, roleMapping, savedMapping, inference, selectionResult, ranges,
     mappingLoading, mappingReadError, mappingSaveError, mappingSaved, mappingSaving,
     canSaveMapping, reloadMapping, saveMapping, selectVariable, setRoleDimension, updateRange, resetRanges,
   ])
 
-  return <WorkspaceAnalysisContext.Provider value={value}>{children}</WorkspaceAnalysisContext.Provider>
 }
 
 export function useWorkspaceAnalysis() {

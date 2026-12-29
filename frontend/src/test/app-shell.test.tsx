@@ -796,6 +796,76 @@ describe('Application shell', () => {
     expect(router.state.location.pathname).toBe('/workspace')
   })
 
+  it('adds catalog datasets to Agent without navigating and preserves independent settings', async () => {
+    const user = userEvent.setup()
+    const other = { dataset_id: 'a1'.repeat(16), filename: 'precipitation.nc' }
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }, other])
+    mocks.getDatasetMetadata.mockImplementation(async (id: string) => id === DATASET_ID ? METADATA : {
+      ...METADATA, filename: other.filename, variables: [{ ...METADATA.variables[0], name: 'precipitation' }],
+    })
+    mocks.sendAgentMessage.mockResolvedValue({ status: 'completed', answer: '已读取数据。', tool_calls: [], results: [] })
+    const { router } = renderAt('/chat')
+    const sidebar = within(screen.getByRole('complementary', { name: '对话侧栏' }))
+
+    await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
+    await user.click(await screen.findByRole('menuitem', { name: /数据集目录/ }))
+    const catalog = await screen.findByRole('dialog', { name: '添加数据集到 Agent' })
+    await user.click(await within(catalog).findByRole('button', { name: /sample_climate\.nc/ }))
+    expect(router.state.location.pathname).toBe('/chat')
+
+    const first = (await sidebar.findByText(METADATA.filename)).closest('details')!
+    await user.click(await within(first).findByRole('combobox', { name: '变量选择' }))
+    await user.click(await screen.findByText('temperature', { selector: '.ant-select-item-option-content' }))
+    const firstTime = within(first).getByLabelText('时间范围起始')
+    await waitFor(() => expect(firstTime).toBeEnabled())
+    await user.type(firstTime, '1900')
+    await user.type(within(first).getByLabelText('时间范围结束'), '2000')
+
+    await user.click(first.querySelector('summary')!)
+    expect(firstTime).not.toBeVisible()
+    await user.click(sidebar.getByRole('button', { name: '添加数据集' }))
+    const nextCatalog = await screen.findByRole('dialog', { name: '添加数据集到 Agent' })
+    await user.click(await within(nextCatalog).findByRole('button', { name: /precipitation\.nc/ }))
+    const second = (await sidebar.findByText(other.filename)).closest('details')!
+    await user.click(await within(second).findByRole('combobox', { name: '变量选择' }))
+    await user.click(await screen.findByText('precipitation', { selector: '.ant-select-item-option-content' }))
+    expect(within(second).getByLabelText('时间范围起始')).toHaveValue('')
+    expect(within(second).getByText('当前')).toBeVisible()
+
+    await user.click(first.querySelector('summary')!)
+    expect(firstTime).toHaveValue('1900')
+    await user.click(within(first).getByRole('button', { name: '设为当前' }))
+    await user.type(screen.getByRole('textbox', { name: '消息输入' }), '读取所选变量')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    expect(await screen.findByText('已读取数据。')).toBeVisible()
+    expect(mocks.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
+      context: {
+        dataset_id: DATASET_ID,
+        selection: { variable: 'temperature', dimensions: { time: 'time', lat: 'lat', lon: null }, time_range: [1900, 2000] },
+      },
+    }), expect.any(AbortSignal))
+
+    await user.click(sidebar.getByRole('button', { name: '返回工作台' }))
+    expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
+  })
+
+  it('renders Markdown in both sides of the conversation', async () => {
+    const user = userEvent.setup()
+    mocks.sendAgentMessage.mockResolvedValue({
+      status: 'completed', tool_calls: [], results: [],
+      answer: '## 分析结果\n\n| 变量 | 单位 |\n| --- | --- |\n| `temperature` | K |',
+    })
+    renderAt('/chat')
+    const draft = screen.getByRole('textbox', { name: '消息输入' })
+    await user.type(draft, '**选取变量**\n\n- temperature')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    const log = within(screen.getByRole('log', { name: '聊天消息' }))
+    expect(log.getByText('选取变量', { selector: 'strong' })).toBeVisible()
+    expect(log.getByText('temperature', { selector: 'li' })).toBeVisible()
+    expect(await log.findByRole('heading', { name: '分析结果', level: 2 })).toBeVisible()
+    expect(within(log.getByRole('table')).getByText('temperature', { selector: 'code' })).toBeVisible()
+  })
+
   it('sends the current workspace selection and renders the tool record and period result', async () => {
     const user = userEvent.setup()
     const selection = {
@@ -946,23 +1016,31 @@ describe('Application shell', () => {
     })
     renderAt('/chat')
 
-    expect(await screen.findByRole('img', { name: '功率谱图' })).toBeVisible()
-    expect(screen.getByRole('img', { name: '小波功率热力图与影响锥' })).toBeVisible()
-    expect(screen.getByRole('img', { name: '全局小波谱图' })).toBeVisible()
-    const preview = screen.getByRole('region', { name: '预处理结果' })
-    expect(within(preview).getByText('去趋势 → 滑动平均')).toBeVisible()
-    expect(within(preview).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
-    const calls = screen.getByRole('region', { name: '工具调用记录' })
+    const calls = await screen.findByRole('region', { name: '工具调用记录' })
     expect(within(calls).getAllByText(/使用预处理结果/)).toHaveLength(1)
+    expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
+    const spectrum = within(calls).getByText('计算功率谱')
+    await user.click(spectrum)
+    expect(await within(spectrum.closest('details')!).findByRole('img', { name: '功率谱图' })).toBeVisible()
     const wavelet = within(calls).getByText('小波分析')
     await user.click(wavelet)
     const details = within(wavelet.closest('details')!)
+    expect(await details.findByRole('img', { name: '小波功率热力图与影响锥' })).toBeVisible()
+    expect(details.getByRole('img', { name: '全局小波谱图' })).toBeVisible()
     expect(details.getByText(resultId)).toBeVisible()
     expect(details.getByText(/对 lat 等权平均/)).toBeVisible()
+    await user.click(wavelet)
+    expect(details.getByRole('img', { name: '全局小波谱图', hidden: true })).not.toBeVisible()
+    const previewCall = within(calls).getByText('预处理预览')
+    await user.click(previewCall)
+    const preview = await within(previewCall.closest('details')!).findByRole('region', { name: '预处理结果' })
+    expect(within(preview).getByText('去趋势 → 滑动平均')).toBeVisible()
+    expect(within(preview).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
     expect(mocks.getVariableData).not.toHaveBeenCalled()
   })
 
   it('renders both charts from a saved turn independently of the current dataset', async () => {
+    const user = userEvent.setup()
     const dimensions = { time: 'year', lat: 'latitude', lon: 'longitude' }
     const data = { variable: 'temperature', dimensions, long_name: '地表温度', units: 'K', cache_hit: false }
     const response: AgentChatResponse = {
@@ -999,14 +1077,16 @@ describe('Application shell', () => {
     })
     renderAt('/chat')
 
-    const line = await screen.findByRole('region', { name: '时间序列' })
+    const lineCall = await screen.findByText('绘制时间序列')
+    await user.click(lineCall)
+    const line = await within(lineCall.closest('details')!).findByRole('region', { name: '时间序列' })
     expect(within(line).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
     expect(within(line).getByText(/对 latitude、longitude 求平均/)).toBeVisible()
-    const map = screen.getByRole('region', { name: '空间场' })
+    const mapCall = screen.getByText('绘制空间场')
+    await user.click(mapCall)
+    const map = await within(mapCall.closest('details')!).findByRole('region', { name: '空间场' })
     expect(within(map).getByRole('img', { name: '二维空间场等值图' })).toBeVisible()
     expect(within(map).getByText(/对 year 求平均/)).toBeVisible()
-    expect(screen.getByText('绘制时间序列')).toBeVisible()
-    expect(screen.getByText('绘制空间场')).toBeVisible()
     expect(mocks.getVariableData).not.toHaveBeenCalled()
   })
 
@@ -1060,6 +1140,8 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
     await user.click(screen.getByRole('button', { name: '发送' }))
+    const tools = await screen.findByRole('region', { name: '工具调用记录' })
+    await user.click(within(tools).getByText('绘制时间序列'))
     await screen.findByRole('img', { name: '变量序列 ECharts 图' })
     expect(mocks.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
       context: { dataset_id: DATASET_ID, selection: { variable: 'temperature', dimensions: saved.dimensions } },
