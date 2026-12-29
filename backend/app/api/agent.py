@@ -11,12 +11,15 @@ from app.agent.model import ModelError, ModelTimeout
 from app.agent.plotting import resume_plot
 from app.agent.runner import HISTORY_TURN_LIMIT, ClimateAgent
 from app.api.datasets import Store
+from app.api.dependencies import Conversations
 from app.core.errors import ApiError, ErrorDetail, ErrorResponse
+from app.processing.selection import merge_dimension_mapping
 from app.schemas.agent import (
     ChatRequest, ChatResponse, Conversation, ConversationHistory, ConversationTurn,
-    PlotDimensions, PlotResult, ResumePlotRequest,
+    PlotResult, ResumePlotRequest,
 )
-from app.services.conversation_store import ConversationBusy, ConversationNotFound, ConversationStore
+from app.schemas.datasets import DimensionMapping
+from app.services.conversation_store import ConversationBusy, ConversationNotFound
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
 from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
@@ -29,11 +32,6 @@ def get_climate_agent(request: Request) -> ClimateAgent | None:
     return request.app.state.climate_agent
 
 
-def get_conversation_store(request: Request) -> ConversationStore:
-    return request.app.state.conversation_store
-
-
-Conversations = Annotated[ConversationStore, Depends(get_conversation_store)]
 NOT_FOUND = {404: {"model": ErrorResponse, "description": "会话不存在"}}
 BUSY = {409: {"model": ErrorResponse, "description": "会话正在处理消息"}}
 
@@ -143,7 +141,7 @@ def resume_conversation_plot(
 
 def _run_chat(
     agent: ClimateAgent | None, request: ChatRequest, store: DatasetStore,
-    saved_mappings: dict[str, PlotDimensions], history: Sequence[ConversationTurn] = (),
+    saved_mappings: dict[str, DimensionMapping], history: Sequence[ConversationTurn] = (),
 ) -> ChatResponse:
     if agent is None:
         raise ApiError(status_code=503, code="AGENT_NOT_CONFIGURED", message="Agent 尚未配置模型。")
@@ -181,6 +179,11 @@ def chat(
 ) -> ChatResponse:
     conversation_id = request.conversation_id
     saved_mappings = conversations.plot_mappings(request.context.dataset_id)
+    selection = request.context.selection
+    if selection is not None and selection.variable in saved_mappings:
+        dimensions = merge_dimension_mapping(selection.dimensions, saved_mappings[selection.variable])
+        selection = selection.model_copy(update={"dimensions": dimensions})
+        request = request.model_copy(update={"context": request.context.model_copy(update={"selection": selection})})
     if conversation_id is None:
         return _run_chat(agent, request, store, saved_mappings)
     try:

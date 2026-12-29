@@ -13,16 +13,30 @@ from app.processing.preprocess.spatial_field import (
 )
 from app.schemas.datasets import (
     ClimatologyResponse,
+    DimensionMapping,
     RegionalMeanResponse,
     Selection,
     VariableDataRequest,
     VariableDataResponse,
     VariablePreviewResponse,
 )
+from app.services.conversation_store import ConversationStore
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
 from app.services.nodes import DatasetNodeReadError
 from config.app_config import app_config
+
+
+def save_dimension_mapping(
+    store: DatasetStore,
+    mappings: ConversationStore,
+    dataset_id: str,
+    variable: str,
+    dimensions: DimensionMapping,
+) -> None:
+    with store.open_dataset(dataset_id) as opened:
+        resolve_selection(opened.dataset, Selection(variable=variable, dimensions=dimensions))
+        mappings.save_variable_mapping(dataset_id, variable, dimensions)
 
 
 def _check_output(data: xr.DataArray, dims: list[str]) -> None:

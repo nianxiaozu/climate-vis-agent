@@ -2,9 +2,10 @@ import { FileOutlined } from '@ant-design/icons'
 import { Input, Select, Spin } from 'antd'
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 
+import { AppButton } from '../../components/common/AppButton'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from './DatasetSessionContext'
-import { ROLE_KEYS, ROLE_LABELS, varyingDimensions } from './dimensionMapping'
+import { ROLE_KEYS, ROLE_LABELS } from './dimensionMapping'
 import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
 import styles from './workspace.module.css'
 
@@ -42,6 +43,14 @@ export function WorkspaceSidebar() {
     roleMapping,
     inference,
     mappingErrors,
+    mappingLoading,
+    mappingReadError,
+    mappingSaveError,
+    mappingSaved,
+    mappingSaving,
+    canSaveMapping,
+    retryMapping,
+    saveMapping,
     ranges,
     selectVariable,
     setRoleDimension,
@@ -127,7 +136,7 @@ export function WorkspaceSidebar() {
             : '原文件已保存'
 
   const controlsDisabled =
-    !selectedVariable || phase !== 'idle' || isDeleting
+    !selectedVariable || phase !== 'idle' || isDeleting || mappingLoading
   const timeDisabled = controlsDisabled || !roleMapping.time
   const latDisabled = controlsDisabled || !roleMapping.lat
   const lonDisabled = controlsDisabled || !roleMapping.lon
@@ -137,7 +146,7 @@ export function WorkspaceSidebar() {
       value: variable.name,
     })) ?? []
   const dimensionOptions = selectedVariable
-    ? varyingDimensions(selectedVariable).map((dimension) => ({
+    ? selectedVariable.dimensions.map((dimension) => ({
         label: dimension,
         value: dimension,
       }))
@@ -330,7 +339,7 @@ export function WorkspaceSidebar() {
               size="small"
               aria-label={`${role} 角色维度`}
               value={roleMapping[role] ?? ''}
-              disabled={!selectedVariable || phase !== 'idle' || isDeleting}
+              disabled={controlsDisabled || mappingSaving}
               options={[
                 { value: '', label: '未映射' },
                 ...dimensionOptions,
@@ -341,7 +350,7 @@ export function WorkspaceSidebar() {
             />
           </div>
         ))}
-        {inference?.hints.map((hint) => (
+        {!mappingSaved && inference?.hints.map((hint) => (
           <p className={styles.mappingHint} key={hint}>
             {hint}
           </p>
@@ -351,6 +360,17 @@ export function WorkspaceSidebar() {
             {mappingErrors.join(' ')}
           </p>
         ) : null}
+        {selectedVariable && (
+          <div className={styles.mappingActions}>
+            <AppButton size="small" disabled={!canSaveMapping || controlsDisabled}
+              loading={mappingSaving} onClick={() => void saveMapping()}>保存映射</AppButton>
+            {mappingLoading && <span role="status">正在读取映射…</span>}
+            {mappingSaved && !mappingLoading && <span role="status">已保存</span>}
+            {mappingReadError && <AppButton size="small" variant="text" onClick={retryMapping}>重试读取</AppButton>}
+          </div>
+        )}
+        {mappingReadError && <p className={styles.mappingError} role="alert">{mappingReadError}</p>}
+        {mappingSaveError && <p className={styles.mappingError} role="alert">{mappingSaveError}</p>}
       </SidebarSection>
     </>
   )

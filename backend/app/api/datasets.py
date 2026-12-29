@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.api.dependencies import Conversations
 from app.core.config import OUTPUT_DIR, UPDATE_DIR
 from app.core.errors import ApiError, ErrorResponse, api_error_handler
 from app.schemas.datasets import (
@@ -12,6 +13,8 @@ from app.schemas.datasets import (
     DatasetItem,
     DatasetMetadata,
     RegionalMeanResponse,
+    SavedDimensionMapping,
+    SaveDimensionMapping,
     Selection,
     VariableDataRequest,
     VariableDataResponse,
@@ -122,6 +125,27 @@ def variable_preview(
     dataset_id: str, variable: Annotated[str, Query(min_length=1)], store: Store
 ) -> VariablePreviewResponse:
     return spatial_analysis.get_variable_preview(store, dataset_id, variable)
+
+
+@router.get(
+    "/{dataset_id}/dimension-mapping", summary="读取变量的共享维度映射", responses=DATA_ERRORS
+)
+def get_dimension_mapping(
+    dataset_id: str, variable: Annotated[str, Query(min_length=1)], store: Store, conversations: Conversations,
+) -> SavedDimensionMapping:
+    store.get_filename(dataset_id)
+    return SavedDimensionMapping(dimensions=conversations.variable_mapping(dataset_id, variable))
+
+
+@router.put(
+    "/{dataset_id}/dimension-mapping", summary="保存变量的共享维度映射", responses=DATA_ERRORS
+)
+def save_dimension_mapping(
+    dataset_id: str, variable: Annotated[str, Query(min_length=1)], request: SaveDimensionMapping,
+    store: Store, conversations: Conversations,
+) -> SavedDimensionMapping:
+    spatial_analysis.save_dimension_mapping(store, conversations, dataset_id, variable, request.dimensions)
+    return SavedDimensionMapping(dimensions=request.dimensions)
 
 
 @router.post(

@@ -5,8 +5,8 @@ import re
 import numpy as np
 
 from app.processing.selection import merge_dimension_mapping
-from app.schemas.agent import DimensionRole, PlotCheckpoint, PlotDimensions, PlotResult, PlotSelection, PlotTool
-from app.schemas.datasets import VariableDataRequest, VariableMetadata
+from app.schemas.agent import PlotCheckpoint, PlotResult, PlotSelection, PlotTool
+from app.schemas.datasets import DimensionMapping, DimensionRole, VariableDataRequest, VariableMetadata
 from app.services.analysis import AnalysisError
 from app.services.dataset_store import DatasetStore
 from app.services.spatial_analysis import get_variable_data
@@ -84,7 +84,7 @@ def _choose_variable(
     fields: dict[str, VariableMetadata],
     coordinates: dict[str, VariableMetadata],
     tool: PlotTool,
-    saved_mappings: dict[str, PlotDimensions],
+    saved_mappings: dict[str, DimensionMapping],
 ) -> str:
     recognized = []
     mappable = []
@@ -135,7 +135,7 @@ def plot_variable(
     tool_name: PlotTool,
     tool_call_id: str,
     *,
-    saved_mappings: dict[str, PlotDimensions] | None = None,
+    saved_mappings: dict[str, DimensionMapping] | None = None,
 ) -> PlotResult | PlotCheckpoint:
     metadata = store.get_metadata(dataset_id)
     fields = {field.name: field for field in metadata.variables}
@@ -199,7 +199,7 @@ def plot_variable(
 
 
 def resume_plot(
-    store: DatasetStore, checkpoint: PlotSelection, dimensions: PlotDimensions
+    store: DatasetStore, checkpoint: PlotSelection, dimensions: DimensionMapping
 ) -> PlotResult:
     options = checkpoint.dimension_options
     required = options.keys() if checkpoint.required_roles is None else checkpoint.required_roles

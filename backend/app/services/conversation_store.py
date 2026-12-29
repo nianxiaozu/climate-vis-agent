@@ -20,9 +20,9 @@ from app.schemas.agent import (
     Conversation,
     ConversationHistory,
     ConversationTurn,
-    PlotDimensions,
     PlotResult,
 )
+from app.schemas.datasets import DimensionMapping
 
 
 class ConversationNotFound(Exception):
@@ -191,7 +191,7 @@ class ConversationStore:
             ).fetchone()
         return _decode_response(row) if row is not None else None
 
-    def plot_mappings(self, dataset_id: str | None) -> dict[str, PlotDimensions]:
+    def plot_mappings(self, dataset_id: str | None) -> dict[str, DimensionMapping]:
         if dataset_id is None:
             return {}
         with self._connect() as connection:
@@ -201,9 +201,38 @@ class ConversationStore:
             )
             return {row["variable"]: json.loads(row["dimensions"]) for row in rows}
 
+    def variable_mapping(self, dataset_id: str, variable: str) -> DimensionMapping | None:
+        with self._connect() as connection:
+            return self._read_mapping(connection, dataset_id, variable)
+
+    def save_variable_mapping(self, dataset_id: str, variable: str, dimensions: DimensionMapping) -> None:
+        with self._connect() as connection:
+            self._write_mapping(connection, dataset_id, variable, dimensions)
+
+    @staticmethod
+    def _read_mapping(
+        connection: sqlite3.Connection, dataset_id: str, variable: str
+    ) -> DimensionMapping | None:
+        row = connection.execute(
+            "SELECT dimensions FROM plot_dimension_mappings WHERE dataset_id = ? AND variable = ?",
+            (dataset_id, variable),
+        ).fetchone()
+        return json.loads(row["dimensions"]) if row is not None else None
+
+    @staticmethod
+    def _write_mapping(
+        connection: sqlite3.Connection, dataset_id: str, variable: str, dimensions: DimensionMapping
+    ) -> None:
+        connection.execute(
+            """INSERT INTO plot_dimension_mappings (dataset_id, variable, dimensions)
+               VALUES (?, ?, ?)
+               ON CONFLICT(dataset_id, variable) DO UPDATE SET dimensions = excluded.dimensions""",
+            (dataset_id, variable, json.dumps(dimensions, ensure_ascii=False)),
+        )
+
     def save_plot_confirmation(
         self, conversation_id: UUID, turn_id: int, response: ChatResponse,
-        result: PlotResult, dimensions: PlotDimensions,
+        result: PlotResult, dimensions: DimensionMapping,
     ) -> None:
         """在同一事务中保存图表和该数据变量的已确认映射。"""
         with self._connect() as connection:
@@ -216,16 +245,9 @@ class ConversationStore:
                 (datetime.now(UTC).isoformat(), str(conversation_id)),
             )
             key = (result.dataset_id, result.selection.variable)
-            previous = connection.execute(
-                "SELECT dimensions FROM plot_dimension_mappings WHERE dataset_id = ? AND variable = ?", key
-            ).fetchone()
-            mapping = merge_dimension_mapping(json.loads(previous["dimensions"]) if previous else {}, dimensions)
-            connection.execute(
-                """INSERT INTO plot_dimension_mappings (dataset_id, variable, dimensions)
-                   VALUES (?, ?, ?)
-                   ON CONFLICT(dataset_id, variable) DO UPDATE SET dimensions = excluded.dimensions""",
-                (*key, json.dumps(mapping, ensure_ascii=False)),
-            )
+            previous = self._read_mapping(connection, *key)
+            mapping = merge_dimension_mapping(previous or {}, dimensions)
+            self._write_mapping(connection, *key, mapping)
 
     def save_turn(
         self,

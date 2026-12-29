@@ -38,6 +38,10 @@ export interface VariablePreviewResponse {
 
 export type RoleKey = 'time' | 'lat' | 'lon'
 
+export interface SavedDimensionMapping {
+  dimensions: Partial<Record<RoleKey, string | null>> | null
+}
+
 export type RangeBound = number | string
 
 export type CoordinateValue = number | string | null

@@ -1,9 +1,21 @@
-from typing import TypeAlias
+from typing import Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt
 
 Number: TypeAlias = StrictInt | StrictFloat
 RangeBound: TypeAlias = Number | str
+DimensionRole = Literal["time", "lat", "lon"]
+DimensionMapping = dict[DimensionRole, str | None]
+
+
+class SaveDimensionMapping(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dimensions: DimensionMapping
+
+
+class SavedDimensionMapping(BaseModel):
+    dimensions: DimensionMapping | None
 
 
 class DatasetItem(BaseModel):

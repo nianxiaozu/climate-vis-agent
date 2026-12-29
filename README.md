@@ -368,7 +368,7 @@ LLM_API_KEY=your-api-key
 - `inspect_dataset` 读取当前数据集的元数据。`identify_period` 使用当前选择，复用时序分析 API 的周期识别服务。工具结果使用 `tool_call_id` 与调用记录对应。
 - 在聊天中发送「绘制这个数据集的时间序列」或「绘制这个数据集的空间场」，Agent 分别调用 `plot_time_series` 或 `plot_spatial_field`。绘图优先使用工作台选中的变量、维度映射和范围。只选了数据集时，工具自动使用唯一可绘制的变量。如果有多个候选，可以在聊天中指定变量名。
 - 无法确定绘图所需的维度时，聊天会显示「维度角色映射」并预填已识别的角色。选好实际维度后点击「继续绘图」，结果显示在原来的消息里。待确认的映射表单可从会话历史恢复。
-- 已确认的角色映射按数据集 ID 和变量名保存在 SQLite。同一变量下次绘图时自动沿用所保存的角色映射，可以在图表中点击「修改维度映射」，保存后会重绘并更新后续绘图所用的映射。
+- 工作台和 Agent 共用按数据集 ID 和变量名保存的维度映射。工作台在「维度角色映射」区点击「保存映射」。Agent 在绘图检查点确认映射，或在图表上点击「修改维度映射」后保存并重绘。选择同一变量或切换页面时会读取最新映射。重新载入的映射改变坐标轴时，工作台会清空对应轴的旧筛选范围。
 - 时间序列保留时间轴，多维空间场保留经纬度轴。其余维度在所选范围内做等权平均。二维场直接保留原有两轴，例如 `time × lat` 以矩阵场展示。绘图工具复用 `variable-data` 服务。聊天前端复用工作台的折线和等值图组件。
 - 响应包含 `answer`、`tool_calls` 和 `results`。每条结果标明 `tool` 和 `dataset_id`，周期和绘图结果包含实际 `selection` 和对应数据。模型只接收绘图摘要，完整坐标和值随响应返回给前端并保存到会话历史。工具失败会在对应调用的 `error` 中记录。
 - 单次请求最多处理四个工具调用。超出额度时返回 `status: "limit_reached"` 和本轮已完成的结果。模型未配置时返回 `503`，上游模型失败或超时分别返回 `502` 和 `504`。
@@ -379,6 +379,7 @@ LLM_API_KEY=your-api-key
 
 - `GET /api/v1/agent/conversations` 按最近活动列出会话。
 - `GET /api/v1/agent/conversations/{id}/turns` 返回一页历史。将 `next_before` 作为下一次的 `before` 可加载更早消息。
+- `GET /api/v1/datasets/{dataset_id}/dimension-mapping?variable={name}` 读取共享映射，首次设置前返回 `{"dimensions": null}`。用相同路径的 `PUT` 提交 `dimensions` 保存工作台映射，角色值为 `null` 表示未映射。
 - 绘图等待映射时，聊天响应的 `status` 为 `awaiting_mapping`，并返回 `plot_checkpoints` 和已保存的 `turn_id`。向 `POST /api/v1/agent/conversations/{id}/turns/{turn_id}/resume-plot` 提交 `tool_call_id` 和所选 `dimensions`。编辑已完成的图表时附带 `replace: true`。接口使用原数据集、变量和范围计算，返回更新后的同一轮响应，并保存成功确认的映射。
 - `DELETE /api/v1/agent/conversations/{id}` 删除会话及历史。成功返回 `204`，会话有消息正在处理时返回 `409`。
 - 新会话的第一条 `POST /api/v1/agent/chat` 请求同时提供客户端 UUID `conversation_id` 和 `create_conversation: true`。后续消息仅传同一个 `conversation_id`，即可保存本轮并参考最近最多六轮已回答的历史。省略会话 ID 时按独立消息处理。工具额度和当前数据选择按本轮计算。

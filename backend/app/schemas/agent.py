@@ -8,12 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints,
 
 from app.core.errors import ErrorDetail
 from app.schemas.analysis import PeriodResponse
-from app.schemas.datasets import VariableDataRequest, VariableDataResponse
+from app.schemas.datasets import DimensionMapping, DimensionRole, VariableDataRequest, VariableDataResponse
 
 
 PlotTool = Literal["plot_time_series", "plot_spatial_field"]
-DimensionRole = Literal["time", "lat", "lon"]
-PlotDimensions = dict[DimensionRole, str | None]
 
 
 class ChatContext(BaseModel):
@@ -99,7 +97,7 @@ class ResumePlotRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tool_call_id: str = Field(min_length=1)
-    dimensions: PlotDimensions = Field(min_length=1)
+    dimensions: DimensionMapping = Field(min_length=1)
     replace: bool = False
 
 

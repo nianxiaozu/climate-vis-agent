@@ -16,6 +16,7 @@ import type {
   PreprocessResponse,
   RegionalMeanResponse,
   ResumePlotRequest,
+  SavedDimensionMapping,
   SelectionRequest,
   VariableDataRequest,
   VariableDataResponse,
@@ -156,6 +157,26 @@ export function getDatasetMetadata(
     `/datasets/${encodeURIComponent(datasetId)}`,
     { signal },
   )
+}
+
+function dimensionMappingPath(datasetId: string, variable: string) {
+  return `/datasets/${encodeURIComponent(datasetId)}/dimension-mapping?variable=${encodeURIComponent(variable)}`
+}
+
+export function getDimensionMapping(
+  datasetId: string, variable: string, signal?: AbortSignal,
+): Promise<SavedDimensionMapping> {
+  return requestJson(dimensionMappingPath(datasetId, variable), { signal, cache: 'no-store' })
+}
+
+export function saveDimensionMapping(
+  datasetId: string, variable: string, dimensions: NonNullable<SavedDimensionMapping['dimensions']>,
+): Promise<SavedDimensionMapping> {
+  return requestJson(dimensionMappingPath(datasetId, variable), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dimensions }),
+  })
 }
 
 export function getVariablePreview(

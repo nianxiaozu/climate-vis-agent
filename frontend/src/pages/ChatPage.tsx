@@ -12,7 +12,7 @@ import styles from '../features/chat/chat.module.css'
 
 export function ChatPage() {
   const { dataset, phase, isDeleting } = useDatasetSession()
-  const { selectedVariable, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
+  const { selectedVariable, mappingLoading, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
   const {
     turns, send, pending, conversationId, listing,
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
@@ -26,6 +26,7 @@ export function ChatPage() {
   const reductionKey = JSON.stringify([dataset?.dataset_id, selection?.variable, timeDimension, otherDimensions])
   const average = averagedSelection === reductionKey && otherDimensions.length > 0
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
+    : mappingLoading ? '正在读取维度映射。'
     : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}`
     : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。' : null
 

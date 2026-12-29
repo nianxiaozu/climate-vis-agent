@@ -11,13 +11,15 @@ import { ConfigProvider } from 'antd'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentChatResponse, DatasetMetadata } from '../api/types'
+import type { AgentChatResponse, DatasetMetadata, SavedDimensionMapping } from '../api/types'
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
   getDatasetList: vi.fn(),
   uploadDataset: vi.fn(),
   getDatasetMetadata: vi.fn(),
+  getDimensionMapping: vi.fn(),
+  saveDimensionMapping: vi.fn(),
   downloadDatasetFile: vi.fn(),
   deleteDataset: vi.fn(),
   getVariableData: vi.fn(),
@@ -122,6 +124,8 @@ beforeEach(() => {
   mocks.getDatasetList.mockReset().mockResolvedValue([])
   mocks.uploadDataset.mockReset()
   mocks.getDatasetMetadata.mockReset()
+  mocks.getDimensionMapping.mockReset().mockResolvedValue({ dimensions: null })
+  mocks.saveDimensionMapping.mockReset()
   mocks.downloadDatasetFile.mockReset()
   mocks.deleteDataset.mockReset().mockResolvedValue(undefined)
   mocks.getVariableData.mockReset()
@@ -927,6 +931,72 @@ describe('Application shell', () => {
     expect(screen.getByText('绘制时间序列')).toBeVisible()
     expect(screen.getByText('绘制空间场')).toBeVisible()
     expect(mocks.getVariableData).not.toHaveBeenCalled()
+  })
+
+  it('reloads shared role mappings on returning from the Agent', async () => {
+    const user = userEvent.setup()
+    let saved: SavedDimensionMapping = { dimensions: { time: 'lat', lat: null, lon: null } }
+    const buildPlot = (): AgentChatResponse => ({
+      status: 'completed', answer: '已绘制时间序列。', turn_id: 42,
+      tool_calls: [{ id: 'line', name: 'plot_time_series', arguments: {}, duration_ms: 12, error: null }],
+      results: [{
+        tool: 'plot_time_series', tool_call_id: 'line', dataset_id: DATASET_ID,
+        selection: { variable: 'temperature', dimensions: saved.dimensions ?? {} },
+        dimension_options: { time: ['time', 'lat'] },
+        required_roles: ['time'],
+        data: {
+          variable: 'temperature', dimensions: saved.dimensions ?? {}, dims: [saved.dimensions?.time ?? 'time'],
+          coordinates: { time: [2000, 2001], lat: [10, 20] }, values: [1, 2], shape: [2],
+          units: 'K', long_name: null, cache_hit: false,
+        },
+      }],
+    })
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
+    mocks.getDatasetMetadata.mockResolvedValue(METADATA)
+    mocks.getDimensionMapping.mockImplementation(async () => saved)
+    mocks.saveDimensionMapping.mockImplementation(async (_datasetId, _variable, dimensions) => {
+      saved = { dimensions }
+      return saved
+    })
+    mocks.sendAgentMessage.mockImplementation(async () => buildPlot())
+    mocks.resumeAgentPlot.mockImplementation(async (_conversationId, _turnId, body) => {
+      saved = { dimensions: { ...saved.dimensions, ...body.dimensions } }
+      return buildPlot()
+    })
+    renderAt()
+    await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
+    const variable = await screen.findByRole('combobox', { name: '变量选择' })
+    await waitFor(() => expect(variable).toBeEnabled())
+    await user.click(variable)
+    await user.click(await screen.findByText('temperature', { selector: '.ant-select-item-option-content' }))
+    const mapping = screen.getByRole('heading', { name: '维度角色映射' }).closest('section')!
+    const time = within(mapping).getByRole('combobox', { name: 'time 角色维度' })
+    await waitFor(() => expect(time.closest('.ant-select')).toHaveTextContent('lat'))
+    await user.click(time)
+    await user.click(await screen.findByText('time', { selector: '.ant-select-item-option-content' }))
+    await user.click(within(mapping).getByRole('button', { name: '保存映射' }))
+    await waitFor(() => expect(mocks.saveDimensionMapping).toHaveBeenCalledWith(
+      DATASET_ID, 'temperature', { time: 'time', lat: null, lon: null },
+    ))
+    expect(await within(mapping).findByText('已保存')).toBeVisible()
+
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    await screen.findByRole('img', { name: '变量序列 ECharts 图' })
+    expect(mocks.sendAgentMessage).toHaveBeenCalledWith(expect.objectContaining({
+      context: { dataset_id: DATASET_ID, selection: { variable: 'temperature', dimensions: saved.dimensions } },
+    }), expect.any(AbortSignal))
+    await user.click(screen.getByRole('button', { name: '修改维度映射' }))
+    const editor = screen.getByRole('form', { name: '维度角色映射' })
+    await user.click(within(editor).getByRole('combobox', { name: '时间 (time)' }))
+    await user.click(await screen.findByText('lat', { selector: '.ant-select-item-option-content' }))
+    await user.click(within(editor).getByRole('button', { name: '保存并绘图' }))
+    await screen.findByRole('img', { name: '变量序列 ECharts 图' })
+    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+    const updatedTime = await screen.findByRole('combobox', { name: 'time 角色维度' })
+    await waitFor(() => expect(updatedTime.closest('.ant-select')).toHaveTextContent('lat'))
+    expect(mocks.getDimensionMapping).toHaveBeenLastCalledWith(DATASET_ID, 'temperature', expect.any(AbortSignal))
   })
 
   it('resumes a saved plot and can edit its confirmed mapping', async () => {

@@ -21,7 +21,6 @@ from app.schemas.agent import (
     DatasetInspectionResult,
     PeriodResult,
     PlotCheckpoint,
-    PlotDimensions,
     PlotResult,
     PlotTool,
     ToolCallRecord,
@@ -33,7 +32,7 @@ from app.schemas.analysis import (
     PeriodRange,
     PeriodRequest,
 )
-from app.schemas.datasets import VariableDataRequest, VariableMetadata
+from app.schemas.datasets import DimensionMapping, VariableDataRequest, VariableMetadata
 from app.services.analysis import AnalysisError, get_period
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
@@ -45,7 +44,7 @@ class ToolContext:
     store: DatasetStore
     selection: VariableDataRequest | None
     dataset_id: str | None
-    saved_plot_mappings: dict[str, PlotDimensions] = field(default_factory=dict)
+    saved_plot_mappings: dict[str, DimensionMapping] = field(default_factory=dict)
 
     def require_dataset(self) -> str:
         if self.dataset_id is None:

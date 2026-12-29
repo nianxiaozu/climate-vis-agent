@@ -231,7 +231,7 @@ export function VariablePreviewPlot({ data, mapping, reduceDims, plotLabel }: {
 
 export function WorkspaceResultView({ view }: { view: ResultView }) {
   const { dataset } = useDatasetSession()
-  const { selectedVariable, roleMapping, selectionResult } = useWorkspaceAnalysis()
+  const { selectedVariable, roleMapping, mappingLoading, selectionResult } = useWorkspaceAnalysis()
   const { selection, errors } = selectionResult
   const plan = useMemo(
     () => selectedVariable && planVariableResult(view, selectedVariable, roleMapping),
@@ -246,6 +246,8 @@ export function WorkspaceResultView({ view }: { view: ResultView }) {
     () => view === 'map' && query.data ? prepareSpatialPlot(query.data, roleMapping) : null,
     [view, query.data, roleMapping],
   )
+
+  if (mappingLoading) return <RequestLoading label="正在读取维度映射…" />
 
   if (!dataset || !selectedVariable || !plan || plan.kind === 'unavailable') {
     const title = !dataset ? '请先选择数据集' : '请先选择数据变量'

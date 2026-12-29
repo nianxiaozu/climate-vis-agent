@@ -15,8 +15,9 @@ from app.agent.model import ModelError, invoke_chat_model
 from app.agent.plotting import plot_summary
 from app.agent.tools import TOOLS, ToolContext, record_tool_call, rejected_tool_call
 from app.schemas.agent import (
-    ChatContext, ChatRequest, ChatResponse, ConversationTurn, PeriodResult, PlotDimensions, PlotResult,
+    ChatContext, ChatRequest, ChatResponse, ConversationTurn, PeriodResult, PlotResult,
 )
+from app.schemas.datasets import DimensionMapping
 from app.services.dataset_store import DatasetStore
 
 
@@ -156,7 +157,7 @@ class ClimateAgent:
 
     def chat(
         self, request: ChatRequest, store: DatasetStore, history: Sequence[ConversationTurn] = (),
-        *, saved_plot_mappings: dict[str, PlotDimensions] | None = None,
+        *, saved_plot_mappings: dict[str, DimensionMapping] | None = None,
     ) -> ChatResponse:
         context = request.context
         user_input = {

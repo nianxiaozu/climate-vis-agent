@@ -417,6 +417,42 @@ def test_plot_mapping_is_saved_per_dataset_and_variable_and_can_be_replaced(agen
     assert len(requests) == 7
 
 
+def test_workspace_and_agent_share_saved_dimension_mapping(agent_client, store):
+    client, replies, requests = agent_client
+    data = xr.Dataset(
+        {"signal": (("record", "level"), [[1, 2], [3, 4], [5, 6]])},
+        coords={"record": [2000, 2001, 2002], "level": [10, 20]},
+    )
+    dataset_id = store.save_derived_dataset(data, "shared.nc").dataset_id
+    path = f"/api/v1/datasets/{dataset_id}/dimension-mapping?variable=signal"
+    assert client.get(path).json() == {"dimensions": None}
+    mapping = {"dimensions": {"time": "record", "lat": None, "lon": None}}
+    assert client.put(path, json=mapping).json() == mapping
+    assert client.get(path).json() == mapping
+    bad = client.put(path, json={"dimensions": {"time": "record", "lat": "record"}})
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "INVALID_DIMENSION_MAPPING"
+    assert client.get(path).json() == mapping
+
+    conversation = str(uuid4())
+    replies.extend([{"tool_calls": [tool_call("line", "plot_time_series")]}, {"content": "已绘制。"}])
+    plotted = client.post(CHAT, json={
+        "message": "绘制时间序列", "conversation_id": conversation, "create_conversation": True,
+        "context": {"dataset_id": dataset_id, "selection": {"variable": "signal", "dimensions": {"time": "level"}}},
+    })
+    assert plotted.status_code == 200, plotted.text
+    body = plotted.json()
+    assert body["results"][0]["data"]["dims"] == ["record"]
+    assert json.loads(requests[0]["messages"][-1]["content"])["selection"]["dimensions"] == mapping["dimensions"]
+
+    updated = client.post(f"{CONVERSATIONS}/{conversation}/turns/{body['turn_id']}/resume-plot", json={
+        "tool_call_id": "line", "replace": True, "dimensions": {"time": "level"},
+    })
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["results"][0]["data"]["dims"] == ["level"]
+    assert client.get(path).json() == {"dimensions": {"time": "level", "lat": None, "lon": None}}
+
+
 def test_chat_returns_argument_and_selection_errors_to_model(agent_client, dataset_id):
     client, replies, requests = agent_client
     calls = [

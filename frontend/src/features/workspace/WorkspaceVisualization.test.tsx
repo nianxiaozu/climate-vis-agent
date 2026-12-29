@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
   getDatasetList: vi.fn(),
   getDatasetMetadata: vi.fn(),
+  getDimensionMapping: vi.fn(),
   getVariableData: vi.fn(),
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
@@ -144,6 +145,7 @@ beforeEach(() => {
   mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
   mocks.getDatasetList.mockReset().mockResolvedValue([DATASET_ITEM])
   mocks.getDatasetMetadata.mockReset().mockResolvedValue(BASE_METADATA)
+  mocks.getDimensionMapping.mockReset().mockResolvedValue({ dimensions: null })
   mocks.getVariableData.mockReset()
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
