@@ -14,7 +14,7 @@ export function ChatPage() {
   const { dataset, phase, isDeleting } = useDatasetSession()
   const { selectedVariable, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
   const {
-    turns, send, pending, conversationId, listing, creating,
+    turns, send, pending, conversationId, listing,
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
   } = useChatSession()
   const messages = useRef<HTMLDivElement>(null)
@@ -27,8 +27,7 @@ export function ChatPage() {
   const average = averagedSelection === reductionKey && otherDimensions.length > 0
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
     : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}`
-    : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。'
-    : creating ? '正在新建会话。' : null
+    : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。' : null
 
   const lastTurn = turns.at(-1)
   useEffect(() => {

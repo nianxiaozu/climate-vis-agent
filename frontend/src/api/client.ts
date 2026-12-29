@@ -293,8 +293,11 @@ export function sendAgentMessage(body: AgentChatRequest, signal?: AbortSignal): 
   })
 }
 
-export function createAgentConversation(signal?: AbortSignal): Promise<AgentConversation> {
-  return requestJson<AgentConversation>('/agent/conversations', { method: 'POST', signal })
+export async function deleteAgentConversation(id: string, signal?: AbortSignal): Promise<void> {
+  const response = await fetchOrNetworkError(`${API_BASE}/agent/conversations/${encodeURIComponent(id)}`, {
+    method: 'DELETE', signal,
+  })
+  if (!response.ok) throw await readApiError(response)
 }
 
 export function getAgentConversations(signal?: AbortSignal): Promise<AgentConversation[]> {

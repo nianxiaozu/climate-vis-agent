@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from app.core.errors import ErrorDetail
 from app.schemas.analysis import PeriodResponse
@@ -24,6 +24,13 @@ class ChatRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     context: ChatContext = Field(default_factory=ChatContext)
     conversation_id: UUID | None = None
+    create_conversation: bool = False
+
+    @model_validator(mode="after")
+    def require_id_for_creation(self) -> "ChatRequest":
+        if self.create_conversation and self.conversation_id is None:
+            raise ValueError("开始新会话时必须提供 conversation_id。")
+        return self
 
 
 class ToolCallRecord(BaseModel):

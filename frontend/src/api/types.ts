@@ -207,6 +207,7 @@ export interface PeriodResponse extends TimeSeriesAnalysisResponse {
 export interface AgentChatRequest {
   message: string
   conversation_id?: string
+  create_conversation?: boolean
   context: {
     dataset_id: string | null
     selection: VariableDataRequest | null

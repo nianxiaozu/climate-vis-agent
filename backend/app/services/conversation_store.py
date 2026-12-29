@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from uuid import UUID, uuid4
+from uuid import UUID
 from weakref import WeakValueDictionary
 
 from app.core.errors import ErrorDetail
@@ -89,15 +89,6 @@ class ConversationStore:
                     ON conversation_turns(conversation_id, id);
             """)
 
-    def create(self) -> Conversation:
-        conversation = Conversation(id=uuid4(), title="新对话", updated_at=datetime.now(UTC))
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO conversations (id, title, updated_at) VALUES (?, ?, ?)",
-                (str(conversation.id), conversation.title, conversation.updated_at.isoformat()),
-            )
-        return conversation
-
     def list_conversations(self) -> list[Conversation]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -115,8 +106,10 @@ class ConversationStore:
             raise ConversationNotFound
 
     @contextmanager
-    def run_turn(self, conversation_id: UUID) -> Generator[None, None, None]:
-        """执行一个会话轮次，确保同一会话的轮次串行执行。
+    def lock_conversation(
+        self, conversation_id: UUID, *, allow_missing: bool = False
+    ) -> Generator[None, None, None]:
+        """协调同一会话的轮次与删除。
 
         如果会话正在被其他操作占用，会抛出 ConversationBusy 异常。
         """
@@ -129,12 +122,21 @@ class ConversationStore:
         if not lock.acquire(blocking=False):
             raise ConversationBusy
         try:
-            with self._connect() as connection:
-                self._require_conversation(connection, conversation_id)
+            if not allow_missing:
+                with self._connect() as connection:
+                    self._require_conversation(connection, conversation_id)
             yield
         finally:
             # 无论是否发生异常，都释放会话专属锁（退出临界区）。
             lock.release()
+
+    def delete(self, conversation_id: UUID) -> None:
+        with self.lock_conversation(conversation_id), self._connect() as connection:
+            # 兼容已有 SQLite 文件中的外键定义，在同一事务中清理明细和会话。
+            connection.execute(
+                "DELETE FROM conversation_turns WHERE conversation_id = ?", (str(conversation_id),)
+            )
+            connection.execute("DELETE FROM conversations WHERE id = ?", (str(conversation_id),))
 
     def history(self, conversation_id: UUID, limit: int, before: int | None) -> ConversationHistory:
         """分页读会话历史。"""
@@ -176,15 +178,22 @@ class ConversationStore:
     ) -> None:
         """保存一个会话轮次。"""
         now = datetime.now(UTC).isoformat()
+        title = " ".join(request.message.split())[:48]
         with self._connect() as connection:
-            # 如果会话没有轮次，则更新会话标题为当前消息的前 48 个字符。
+            if request.create_conversation:
+                connection.execute(
+                    """INSERT INTO conversations (id, title, updated_at) VALUES (?, ?, ?)
+                       ON CONFLICT(id) DO NOTHING""",
+                    (str(conversation_id), title, now),
+                )
+            # 已有的空会话也可以继续使用，并在首轮生成标题。
             connection.execute(
                 """UPDATE conversations
                    SET title = CASE WHEN NOT EXISTS (
                        SELECT 1 FROM conversation_turns WHERE conversation_id = conversations.id
                    ) THEN ? ELSE title END, updated_at = ?
                    WHERE id = ?""",
-                (" ".join(request.message.split())[:48], now, str(conversation_id)),
+                (title, now, str(conversation_id)),
             )
             connection.execute(
                 """INSERT INTO conversation_turns

@@ -258,9 +258,8 @@ def test_chat_reports_upstream_timeout(agent_client):
 
 def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, dataset_id, tmp_path):
     client, replies, requests = agent_client
-    created = client.post(CONVERSATIONS)
-    assert created.status_code == 201, created.text
-    conversation = created.json()["id"]
+    conversation = str(uuid4())
+    assert client.get(CONVERSATIONS).json() == []
     history_path = f"{CONVERSATIONS}/{conversation}/turns"
     payload = {**chat_input(dataset_id), "conversation_id": conversation}
     reads = [tool_call(f"inspect-{i}", "inspect_dataset") for i in range(MAX_TOOL_CALLS - 1)]
@@ -271,7 +270,7 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
         {"content": "第二轮可以引用第一轮结果。"},
     ])
 
-    first = client.post(CHAT, json=payload)
+    first = client.post(CHAT, json={**payload, "create_conversation": True})
     assert first.status_code == 200, first.text
     assert len(first.json()["tool_calls"]) == MAX_TOOL_CALLS
     second_text = "刚才的显著性如何？"
@@ -297,21 +296,57 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
     reopened.initialize()
     assert len(reopened.history(UUID(conversation), limit=30, before=None).turns) == 2
 
-    other = client.post(CONVERSATIONS).json()["id"]
+    other = str(uuid4())
     replies.append({"content": "这是独立会话。"})
-    assert client.post(CHAT, json={**payload, "conversation_id": other}).status_code == 200
+    assert client.post(CHAT, json={
+        **payload, "conversation_id": other, "create_conversation": True,
+    }).status_code == 200
     assert [message["role"] for message in requests[-1]["messages"]] == ["system", "user"]
 
 
 def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(agent_client):
     client, replies, requests = agent_client
-    conversation = client.post(CONVERSATIONS).json()["id"]
+    conversation = str(uuid4())
     payload = {"message": "检查数据集", "conversation_id": conversation}
-    assert client.post(CHAT, json={**payload, "conversation_id": str(uuid4())}).status_code == 404
+    assert client.post(CHAT, json=payload).status_code == 404
     assert requests == []
     replies.append(httpx2.ReadTimeout("test timeout"))
-    assert client.post(CHAT, json=payload).status_code == 504
+    assert client.post(CHAT, json={**payload, "create_conversation": True}).status_code == 504
     turn = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]
     assert turn["message"] == payload["message"]
     assert turn["response"] is None
     assert turn["error"]["code"] == "MODEL_TIMEOUT"
+
+
+def test_empty_draft_cannot_create_a_conversation(agent_client):
+    client, _, requests = agent_client
+    assert client.post(CONVERSATIONS).status_code == 405
+    assert client.post(CHAT, json={
+        "message": "  ", "conversation_id": str(uuid4()), "create_conversation": True,
+    }).status_code == 422
+    assert client.post(CHAT, json={"message": "检查数据", "create_conversation": True}).status_code == 422
+    assert client.get(CONVERSATIONS).json() == []
+    assert requests == []
+
+
+def test_delete_conversation_removes_its_turns_and_rejects_deleting_a_busy_session(agent_client, tmp_path):
+    client, replies, requests = agent_client
+    target, other = uuid4(), uuid4()
+    for conversation in (target, other):
+        replies.append({"content": "已回答。"})
+        assert client.post(CHAT, json={
+            "message": "检查数据集", "conversation_id": str(conversation), "create_conversation": True,
+        }).status_code == 200
+
+    path = f"{CONVERSATIONS}/{target}"
+    with client.app.state.conversation_store.lock_conversation(target):
+        assert client.delete(path).status_code == 409
+    assert client.delete(path).status_code == 204
+    assert client.get(f"{path}/turns").status_code == 404
+    assert client.delete(path).status_code == 404
+    assert client.post(CHAT, json={"message": "继续", "conversation_id": str(target)}).status_code == 404
+    assert len(requests) == 2
+    assert [item["id"] for item in client.get(CONVERSATIONS).json()] == [str(other)]
+    assert len(client.get(f"{CONVERSATIONS}/{other}/turns").json()["turns"]) == 1
+    reopened = ConversationStore(tmp_path / "history.sqlite3")
+    assert reopened.recent_answered(target, 10) == []

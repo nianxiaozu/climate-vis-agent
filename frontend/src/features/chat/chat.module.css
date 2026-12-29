@@ -261,6 +261,13 @@
   list-style: none;
 }
 
+.conversationRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: center;
+}
+
 .conversationItem {
   display: block;
   width: 100%;
@@ -289,6 +296,14 @@
 .conversationItem[aria-current='true'] {
   color: var(--color-primary);
   background: var(--color-primary-light);
+}
+
+.deleteConversation {
+  color: var(--color-text-secondary);
+}
+
+.deleteMessage {
+  overflow-wrap: anywhere;
 }
 
 .sessionStatus {

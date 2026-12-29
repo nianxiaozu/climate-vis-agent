@@ -1,10 +1,15 @@
 import {
   ArrowLeftOutlined,
+  DeleteOutlined,
   FileOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
+import { Modal } from 'antd'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 
+import { ApiError } from '../../api/client'
+import type { AgentConversation } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { useDatasetSession } from '../workspace/DatasetSessionContext'
@@ -17,9 +22,26 @@ export function ChatSidebar() {
   const { dataset } = useDatasetSession()
   const { selectedVariable } = useWorkspaceAnalysis()
   const {
-    conversations, conversationId, listing, creating, listError,
-    newConversation, selectConversation, refreshConversations,
+    conversations, conversationId, listing, listError,
+    newConversation, selectConversation, refreshConversations, deleteConversation,
   } = useChatSession()
+  const [deleteTarget, setDeleteTarget] = useState<AgentConversation | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      await deleteConversation(deleteTarget.id)
+      setDeleteTarget(null)
+    } catch (error) {
+      setDeleteError(error instanceof ApiError ? error.message : '删除会话失败，请重试。')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <>
@@ -28,7 +50,6 @@ export function ChatSidebar() {
           block
           size="small"
           icon={<PlusOutlined />}
-          loading={creating}
           onClick={newConversation}
         >
           新对话
@@ -42,13 +63,19 @@ export function ChatSidebar() {
         {listing && !conversations.length && <p className={styles.sessionStatus} role="status">正在读取会话…</p>}
         {conversations.length > 0 && (
           <ul className={styles.conversationList} aria-label="历史会话">
-            {conversations.map(({ id, title }) => (
-              <li key={id}>
-                <button type="button" className={styles.conversationItem} title={title}
-                  aria-current={id === conversationId ? 'true' : undefined}
-                  disabled={creating} onClick={() => selectConversation(id)}>
-                  {title}
+            {conversations.map((item) => (
+              <li key={item.id} className={styles.conversationRow}>
+                <button type="button" className={styles.conversationItem} title={item.title}
+                  aria-current={item.id === conversationId ? 'true' : undefined}
+                  onClick={() => selectConversation(item.id)}>
+                  {item.title}
                 </button>
+                <AppButton variant="text" size="small" className={styles.deleteConversation}
+                  icon={<DeleteOutlined />} title="删除会话" aria-label={`删除会话 ${item.title}`}
+                  onClick={() => {
+                    setDeleteError(null)
+                    setDeleteTarget(item)
+                  }} />
               </li>
             ))}
           </ul>
@@ -87,6 +114,14 @@ export function ChatSidebar() {
           返回工作台
         </AppButton>
       </div>
+      <Modal open={deleteTarget !== null} title="删除会话" okText="确认删除" cancelText="取消"
+        confirmLoading={deleting} okButtonProps={{ danger: true, disabled: deleting }}
+        cancelButtonProps={{ disabled: deleting }} closable={!deleting} keyboard={!deleting}
+        mask={{ closable: !deleting }} onOk={() => { void confirmDelete() }}
+        onCancel={() => { if (!deleting) setDeleteTarget(null) }}>
+        <p className={styles.deleteMessage}>确定删除「{deleteTarget?.title}」及其全部消息和工具结果吗？此操作不可恢复。</p>
+        {deleteError && <p className={styles.toolError} role="alert">{deleteError}</p>}
+      </Modal>
     </>
   )
 }

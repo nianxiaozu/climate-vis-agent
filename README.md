@@ -371,11 +371,12 @@ LLM_API_KEY=your-api-key
 
 后端从 [`runner.py`](backend/app/agent/runner.py) 编译工作流。模型节点审核本批调用的 ID 和预算，`ToolNode` 执行 [`tools.py`](backend/app/agent/tools.py) 注册的工具，工具消息回到模型后继续生成答复。无法解析的调用也会按调用 ID 回传错误。工具通过 `ToolRuntime` 读取本轮数据选择，通过 `ToolMessage.artifact` 保留完整分析结果及调用记录，模型收到供总结使用的结果摘要。
 
-会话保存在 `backend/data/agent/history.sqlite3`。前端首次发送时可自动创建会话，也可从侧栏新建或切换。首条消息作为会话标题，历史保留每轮的数据选择、答复及工具结果。
+会话保存在 `backend/data/agent/history.sqlite3`。侧栏「新对话」打开一个草稿，首条消息提交后会话与首轮记录一起保存。首条消息作为会话标题，历史保留每轮的数据选择、答复及工具结果。可通过会话旁的删除按钮清理旧会话和它的历史。
 
-- `POST /api/v1/agent/conversations` 新建会话，`GET /api/v1/agent/conversations` 按最近活动列出会话。
+- `GET /api/v1/agent/conversations` 按最近活动列出会话。
 - `GET /api/v1/agent/conversations/{id}/turns` 返回一页历史。将 `next_before` 作为下一次的 `before` 可加载更早消息。
-- 向 `POST /api/v1/agent/chat` 提供 `conversation_id` 即可保存本轮并参考最近最多六轮已回答的历史。省略该字段时按独立消息处理。工具额度和当前数据选择按本轮计算。同一会话已有消息在当前后端进程处理时，再次提交会返回 `409`。
+- `DELETE /api/v1/agent/conversations/{id}` 删除会话及历史。成功返回 `204`，会话有消息正在处理时返回 `409`。
+- 新会话的第一条 `POST /api/v1/agent/chat` 请求同时提供客户端 UUID `conversation_id` 和 `create_conversation: true`。后续消息仅传同一个 `conversation_id`，即可保存本轮并参考最近最多六轮已回答的历史。省略会话 ID 时按独立消息处理。工具额度和当前数据选择按本轮计算。
 
 ## 前端环境准备
 

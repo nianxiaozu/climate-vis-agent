@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom'
 
 import {
-  ApiError, createAgentConversation, getAgentConversationHistory, getAgentConversations, sendAgentMessage,
+  ApiError, deleteAgentConversation, getAgentConversationHistory, getAgentConversations, sendAgentMessage,
 } from '../../api/client'
 import type { AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory } from '../../api/types'
 
@@ -22,10 +22,10 @@ interface ChatSessionValue {
   conversations: AgentConversation[]
   conversationId: string | null
   listing: boolean
-  creating: boolean
   listError: string | null
   refreshConversations: () => void
   newConversation: () => void
+  deleteConversation: (id: string) => Promise<void>
   selectConversation: (id: string) => void
   turns: ChatTurn[]
   historyLoading: 'latest' | 'older' | null
@@ -63,7 +63,6 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [listing, setListing] = useState(false)
-  const [creating, setCreating] = useState(false)
   const [listError, setListError] = useState<string | null>(null)
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [draft, setDraft] = useState('')
@@ -74,17 +73,16 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
 
   const initialListLoaded = useRef(false)
   const currentId = useRef<string | null>(null)
+  const unsavedId = useRef<string | null>(null)
   const viewVersion = useRef(0)
   const nextOptimisticId = useRef(0)
   const listRequest = useRef<AbortController | null>(null)
   const historyRequest = useRef<AbortController | null>(null)
-  const createRequest = useRef<AbortController | null>(null)
   const sendRequest = useRef<AbortController | null>(null)
 
   useEffect(() => () => {
     listRequest.current?.abort()
     historyRequest.current?.abort()
-    createRequest.current?.abort()
     sendRequest.current?.abort()
   }, [])
 
@@ -110,18 +108,23 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const openConversation = useCallback((id: string, options?: { isNew?: boolean; keepDraft?: boolean }) => {
+  const openConversation = useCallback((id: string | null, keepDraft = false) => {
     historyRequest.current?.abort()
     currentId.current = id
+    unsavedId.current = null
     viewVersion.current++
     setConversationId(id)
     setTurns([])
     setNextBefore(null)
-    if (!options?.keepDraft) setDraft('')
+    if (!keepDraft) setDraft('')
     setHistoryError(null)
     setHistoryLoading(null)
-    sessionStorage.setItem(SELECTION_KEY, id)
-    if (!options?.isNew) void loadHistory(id)
+    if (id) {
+      sessionStorage.setItem(SELECTION_KEY, id)
+      void loadHistory(id)
+    } else {
+      sessionStorage.removeItem(SELECTION_KEY)
+    }
   }, [loadHistory])
 
   const refreshConversations = useCallback(async () => {
@@ -134,9 +137,13 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
       const items = await getAgentConversations(controller.signal)
       if (controller.signal.aborted) return
       setConversations(items)
-      if (!initialListLoaded.current && !currentId.current && items.length) {
+      if (!initialListLoaded.current && viewVersion.current === 0 && !currentId.current && items.length) {
         const saved = sessionStorage.getItem(SELECTION_KEY)
-        openConversation(items.find((item) => item.id === saved)?.id ?? items[0].id, { keepDraft: true })
+        openConversation(items.find((item) => item.id === saved)?.id ?? items[0].id, true)
+      }
+      if (unsavedId.current && items.some((item) => item.id === unsavedId.current)) {
+        sessionStorage.setItem(SELECTION_KEY, unsavedId.current)
+        unsavedId.current = null
       }
       initialListLoaded.current = true
     } catch (error) {
@@ -150,43 +157,37 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     if (pathname === '/chat' && !initialListLoaded.current) void refreshConversations()
   }, [pathname, refreshConversations])
 
-  async function startConversation(): Promise<string | null> {
-    if (createRequest.current) return null
-    const controller = new AbortController()
-    createRequest.current = controller
-    setCreating(true)
-    setListError(null)
+  async function deleteConversation(id: string) {
     try {
-      const created = await createAgentConversation(controller.signal)
-      if (controller.signal.aborted) return null
-      setConversations((previous) => [created, ...previous.filter((item) => item.id !== created.id)])
-      openConversation(created.id, { isNew: true })
-      void refreshConversations()
-      return created.id
+      await deleteAgentConversation(id)
     } catch (error) {
-      if (!controller.signal.aborted) setListError(errorMessage(error, '新建会话失败。'))
-      return null
-    } finally {
-      if (!controller.signal.aborted) {
-        createRequest.current = null
-        setCreating(false)
-      }
+      if (!(error instanceof ApiError) || error.code !== 'CONVERSATION_NOT_FOUND') throw error
     }
+    setConversations((previous) => previous.filter((item) => item.id !== id))
+    if (currentId.current === id) openConversation(null)
+    void refreshConversations()
   }
 
   async function send(context: AgentChatRequest['context'], filename: string | null) {
     const message = draft.trim()
-    if (!message || message.length > MAX_MESSAGE_LENGTH || sendRequest.current || createRequest.current) return
+    if (!message || message.length > MAX_MESSAGE_LENGTH || sendRequest.current) return
+    if (!currentId.current) {
+      const id = crypto.randomUUID()
+      currentId.current = id
+      unsavedId.current = id
+      setConversationId(id)
+    }
+    const conversation = currentId.current
+    const request: AgentChatRequest = {
+      message, context, conversation_id: conversation,
+      ...(unsavedId.current === conversation && { create_conversation: true }),
+    }
     const controller = new AbortController()
     sendRequest.current = controller
     setPending(true)
     try {
-      const conversation = currentId.current ?? await startConversation()
-      if (!conversation || controller.signal.aborted) return
-
       const version = viewVersion.current
       const id = --nextOptimisticId.current
-      const request = { message, context, conversation_id: conversation }
       setDraft('')
       setTurns((previous) => [...previous, { id, request, filename, outcome: { status: 'pending' } }])
 
@@ -201,6 +202,11 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
         }
       }
       if (controller.signal.aborted) return
+      // 已成功写入的首轮不依赖列表刷新来确认。失败或断线时结合服务器列表核对。
+      if (outcome.status === 'answered' && unsavedId.current === conversation) {
+        sessionStorage.setItem(SELECTION_KEY, conversation)
+        unsavedId.current = null
+      }
       if (viewVersion.current === version) {
         setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, outcome } : turn))
       } else if (currentId.current === conversation) {
@@ -218,10 +224,10 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <ChatSessionContext.Provider value={{
-      conversations, conversationId, listing, creating, listError, refreshConversations,
-      newConversation: () => { void startConversation() },
+      conversations, conversationId, listing, listError, refreshConversations, deleteConversation,
+      newConversation: () => openConversation(null),
       selectConversation: (id) => {
-        if (id !== currentId.current && !createRequest.current) openConversation(id)
+        if (id !== currentId.current) openConversation(id)
       },
       turns, historyLoading, historyError, hasOlder: nextBefore !== null,
       loadOlder: () => {

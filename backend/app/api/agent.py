@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.agent.model import ModelError, ModelTimeout
 from app.agent.runner import HISTORY_TURN_LIMIT, ClimateAgent
@@ -28,20 +28,36 @@ def get_conversation_store(request: Request) -> ConversationStore:
 
 Conversations = Annotated[ConversationStore, Depends(get_conversation_store)]
 NOT_FOUND = {404: {"model": ErrorResponse, "description": "会话不存在"}}
+BUSY = {409: {"model": ErrorResponse, "description": "会话正在处理消息"}}
 
 
 def _missing_conversation() -> ApiError:
     return ApiError(status_code=404, code="CONVERSATION_NOT_FOUND", message="会话不存在。")
 
 
-@router.post("/conversations", status_code=201, summary="新建会话")
-def create_conversation(conversations: Conversations) -> Conversation:
-    return conversations.create()
+def _busy_conversation() -> ApiError:
+    return ApiError(
+        status_code=409, code="CONVERSATION_BUSY", message="请等待该会话中的消息处理完成。"
+    )
 
 
 @router.get("/conversations", summary="列出会话")
 def list_conversations(conversations: Conversations) -> list[Conversation]:
     return conversations.list_conversations()
+
+
+@router.delete(
+    "/conversations/{conversation_id}", status_code=204,
+    summary="删除会话及其历史", responses={**NOT_FOUND, **BUSY},
+)
+def delete_conversation(conversation_id: UUID, conversations: Conversations) -> Response:
+    try:
+        conversations.delete(conversation_id)
+    except ConversationNotFound as exc:
+        raise _missing_conversation() from exc
+    except ConversationBusy as exc:
+        raise _busy_conversation() from exc
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{conversation_id}/turns", summary="读取会话历史", responses=NOT_FOUND)
@@ -85,7 +101,7 @@ def _dataset_filename(request: ChatRequest, store: DatasetStore) -> str | None:
     summary="使用当前数据选择进行同步 Agent 聊天",
     responses={
         **NOT_FOUND,
-        409: {"model": ErrorResponse, "description": "会话正在处理另一条消息"},
+        **BUSY,
         502: {"model": ErrorResponse, "description": "模型响应失败"},
         503: {"model": ErrorResponse, "description": "模型尚未配置"},
         504: {"model": ErrorResponse, "description": "模型响应超时"},
@@ -99,7 +115,7 @@ def chat(
     if conversation_id is None:
         return _run_chat(agent, request, store)
     try:
-        with conversations.run_turn(conversation_id):
+        with conversations.lock_conversation(conversation_id, allow_missing=request.create_conversation):
             history = conversations.recent_answered(conversation_id, HISTORY_TURN_LIMIT)
             filename = _dataset_filename(request, store)
             try:
@@ -115,6 +131,4 @@ def chat(
     except ConversationNotFound as exc:
         raise _missing_conversation() from exc
     except ConversationBusy as exc:
-        raise ApiError(
-            status_code=409, code="CONVERSATION_BUSY", message="请等待该会话中的上一条消息完成。"
-        ) from exc
+        raise _busy_conversation() from exc

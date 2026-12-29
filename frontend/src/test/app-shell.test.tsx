@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
   sendAgentMessage: vi.fn(),
-  createAgentConversation: vi.fn(),
+  deleteAgentConversation: vi.fn(),
   getAgentConversations: vi.fn(),
   getAgentConversationHistory: vi.fn(),
 }))
@@ -124,7 +124,7 @@ beforeEach(() => {
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
   mocks.sendAgentMessage.mockReset()
-  mocks.createAgentConversation.mockReset().mockResolvedValue(CONVERSATION)
+  mocks.deleteAgentConversation.mockReset().mockResolvedValue(undefined)
   mocks.getAgentConversations.mockReset().mockResolvedValue([])
   mocks.getAgentConversationHistory.mockReset().mockResolvedValue({ turns: [], next_before: null })
 })
@@ -828,7 +828,8 @@ describe('Application shell', () => {
     await waitFor(() => expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
       message: '识别 20 到 80 年之间的显著周期',
       context: { dataset_id: DATASET_ID, selection },
-      conversation_id: CONVERSATION.id,
+      conversation_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      create_conversation: true,
     }, expect.any(AbortSignal)))
     expect(await screen.findByText(response.answer)).toBeVisible()
     const tools = screen.getByRole('region', { name: '工具调用记录' })
@@ -867,9 +868,8 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect(await screen.findByText('正在等待 Agent 回复…')).toBeVisible()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
-    mocks.createAgentConversation.mockResolvedValueOnce(OTHER_CONVERSATION)
     await user.click(screen.getByRole('button', { name: '新对话' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: OTHER_CONVERSATION.title })).toHaveAttribute('aria-current', 'true'))
+    expect(screen.getByRole('button', { name: CONVERSATION.title })).not.toHaveAttribute('aria-current')
     await act(async () => finish({ status: 'completed', answer: '过期的答复', tool_calls: [], results: [] }))
     expect(screen.queryByText('过期的答复')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
@@ -896,6 +896,54 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('button', { name: OTHER_CONVERSATION.title }))
     expect(await screen.findByText('其他会话的回复')).toBeVisible()
     expect(screen.queryByText('已保存的回复')).not.toBeInTheDocument()
+  })
+
+  it('creates a local draft on New and saves its conversation on the first send', async () => {
+    const user = userEvent.setup()
+    const saved = [CONVERSATION]
+    mocks.getAgentConversations.mockImplementation(async () => [...saved])
+    mocks.sendAgentMessage.mockImplementation(async (request) => {
+      if (request.create_conversation) saved.unshift({ ...OTHER_CONVERSATION, id: request.conversation_id })
+      return { status: 'completed', answer: '收到。', tool_calls: [], results: [] }
+    })
+    renderAt('/chat')
+    await screen.findByRole('button', { name: CONVERSATION.title })
+    await user.click(screen.getByRole('button', { name: '新对话' }))
+    await user.click(screen.getByRole('button', { name: '新对话' }))
+    expect(mocks.sendAgentMessage).not.toHaveBeenCalled()
+    expect(within(screen.getByRole('list', { name: '历史会话' })).getAllByRole('listitem')).toHaveLength(1)
+
+    const input = screen.getByRole('textbox', { name: '消息输入' })
+    await user.type(input, '第一条消息')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    expect(await screen.findByRole('button', { name: OTHER_CONVERSATION.title })).toHaveAttribute('aria-current', 'true')
+    const first = mocks.sendAgentMessage.mock.calls[0][0]
+    expect(first.create_conversation).toBe(true)
+    await user.type(input, '继续追问')
+    await user.click(screen.getByRole('button', { name: '发送' }))
+    const second = mocks.sendAgentMessage.mock.calls[1][0]
+    expect(second.conversation_id).toBe(first.conversation_id)
+    expect(second.create_conversation).toBeUndefined()
+  })
+
+  it('asks for confirmation and removes only the deleted conversation', async () => {
+    const user = userEvent.setup()
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION, OTHER_CONVERSATION])
+    mocks.deleteAgentConversation.mockImplementationOnce(async () => {
+      mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION])
+    })
+    renderAt('/chat')
+    const deleteButton = await screen.findByRole('button', { name: `删除会话 ${CONVERSATION.title}` })
+    await user.click(deleteButton)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /取\s*消/ }))
+    expect(mocks.deleteAgentConversation).not.toHaveBeenCalled()
+
+    await user.click(deleteButton)
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '确认删除' }))
+    expect(mocks.deleteAgentConversation).toHaveBeenCalledExactlyOnceWith(CONVERSATION.id)
+    await waitFor(() => expect(screen.queryByRole('button', { name: CONVERSATION.title })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: OTHER_CONVERSATION.title })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
   })
 
   it('collapses and expands the sidebar without removing the route layout', async () => {
