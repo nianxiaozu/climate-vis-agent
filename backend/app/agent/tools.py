@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Annotated, Any, Literal
+from uuid import uuid4
 
 from langchain.messages import ToolMessage
 from langchain.tools import InjectedToolArg, ToolRuntime, tool
@@ -54,6 +55,7 @@ class ToolContext:
     selection: VariableDataRequest | None
     dataset_id: str | None
     saved_plot_mappings: dict[str, DimensionMapping] = field(default_factory=dict)
+    previous_preprocessing: dict[str, PreprocessingResult] = field(default_factory=dict)
 
     def require_dataset(self) -> str:
         if self.dataset_id is None:
@@ -74,7 +76,18 @@ class ToolArguments(BaseModel):
     runtime: Annotated[Any, InjectedToolArg] = Field(exclude=True)
 
 
-class PeriodArguments(ToolArguments):
+class AnalysisArguments(ToolArguments):
+    input_result_id: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{32}$",
+        description="已完成的预处理工具返回的 result_id。分析当前原变量时省略。",
+    )
+    reduce_dims: list[Annotated[str, Field(min_length=1)]] | None = Field(
+        default=None,
+        description="等权平均的实际维度名，不能包含时间轴。空列表表示不平均。省略时沿用选择；链式一维分析可自动平均剩余维度。",
+    )
+
+
+class PeriodArguments(AnalysisArguments):
     method: PeriodMethod | Literal["both"] = "spectral_peak"
     period_range: PeriodRange | None = Field(
         default=None,
@@ -91,7 +104,7 @@ class PlotArguments(ToolArguments):
     )
 
 
-class PowerSpectrumArguments(ToolArguments):
+class PowerSpectrumArguments(AnalysisArguments):
     method: Literal["periodogram", "redfit"] = "periodogram"
     period_range: PeriodRange | None = Field(default=None, description="最短和最长周期，单位与所选时间轴一致。")
     missing: Literal["error", "linear", "drop"] = Field(default="error", description="drop 仅供 REDFIT。")
@@ -102,7 +115,7 @@ class PowerSpectrumArguments(ToolArguments):
     iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = "rectangular"
 
 
-class WaveletArguments(ToolArguments):
+class WaveletArguments(AnalysisArguments):
     mother: Literal["morlet", "paul", "dog"] = "morlet"
     period_range: tuple[PositiveInt, PositiveInt] | None = Field(
         default=None, description="最短和最长周期，使用与所选时间轴相同单位的正整数。"
@@ -200,55 +213,112 @@ def inspect_dataset(
     )
 
 
+def _analysis_input(
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None,
+    reduce_dims: list[str] | None,
+    *,
+    requires_1d: bool,
+) -> tuple[VariableDataRequest, str | None]:
+    context = runtime.context
+    if input_result_id is None:
+        selection = context.require_selection()
+        if reduce_dims is not None:
+            selection = selection.model_copy(update={"reduce_dims": reduce_dims})
+        return selection, None
+
+    upstream = context.previous_preprocessing.get(input_result_id)
+    for message in reversed(runtime.state["messages"]):
+        if not isinstance(message, ToolMessage) or not isinstance(message.artifact, ToolExecution):
+            continue
+        result = message.artifact.result
+        if isinstance(result, PreprocessingResult) and result.result_id == input_result_id:
+            upstream = result
+            break
+    if upstream is None or upstream.dataset_id != context.dataset_id:
+        raise AnalysisError(
+            "INPUT_RESULT_NOT_FOUND", "找不到当前数据集的预处理结果。请先成功执行预处理，再引用返回的结果编号。"
+        )
+
+    source = upstream.data
+    if reduce_dims is None and context.selection and context.selection.variable == source.variable:
+        reduce_dims = context.selection.reduce_dims
+    if reduce_dims is None and requires_1d:
+        time_dim = source.dimensions.get("time")
+        if time_dim is not None:
+            reduce_dims = [dim for dim, size in zip(source.dims, source.shape) if dim != time_dim and size > 1]
+    # 预处理已完成范围切片，后续仅映射坐标并在需要时归约。
+    return VariableDataRequest(
+        variable=source.variable, dimensions=source.dimensions, reduce_dims=reduce_dims,
+    ), source.cache_key
+
+
 @tool(args_schema=PeriodArguments, response_format="content_and_artifact")
 def identify_period(
-    runtime: ToolRuntime[ToolContext, MessagesState], **options: Any
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
 ) -> tuple[str, PeriodResult]:
-    """在当前选择的一维、等间隔时间序列上识别周期并进行显著性检验。"""
+    """在原始选择或已完成的预处理结果上识别周期，需要一维等间隔时间序列。"""
     assert runtime.tool_call_id is not None
     context = runtime.context
     dataset_id = context.require_dataset()
-    if context.selection is None:
-        raise AnalysisError("MISSING_SELECTION", "请先选择要分析的变量及其时间维度。")
-
-    request = PeriodRequest(selection=context.selection, **options)
-    result = get_period(context.store, dataset_id, request)
-    return result.model_dump_json(exclude={"cache_key", "cache_hit"}), PeriodResult(
+    selection, preprocess_key = _analysis_input(runtime, input_result_id, reduce_dims, requires_1d=True)
+    request = PeriodRequest(selection=selection, **options)
+    data = get_period(context.store, dataset_id, request, preprocess_key=preprocess_key)
+    summary = data.model_dump(mode="json", exclude={"cache_key", "cache_hit"})
+    if input_result_id is not None:
+        summary.update(input_result_id=input_result_id, reduce_dims=selection.reduce_dims)
+    return json.dumps(summary, ensure_ascii=False), PeriodResult(
         tool_call_id=runtime.tool_call_id,
         dataset_id=dataset_id,
-        selection=context.selection,
-        data=result,
+        selection=selection,
+        input_result_id=input_result_id,
+        data=data,
     )
 
 
 @tool(args_schema=PowerSpectrumArguments, response_format="content_and_artifact")
 def power_spectrum(
-    runtime: ToolRuntime[ToolContext, MessagesState], **options: Any
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
 ) -> tuple[str, PowerSpectrumResult]:
-    """对当前选中的变量计算周期图或 REDFIT 功率谱及 AR(1) 显著性阈值。周期图支持逐格点计算，REDFIT 需要一维序列。"""
+    """对原始选择或已完成的预处理结果计算功率谱。周期图支持逐格点计算，REDFIT 需要一维序列。"""
     assert runtime.tool_call_id is not None
     context = runtime.context
     dataset_id = context.require_dataset()
-    request = PowerSpectrumRequest(selection=context.require_selection(), **options)
+    selection, preprocess_key = _analysis_input(
+        runtime, input_result_id, reduce_dims, requires_1d=options.get("method") == "redfit",
+    )
+    request = PowerSpectrumRequest(selection=selection, **options)
     result = PowerSpectrumResult(
         tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
-        period_range=request.period_range, data=get_power_spectrum(context.store, dataset_id, request),
+        period_range=request.period_range, input_result_id=input_result_id,
+        data=get_power_spectrum(context.store, dataset_id, request, preprocess_key=preprocess_key),
     )
     return json.dumps(analysis_summary(result), ensure_ascii=False), result
 
 
 @tool(args_schema=WaveletArguments, response_format="content_and_artifact")
 def wavelet_analysis(
-    runtime: ToolRuntime[ToolContext, MessagesState], **options: Any
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
 ) -> tuple[str, WaveletResult]:
-    """在当前选中的一维等间隔时间序列上执行连续小波分析，生成局部功率、影响锥和全局小波谱。"""
+    """对原始选择或已完成的预处理结果执行小波分析，需要一维等间隔时间序列。"""
     assert runtime.tool_call_id is not None
     context = runtime.context
     dataset_id = context.require_dataset()
-    request = WaveletRequest(selection=context.require_selection(), **options)
+    selection, preprocess_key = _analysis_input(runtime, input_result_id, reduce_dims, requires_1d=True)
+    request = WaveletRequest(selection=selection, **options)
     result = WaveletResult(
         tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
-        period_range=request.period_range, data=get_wavelet(context.store, dataset_id, request),
+        period_range=request.period_range, input_result_id=input_result_id,
+        data=get_wavelet(context.store, dataset_id, request, preprocess_key=preprocess_key),
     )
     return json.dumps(analysis_summary(result), ensure_ascii=False), result
 
@@ -257,7 +327,7 @@ def wavelet_analysis(
 def preview_preprocessing(
     runtime: ToolRuntime[ToolContext, MessagesState], operations: list[PreprocessStep]
 ) -> tuple[str, PreprocessingResult]:
-    """按给定顺序在当前变量上预览去趋势、标准化、滑动平均或去季节循环，保留未操作的维度。"""
+    """在当前变量上按顺序预处理，保留未操作的维度，并返回供后续分析引用的 result_id。"""
     assert runtime.tool_call_id is not None
     context = runtime.context
     dataset_id = context.require_dataset()
@@ -276,6 +346,7 @@ def preview_preprocessing(
     result = PreprocessingResult(
         tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=selection,
         data=get_preprocess(context.store, dataset_id, request),
+        result_id=uuid4().hex,
     )
     return json.dumps(analysis_summary(result), ensure_ascii=False), result
 

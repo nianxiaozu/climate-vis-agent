@@ -249,10 +249,15 @@ export type AgentToolResult = {
       coordinates: AgentDatasetField[]
     }
   }
-  | { tool: 'identify_period'; selection: VariableDataRequest; data: PeriodResponse }
-  | { tool: 'power_spectrum'; selection: VariableDataRequest; period_range: [number, number] | null; data: PowerSpectrumResponse }
-  | { tool: 'wavelet_analysis'; selection: VariableDataRequest; period_range: [number, number] | null; data: WaveletResponse }
-  | { tool: 'preview_preprocessing'; selection: SelectionRequest; data: PreprocessResponse }
+  | ({
+    selection: VariableDataRequest
+    input_result_id?: string | null
+  } & (
+    | { tool: 'identify_period'; data: PeriodResponse }
+    | { tool: 'power_spectrum'; period_range: [number, number] | null; data: PowerSpectrumResponse }
+    | { tool: 'wavelet_analysis'; period_range: [number, number] | null; data: WaveletResponse }
+  ))
+  | { tool: 'preview_preprocessing'; selection: SelectionRequest; data: PreprocessResponse; result_id?: string | null }
   | AgentPlotResult
 )
 

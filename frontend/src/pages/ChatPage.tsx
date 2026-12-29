@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { AppButton } from '../components/common/AppButton'
 import { ChatComposer } from '../features/chat/ChatComposer'
@@ -6,7 +6,6 @@ import { ChatEmptyState } from '../features/chat/ChatEmptyState'
 import { useChatSession } from '../features/chat/ChatSessionContext'
 import { ChatTurnView } from '../features/chat/ChatTurn'
 import { useDatasetSession } from '../features/workspace/DatasetSessionContext'
-import { varyingDimensions } from '../features/workspace/dimensionMapping'
 import { useWorkspaceAnalysis } from '../features/workspace/WorkspaceAnalysisContext'
 import styles from '../features/chat/chat.module.css'
 
@@ -18,13 +17,6 @@ export function ChatPage() {
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
   } = useChatSession()
   const messages = useRef<HTMLDivElement>(null)
-  const [averagedSelection, setAveragedSelection] = useState<string | null>(null)
-  const timeDimension = selection?.dimensions.time
-  const otherDimensions = selectedVariable && timeDimension
-    ? varyingDimensions(selectedVariable).filter((dimension) => dimension !== timeDimension)
-    : []
-  const reductionKey = JSON.stringify([dataset?.dataset_id, selection?.variable, timeDimension, otherDimensions])
-  const average = averagedSelection === reductionKey && otherDimensions.length > 0
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
     : mappingLoading ? '正在读取维度映射。'
     : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}`
@@ -38,7 +30,7 @@ export function ChatPage() {
   function sendMessage() {
     send({
       dataset_id: dataset?.dataset_id ?? null,
-      selection: selection && average ? { ...selection, reduce_dims: otherDimensions } : selection,
+      selection,
     }, dataset?.filename ?? null)
   }
 
@@ -87,13 +79,6 @@ export function ChatPage() {
           ) : !historyLoading && !historyError && <ChatEmptyState />}
         </div>
 
-        {otherDimensions.length > 0 && (
-          <label className={styles.reduction}>
-            <input type="checkbox" checked={average} disabled={pending}
-              onChange={(event) => setAveragedSelection(event.target.checked ? reductionKey : null)} />
-            <span>对 {otherDimensions.join('、')} 等权平均后进行时序分析</span>
-          </label>
-        )}
         <ChatComposer onSend={sendMessage} blockedReason={blockedReason} />
       </section>
     </div>

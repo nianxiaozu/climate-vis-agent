@@ -30,7 +30,7 @@ REDFIT = AnalysisSpec(
 
 
 def get_power_spectrum(
-    store: DatasetStore, dataset_id: str, request: PowerSpectrumRequest
+    store: DatasetStore, dataset_id: str, request: PowerSpectrumRequest, *, preprocess_key: str | None = None
 ) -> PowerSpectrumResponse:
     """运行周期图或 REDFIT，逐点功率以频率作为末轴。"""
 
@@ -48,6 +48,7 @@ def get_power_spectrum(
         spec=REDFIT if is_redfit else PERIODOGRAM,
         missing=request.missing,
         calculate=calculate,
+        preprocess_key=preprocess_key,
     ) as run:
         data, result = run.source, run.result
         dims = list(data.dims[:-1])

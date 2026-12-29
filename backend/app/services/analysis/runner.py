@@ -1,7 +1,7 @@
 """共用数据选择、序列准备、资源限制和派生缓存。"""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from importlib.metadata import version
 
@@ -22,6 +22,8 @@ from app.schemas.analysis import AnalysisRequest, AnalysisResponse
 from app.services.analysis.errors import AnalysisError
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
+from app.services.nodes import DatasetNodeReadError
+from app.services.preprocess_service import open_preprocessed_output
 from config.app_config import app_config
 
 ANALYSIS_VERSION = 2
@@ -65,6 +67,7 @@ def run_analysis(
     spec: AnalysisSpec,
     missing: MissingPolicy,
     calculate: Callable[[Series], xr.Dataset],
+    preprocess_key: str | None = None,
 ) -> Generator[AnalysisRun, None, None]:
     """在数据集打开期间运行工具，调用方可用源坐标构建结果。"""
     operation = f"analysis_{spec.tool}"
@@ -79,9 +82,15 @@ def run_analysis(
             "ANALYSIS_RESULT_TOO_LARGE",
         )
 
-    with store.open_dataset(dataset_id) as opened:
+    with store.open_dataset(dataset_id) as opened, ExitStack() as inputs:
+        source = opened.dataset
+        if preprocess_key is not None:
+            try:
+                source = inputs.enter_context(open_preprocessed_output(opened.node_dir, preprocess_key))
+            except DatasetNodeReadError as exc:
+                raise AnalysisError("INPUT_RESULT_UNAVAILABLE", "预处理结果无法读取，请重新执行预处理。") from exc
         try:
-            selected = resolve_selection(opened.dataset, request.selection)
+            selected = resolve_selection(source, request.selection)
         except ApiError as exc:
             raise AnalysisError(exc.code, exc.message, details=exc.details) from exc
 
@@ -100,6 +109,7 @@ def run_analysis(
                 raise AnalysisError(
                     "ANALYSIS_REQUIRES_1D",
                     "此方法需要一维时间序列，请明确指定其他维度的平均范围。",
+                    details={"remaining_dims": [dim for dim in data.dims if dim != time_dim]},
                 )
             if missing == "drop" and spec.requires_regular_sampling:
                 raise AnalysisError(
@@ -118,6 +128,7 @@ def run_analysis(
                     "analysis_version": ANALYSIS_VERSION,
                     "options": options,
                     "libraries": libraries,
+                    **({"preprocess_key": preprocess_key} if preprocess_key is not None else {}),
                 },
             )
             cached = cache.read_dataset(operation, validate=check_result)

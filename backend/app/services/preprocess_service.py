@@ -1,6 +1,9 @@
 """编排预处理管线：加载、选择、逐操作执行、缓存与响应构建。"""
 
 import json
+import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from math import prod
 from pathlib import Path
 
@@ -17,11 +20,22 @@ from app.schemas.datasets import DatasetItem
 from app.schemas.preprocess import OperationSpec, PreprocessRequest, PreprocessResponse
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
+from app.services.nodes import DatasetNodeReadError, open_node
 from config.app_config import app_config
 
 
 # 算法、参数默认值或结果语义改变时递增，避免回读旧结果。
 PREPROCESS_VERSION = 3
+PREPROCESS_OPERATION = "preprocess"
+
+
+@contextmanager
+def open_preprocessed_output(node_dir: Path, cache_key: str) -> Generator[xr.Dataset]:
+    """打开已执行的预处理 DataNode，保留原坐标类型和属性。"""
+    if re.fullmatch(r"[0-9a-f]{32}", cache_key) is None:
+        raise DatasetNodeReadError(node_dir)
+    with open_node(node_dir / "derived" / f"{PREPROCESS_OPERATION}_{cache_key}", "result") as (dataset, _):
+        yield dataset
 
 
 def _run_pipeline(
@@ -46,7 +60,7 @@ def _run_pipeline(
             },
         )
 
-        cached = cache.read("preprocess", validate=validate_cached)
+        cached = cache.read(PREPROCESS_OPERATION, validate=validate_cached)
         if cached is not None:
             return selected, cached[0], True, cache.key, operations
         result = apply_operations(
@@ -55,7 +69,7 @@ def _run_pipeline(
             work_limit=app_config.max_preprocess_values,
             output_limit=output_limit,
         )
-        result = cache.write("preprocess", result, method="pipeline")
+        result = cache.write(PREPROCESS_OPERATION, result, method="pipeline")
         return selected, result, False, cache.key, operations
 
 

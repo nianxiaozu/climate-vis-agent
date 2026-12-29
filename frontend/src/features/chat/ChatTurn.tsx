@@ -27,6 +27,9 @@ function ToolCalls({ tool_calls, results, plot_checkpoints }: AgentChatResponse)
       <h3>工具调用记录</h3>
       {tool_calls.map((call) => {
         const result = results.find((item) => item.tool_call_id === call.id)
+        const chained = result && 'input_result_id' in result && result.input_result_id ? result : null
+        const averaged = result && 'selection' in result && 'reduce_dims' in result.selection
+          ? result.selection.reduce_dims : undefined
         const waiting = plot_checkpoints?.some((item) => item.tool_call_id === call.id)
         return (
           <details key={call.id} className={styles.toolCall}>
@@ -34,6 +37,7 @@ function ToolCalls({ tool_calls, results, plot_checkpoints }: AgentChatResponse)
               <span>{TOOL_LABELS[call.name] ?? call.name}</span>
               <span className={call.error ? styles.toolError : styles.muted}>
                 {call.error ? '失败' : waiting ? '等待映射' : '完成'} · {call.duration_ms} ms
+                {chained && ' · 使用预处理结果'}
               </span>
             </summary>
             <div className={styles.toolDetails}>
@@ -41,6 +45,11 @@ function ToolCalls({ tool_calls, results, plot_checkpoints }: AgentChatResponse)
               {result?.tool === 'inspect_dataset' && (
                 <p>{result.data.filename} · {result.data.variable_count} 个变量 · {result.data.coordinate_count} 个坐标</p>
               )}
+              {result?.tool === 'preview_preprocessing' && result.result_id && (
+                <p>预处理结果编号 <code>{result.result_id}</code></p>
+              )}
+              {chained && <p>输入结果编号 <code>{chained.input_result_id}</code></p>}
+              {!!averaged?.length && <p>对 {averaged.join('、')} 等权平均</p>}
               <p className={styles.muted}><code>{call.name}</code> · <code>{call.id}</code></p>
               {Object.keys(call.arguments).length > 0 && <pre>{JSON.stringify(call.arguments, null, 2)}</pre>}
             </div>

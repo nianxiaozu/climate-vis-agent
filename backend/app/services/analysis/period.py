@@ -17,7 +17,7 @@ PERIOD = AnalysisSpec(
 
 
 def get_period(
-    store: DatasetStore, dataset_id: str, request: PeriodRequest
+    store: DatasetStore, dataset_id: str, request: PeriodRequest, *, preprocess_key: str | None = None
 ) -> PeriodResponse:
     """从目标范围内的谱峰和自相关峰识别显著周期。"""
 
@@ -31,6 +31,7 @@ def get_period(
         spec=PERIOD,
         missing=request.missing,
         calculate=calculate,
+        preprocess_key=preprocess_key,
     ) as run:
         result = run.result
         significance = None

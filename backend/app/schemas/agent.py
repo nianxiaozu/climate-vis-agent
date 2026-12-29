@@ -69,28 +69,26 @@ class DatasetInspectionResult(BaseModel):
     data: DatasetInspection
 
 
-class PeriodResult(BaseModel):
+class TimeSeriesResult(BaseModel):
     tool_call_id: str
-    tool: Literal["identify_period"] = "identify_period"
     dataset_id: str
     selection: VariableDataRequest
+    input_result_id: str | None = None
+
+
+class PeriodResult(TimeSeriesResult):
+    tool: Literal["identify_period"] = "identify_period"
     data: PeriodResponse
 
 
-class PowerSpectrumResult(BaseModel):
-    tool_call_id: str
+class PowerSpectrumResult(TimeSeriesResult):
     tool: Literal["power_spectrum"] = "power_spectrum"
-    dataset_id: str
-    selection: VariableDataRequest
     period_range: tuple[float, float] | None
     data: PowerSpectrumResponse
 
 
-class WaveletResult(BaseModel):
-    tool_call_id: str
+class WaveletResult(TimeSeriesResult):
     tool: Literal["wavelet_analysis"] = "wavelet_analysis"
-    dataset_id: str
-    selection: VariableDataRequest
     period_range: tuple[int, int] | None
     data: WaveletResponse
 
@@ -101,6 +99,7 @@ class PreprocessingResult(BaseModel):
     dataset_id: str
     selection: Selection
     data: PreprocessResponse
+    result_id: str | None = None
 
 
 class PlotSelection(BaseModel):

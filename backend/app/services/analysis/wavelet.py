@@ -28,7 +28,7 @@ WAVELET = AnalysisSpec(
 
 
 def get_wavelet(
-    store: DatasetStore, dataset_id: str, request: WaveletRequest
+    store: DatasetStore, dataset_id: str, request: WaveletRequest, *, preprocess_key: str | None = None
 ) -> WaveletResponse:
     """返回一维序列的小波功率、局部显著性比值和影响锥。"""
 
@@ -42,6 +42,7 @@ def get_wavelet(
         spec=WAVELET,
         missing=request.missing,
         calculate=calculate,
+        preprocess_key=preprocess_key,
     ) as run:
         result = run.result
         return WaveletResponse(

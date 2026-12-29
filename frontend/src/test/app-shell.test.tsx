@@ -800,14 +800,17 @@ describe('Application shell', () => {
     const user = userEvent.setup()
     const selection = {
       variable: 'temperature', dimensions: { time: 'time', lat: 'lat', lon: null },
-      time_range: [2000, 2100] as [number, number], reduce_dims: ['lat'],
+      time_range: [2000, 2100] as [number, number],
     }
     const response: AgentChatResponse = {
       status: 'completed',
       answer: '识别到约 32 年的显著周期。',
-      tool_calls: [{ id: 'period-1', name: 'identify_period', arguments: { period_range: [20, 80] }, duration_ms: 42, error: null }],
+      tool_calls: [{
+        id: 'period-1', name: 'identify_period', arguments: { period_range: [20, 80], reduce_dims: ['lat'] },
+        duration_ms: 42, error: null,
+      }],
       results: [{
-        tool: 'identify_period', tool_call_id: 'period-1', dataset_id: DATASET_ID, selection,
+        tool: 'identify_period', tool_call_id: 'period-1', dataset_id: DATASET_ID, selection: { ...selection, reduce_dims: ['lat'] },
         data: {
           variable: 'temperature', time_unit: 'year', sampling_interval: 1, sample_count: 101,
           time_range: selection.time_range, cache_hit: false, cache_key: 'test-period',
@@ -831,12 +834,13 @@ describe('Application shell', () => {
     await user.type(screen.getByLabelText('时间范围起始'), '2000')
     await user.type(screen.getByLabelText('时间范围结束'), '2100')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
-    await user.click(await screen.findByRole('checkbox', { name: /对 lat 等权平均/ }))
-    await user.type(screen.getByRole('textbox', { name: '消息输入' }), '识别 20 到 80 年之间的显著周期')
+    expect(screen.queryByRole('checkbox', { name: /对 lat 等权平均/ })).not.toBeInTheDocument()
+    const message = '先沿纬度等权平均，再识别 20 到 80 年之间的显著周期'
+    await user.type(screen.getByRole('textbox', { name: '消息输入' }), message)
     await user.click(screen.getByRole('button', { name: '发送' }))
 
     await waitFor(() => expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
-      message: '识别 20 到 80 年之间的显著周期',
+      message,
       context: { dataset_id: DATASET_ID, selection },
       conversation_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
       create_conversation: true,
@@ -846,6 +850,7 @@ describe('Application shell', () => {
     expect(within(tools).getByText('完成 · 42 ms')).toBeVisible()
     await user.click(within(tools).getByText('周期识别'))
     expect(within(tools).getByText('period-1')).toBeVisible()
+    expect(within(tools).getByText('对 lat 等权平均')).toBeVisible()
     const result = screen.getByRole('table', { name: '功率谱峰值' })
     expect(within(result).getByText('32')).toBeVisible()
     expect(within(result).getByText('0.01')).toBeVisible()
@@ -886,9 +891,11 @@ describe('Application shell', () => {
   })
 
   it('renders spectrum, wavelet and preprocessing results saved in chat history', async () => {
+    const user = userEvent.setup()
     const dimensions = { time: 'year' }
     const selection = { variable: 'signal', dimensions }
     const time = [2000, 2001, 2002]
+    const resultId = 'a3'.repeat(16)
     const base = {
       variable: 'signal', time_unit: 'year', sample_count: 3, sampling_interval: 1,
       cache_hit: false, cache_key: 'test',
@@ -911,7 +918,8 @@ describe('Application shell', () => {
           },
         },
         {
-          tool: 'wavelet_analysis', tool_call_id: 'wavelet', dataset_id: DATASET_ID, selection, period_range: [2, 8],
+          tool: 'wavelet_analysis', tool_call_id: 'wavelet', dataset_id: DATASET_ID,
+          selection: { ...selection, reduce_dims: ['lat'] }, period_range: [2, 8], input_result_id: resultId,
           data: {
             ...base, time, period: [2, 4, 8], power: [[1, 1, 2], [1, 6, 1], [1, 1, 1]],
             significance: [[0, 0, 1], [0, 2, 0], [0, 0, 0]], coi: [0, 5, 0], mother: 'morlet',
@@ -919,7 +927,7 @@ describe('Application shell', () => {
           },
         },
         {
-          tool: 'preview_preprocessing', tool_call_id: 'preview', dataset_id: DATASET_ID, selection,
+          tool: 'preview_preprocessing', tool_call_id: 'preview', dataset_id: DATASET_ID, selection, result_id: resultId,
           data: {
             variable: 'signal', dimensions, dims: ['year'], coordinates: { year: time },
             shape: [3], values: [null, 1, null], units: 'K', long_name: null, cache_hit: false, cache_key: 'preview',
@@ -944,6 +952,13 @@ describe('Application shell', () => {
     const preview = screen.getByRole('region', { name: '预处理结果' })
     expect(within(preview).getByText('去趋势 → 滑动平均')).toBeVisible()
     expect(within(preview).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    const calls = screen.getByRole('region', { name: '工具调用记录' })
+    expect(within(calls).getAllByText(/使用预处理结果/)).toHaveLength(1)
+    const wavelet = within(calls).getByText('小波分析')
+    await user.click(wavelet)
+    const details = within(wavelet.closest('details')!)
+    expect(details.getByText(resultId)).toBeVisible()
+    expect(details.getByText(/对 lat 等权平均/)).toBeVisible()
     expect(mocks.getVariableData).not.toHaveBeenCalled()
   })
 

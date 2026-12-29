@@ -45,13 +45,15 @@ def agent_client(monkeypatch, request):
         assert str(outbound.url) == "https://model.example/v1/chat/completions"
         assert outbound.method == "POST"
         assert outbound.headers.get("Authorization") == (f"Bearer {api_key}" if api_key else None)
-        assert outbound.extensions["timeout"]["read"] == 30
+        assert outbound.extensions["timeout"]["read"] == 60
         payload = json.loads(outbound.content)
         assert payload["model"] == "test-model"
         requests.append(payload)
         reply = replies.popleft()
         if isinstance(reply, Exception):
             raise reply
+        if callable(reply):
+            reply = reply(payload)
         return httpx2.Response(200, json={
             "id": "mock-completion",
             "model": "test-model",
@@ -119,7 +121,9 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
         "power_spectrum", "wavelet_analysis", "preview_preprocessing",
     }
     assert schemas["inspect_dataset"]["properties"] == {}
-    assert set(schemas["identify_period"]["properties"]) == {"method", "period_range", "significance_level"}
+    assert set(schemas["identify_period"]["properties"]) == {
+        "method", "period_range", "significance_level", "input_result_id", "reduce_dims",
+    }
     assert set(schemas["plot_time_series"]["properties"]) == {"variable"}
     assert set(schemas["plot_spatial_field"]["properties"]) == {"variable"}
     assert dataset_id not in first["messages"][1]["content"]
@@ -199,6 +203,81 @@ def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client,
     assert history["turns"][0]["response"] == body
     assert client.post(CHAT, json={**payload, "message": "小波图在哪里？"}).status_code == 200
     assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == summaries
+
+
+def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_client, store):
+    client, replies, requests = agent_client
+    year = 2000 + np.arange(96)
+    signal = 4 * np.sin(2 * np.pi * (year - 2000) / 4) + np.sin(2 * np.pi * (year - 2000) / 24)
+    data = xr.Dataset(
+        {"signal": (("year", "lat"), np.stack([signal, 2 * signal], axis=-1))},
+        coords={"year": ("year", year, {"units": "year"}), "lat": [10, 20]},
+    )
+    dataset_id = store.save_derived_dataset(data, "signals.nc").dataset_id
+    conversation = str(uuid4())
+    selection = {
+        "variable": "signal", "dimensions": {"time": "year", "lat": "lat"},
+        # 非格点端点用来验证链式分析不会对已切片的结果重新应用选择范围。
+        "time_range": [2000.5, 2094.5],
+    }
+    payload = {
+        "conversation_id": conversation,
+        "message": "先对各格点做四点滑动平均，对处理后的数据做小波。另算原数据的区域平均小波来比较。",
+        "context": {"dataset_id": dataset_id, "selection": selection},
+    }
+
+    def choose_inputs(request):
+        preview = json.loads(request["messages"][-1]["content"])
+        assert preview["shape"] == [94, 2]
+        return {"tool_calls": [
+            tool_call("chain", "wavelet_analysis", json.dumps({
+                "input_result_id": preview["result_id"], "period_range": [3, 48],
+            })),
+            tool_call("raw", "wavelet_analysis", '{"reduce_dims":["lat"],"period_range":[3,48]}'),
+        ]}
+
+    replies.extend([
+        {"tool_calls": [tool_call("smooth", "preview_preprocessing", '{"operations":[{"op":"smooth","window":4}]}')]},
+        choose_inputs,
+        {"content": "已比较处理后的区域平均小波和原数据的区域平均小波。"},
+    ])
+    response = client.post(CHAT, json={**payload, "create_conversation": True})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert all(call["error"] is None for call in body["tool_calls"])
+    preview, chain, raw = body["results"]
+    assert chain["input_result_id"] == preview["result_id"]
+    assert raw["input_result_id"] is None
+    assert chain["selection"]["reduce_dims"] == raw["selection"]["reduce_dims"] == ["lat"]
+    assert chain["data"]["cache_key"] != raw["data"]["cache_key"]
+    assert chain["data"]["sample_count"] == raw["data"]["sample_count"] - 3
+    chain_summary, raw_summary = [json.loads(message["content"]) for message in requests[2]["messages"][-2:]]
+    assert chain_summary["max_global_power_scale"]["period"] == pytest.approx(24, rel=0.2)
+    assert raw_summary["max_global_power_scale"]["period"] == pytest.approx(4, rel=0.2)
+
+    upstream = json.dumps({"input_result_id": preview["result_id"], "period_range": [3, 48]})
+    assert client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]["response"] == body
+    replies.extend([
+        {"tool_calls": [
+            tool_call("repeat", "wavelet_analysis", upstream),
+            tool_call("no-average", "wavelet_analysis", json.dumps({
+                "input_result_id": preview["result_id"], "reduce_dims": [],
+            })),
+        ]},
+        {"content": "已沿用上一轮预处理结果。"},
+        {"tool_calls": [tool_call("foreign", "wavelet_analysis", upstream)]},
+        {"content": "当前对话找不到这个预处理结果。"},
+    ])
+    followup = client.post(CHAT, json={**payload, "message": "用上一次的预处理结果再做小波"})
+    assert followup.status_code == 200, followup.text
+    assert followup.json()["results"][0]["data"] == {**chain["data"], "cache_hit": True}
+    assert followup.json()["tool_calls"][1]["error"]["code"] == "ANALYSIS_REQUIRES_1D"
+    assert preview["result_id"] in requests[3]["messages"][-2]["content"]
+
+    other = client.post(CHAT, json={**payload, "conversation_id": str(uuid4()), "create_conversation": True})
+    assert other.status_code == 200, other.text
+    assert other.json()["results"] == []
+    assert other.json()["tool_calls"][0]["error"]["code"] == "INPUT_RESULT_NOT_FOUND"
 
 
 def test_chat_analysis_tools_report_invalid_arguments_and_missing_time(agent_client, dataset_id):
@@ -645,12 +724,12 @@ def test_chat_reports_unconfigured_model(monkeypatch, request):
 
 def test_chat_reports_upstream_timeout(agent_client):
     client, replies, requests = agent_client
-    replies.append(httpx2.ReadTimeout("test timeout"))
+    replies.extend(httpx2.ReadTimeout("test timeout") for _ in range(4))
     response = client.post(CHAT, json={"message": "检查数据"})
 
     assert response.status_code == 504
     assert response.json()["error"]["code"] == "MODEL_TIMEOUT"
-    assert len(requests) == 1
+    assert len(requests) == 4
 
 
 def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, dataset_id, tmp_path):
@@ -707,7 +786,7 @@ def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(ag
     payload = {"message": "检查数据集", "conversation_id": conversation}
     assert client.post(CHAT, json=payload).status_code == 404
     assert requests == []
-    replies.append(httpx2.ReadTimeout("test timeout"))
+    replies.extend(httpx2.ReadTimeout("test timeout") for _ in range(4))
     assert client.post(CHAT, json={**payload, "create_conversation": True}).status_code == 504
     turn = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]
     assert turn["message"] == payload["message"]

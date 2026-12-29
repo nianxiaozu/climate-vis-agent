@@ -17,8 +17,12 @@ def analysis_summary(
             units=result.data.units,
             operations=[item.model_dump(mode="json") for item in result.data.operations],
         )
+        if result.result_id is not None:
+            summary["result_id"] = result.result_id
         return summary
 
+    if result.input_result_id is not None:
+        summary["input_result_id"] = result.input_result_id
     summary.update(
         sample_count=result.data.sample_count,
         time_unit=result.data.time_unit,

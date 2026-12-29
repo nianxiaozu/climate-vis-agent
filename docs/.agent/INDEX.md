@@ -109,6 +109,8 @@
 | E-018 | A0-07 二维场和已确认映射复用。`backend/app/agent/plotting.py`、`backend/app/services/conversation_store.py`、`backend/tests/test_agent.py`、`frontend/src/test/app-shell.test.tsx` | 后端 158 项、前端 127 项通过，生产构建成功。Chromium 验证二维矩阵、跨会话沿用和手动改轴后再次沿用。见 STATE S-016。 |
 | E-019 | A0-08 工作台与 Agent 共用维度映射。`backend/app/api/datasets.py`、`backend/tests/test_agent.py`、`frontend/src/features/workspace/WorkspaceAnalysisContext.tsx`、`frontend/src/test/app-shell.test.tsx` | 后端 159 项、前端 128 项通过，生产构建成功。Chromium 验证工作台保存后在 Agent 绘图、Agent 修改后返回工作台和刷新后的映射加载。见 STATE S-017。 |
 | E-020 | A0-09 Agent 功率谱、小波和预处理预览。`backend/app/agent/tools.py`、`backend/tests/test_agent.py`、`frontend/src/features/chat/ChatTurn.tsx`、`frontend/src/test/app-shell.test.tsx` | 后端 161 项、前端 129 项通过，生产构建成功。工作台 API 数值对照、Chromium 图表渲染和历史重载通过。见 STATE S-018。 |
+| E-021 | A0-10 Agent 链式分析。`backend/app/agent/tools.py`、`backend/app/services/analysis/runner.py`、`backend/tests/test_agent.py`、`frontend/src/features/chat/ChatTurn.tsx` | 后端 162 项、前端 129 项通过，生产构建成功。合成数据验证链式与独立小波的数值差异，Chromium 验证来源、归约记录和历史恢复。见 STATE S-019。 |
+| E-022 | A0-11 聊天以自然语言指定平均维度。`frontend/src/pages/ChatPage.tsx`、`frontend/src/features/chat/ChatTurn.tsx`、`backend/app/agent/runner.py` | 前端 129 项、后端定向 3 项通过，生产构建成功。Chromium 验证直接发送纬度平均和小波指令，见 STATE S-020。 |
 
 新增证据格式：ID / 关联任务 / 日期 / 类型 / 实际相对路径或 commit / 行号、章节、测试名或日志定位 / 简述 / 可访问性 / 验证状态。
 
