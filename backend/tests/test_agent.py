@@ -3,6 +3,7 @@
 import json
 from collections import deque
 from functools import partial
+from uuid import UUID, uuid4
 
 import httpx2
 import numpy as np
@@ -12,10 +13,12 @@ from langchain_openai import ChatOpenAI
 
 from app.agent import model
 from app.agent.runner import MAX_TOOL_CALLS
+from app.services.conversation_store import ConversationStore
 from app.services.dataset_store import DatasetStore
 
 
 CHAT = "/api/v1/agent/chat"
+CONVERSATIONS = "/api/v1/agent/conversations"
 
 
 @pytest.fixture
@@ -251,3 +254,64 @@ def test_chat_reports_upstream_timeout(agent_client):
     assert response.status_code == 504
     assert response.json()["error"]["code"] == "MODEL_TIMEOUT"
     assert len(requests) == 1
+
+
+def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, dataset_id, tmp_path):
+    client, replies, requests = agent_client
+    created = client.post(CONVERSATIONS)
+    assert created.status_code == 201, created.text
+    conversation = created.json()["id"]
+    history_path = f"{CONVERSATIONS}/{conversation}/turns"
+    payload = {**chat_input(dataset_id), "conversation_id": conversation}
+    reads = [tool_call(f"inspect-{i}", "inspect_dataset") for i in range(MAX_TOOL_CALLS - 1)]
+    replies.extend([
+        {"tool_calls": [*reads, tool_call("period", "identify_period")]},
+        {"content": "第一轮识别了信号的周期。"},
+        {"tool_calls": [reads[0]]},
+        {"content": "第二轮可以引用第一轮结果。"},
+    ])
+
+    first = client.post(CHAT, json=payload)
+    assert first.status_code == 200, first.text
+    assert len(first.json()["tool_calls"]) == MAX_TOOL_CALLS
+    second_text = "刚才的显著性如何？"
+    second = client.post(CHAT, json={**payload, "message": second_text})
+    assert second.status_code == 200, second.text
+    assert [call["id"] for call in second.json()["tool_calls"]] == ["inspect-0"]
+    assert [result["tool"] for result in second.json()["results"]] == ["inspect_dataset"]
+    followup = requests[2]["messages"]
+    assert [message["role"] for message in followup] == ["system", "user", "assistant", "user"]
+    evidence = json.loads(followup[2]["content"])["historical_results"][-1]
+    assert evidence["period"] == pytest.approx(32)
+    assert evidence["significance"]["significant"] is True
+
+    page = client.get(history_path, params={"limit": 1}).json()
+    assert [turn["message"] for turn in page["turns"]] == [second_text]
+    older = client.get(history_path, params={"before": page["next_before"]}).json()["turns"][0]
+    assert older["context"]["selection"]["variable"] == "signal"
+    assert older["filename"] == "signal.nc"
+    assert older["response"] == first.json()
+    assert client.get(CONVERSATIONS).json()[0]["title"] == payload["message"]
+
+    reopened = ConversationStore(tmp_path / "history.sqlite3")
+    reopened.initialize()
+    assert len(reopened.history(UUID(conversation), limit=30, before=None).turns) == 2
+
+    other = client.post(CONVERSATIONS).json()["id"]
+    replies.append({"content": "这是独立会话。"})
+    assert client.post(CHAT, json={**payload, "conversation_id": other}).status_code == 200
+    assert [message["role"] for message in requests[-1]["messages"]] == ["system", "user"]
+
+
+def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(agent_client):
+    client, replies, requests = agent_client
+    conversation = client.post(CONVERSATIONS).json()["id"]
+    payload = {"message": "检查数据集", "conversation_id": conversation}
+    assert client.post(CHAT, json={**payload, "conversation_id": str(uuid4())}).status_code == 404
+    assert requests == []
+    replies.append(httpx2.ReadTimeout("test timeout"))
+    assert client.post(CHAT, json=payload).status_code == 504
+    turn = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]
+    assert turn["message"] == payload["message"]
+    assert turn["response"] is None
+    assert turn["error"]["code"] == "MODEL_TIMEOUT"

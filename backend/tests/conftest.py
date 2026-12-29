@@ -20,7 +20,8 @@ def store(tmp_path: Path) -> DatasetStore:
 
 
 @pytest.fixture
-def client(store: DatasetStore) -> Iterator[TestClient]:
+def client(store: DatasetStore, tmp_path: Path, monkeypatch) -> Iterator[TestClient]:
+    monkeypatch.setattr("app.main.CHAT_DB_PATH", tmp_path / "history.sqlite3")
     app.dependency_overrides[get_dataset_store] = lambda: store
     try:
         with TestClient(app) as test_client:

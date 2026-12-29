@@ -22,7 +22,12 @@ from app.schemas.agent import (
     ToolCallRecord,
     ToolResult,
 )
-from app.schemas.analysis import ConfidenceLevel, PeriodMethod, PeriodRange, PeriodRequest
+from app.schemas.analysis import (
+    ConfidenceLevel,
+    PeriodMethod,
+    PeriodRange,
+    PeriodRequest,
+)
 from app.schemas.datasets import VariableDataRequest, VariableMetadata
 from app.services.analysis import AnalysisError, get_period
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
@@ -43,6 +48,7 @@ class ToolContext:
 
 
 class ToolArguments(BaseModel):
+    # 传入多余字段时报错且拒接非有限数值
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     # ToolNode 注入此字段。LangChain 从发送给模型的工具 schema 中去掉该字段。
@@ -55,10 +61,14 @@ class PeriodArguments(ToolArguments):
         default=None,
         description="最短和最长周期，单位与分析时间轴一致。单位不明确时先澄清。",
     )
-    significance_level: ConfidenceLevel = 0.95
+    significance_level: ConfidenceLevel = Field( # type: ignore
+        default=0.95, description="显著性水平，取值为 0.9，0.95，0.99。"
+    )
 
 
-def describe_fields(fields: list[VariableMetadata], preferred: str | None) -> list[DatasetField]:
+def describe_fields(
+    fields: list[VariableMetadata], preferred: str | None
+) -> list[DatasetField]:
     # 优先展示当前变量或时间坐标，同时限制发给模型的条目数。
     ordered = sorted(fields, key=lambda field: field.name != preferred)
     summary = []
@@ -92,9 +102,12 @@ def inspect_dataset(
         filename=metadata.filename,
         variable_count=len(metadata.variables),
         coordinate_count=len(metadata.coordinates),
-        variables=describe_fields(metadata.variables, selection.variable if selection else None),
+        variables=describe_fields(
+            metadata.variables, selection.variable if selection else None
+        ),
         coordinates=describe_fields(
-            metadata.coordinates, selection.dimensions.get("time") if selection else None
+            metadata.coordinates,
+            selection.dimensions.get("time") if selection else None,
         ),
     )
     return inspection.model_dump_json(), DatasetInspectionResult(
@@ -139,7 +152,9 @@ def _tool_error(record: ToolCallRecord, error: ErrorDetail) -> ToolMessage:
         name=record.name,
         tool_call_id=record.id,
         status="error",
-        content=json.dumps({"error": error.model_dump(mode="json")}, ensure_ascii=False),
+        content=json.dumps(
+            {"error": error.model_dump(mode="json")}, ensure_ascii=False
+        ),
         artifact=ToolExecution(record.model_copy(update={"error": error})),
     )
 
@@ -149,13 +164,19 @@ def rejected_tool_call(call_id: str | None, name: str | None) -> ToolMessage:
     record = ToolCallRecord(id=call_id, name=name, duration_ms=0)
     if any(registered.name == name for registered in TOOLS):
         return _tool_error(
-            record, ErrorDetail(code="INVALID_TOOL_ARGUMENTS", message="工具参数格式或取值无效。")
+            record,
+            ErrorDetail(
+                code="INVALID_TOOL_ARGUMENTS", message="工具参数格式或取值无效。"
+            ),
         )
-    return _tool_error(record, ErrorDetail(code="UNKNOWN_TOOL", message="此工具不可用。"))
+    return _tool_error(
+        record, ErrorDetail(code="UNKNOWN_TOOL", message="此工具不可用。")
+    )
 
 
 def record_tool_call(
-    request: ToolCallRequest, execute: Callable[[ToolCallRequest], ToolMessage | Command]
+    request: ToolCallRequest,
+    execute: Callable[[ToolCallRequest], ToolMessage | Command],
 ) -> ToolMessage:
     """保留经过校验的参数与耗时，将完整结果保存在 ToolMessage.artifact 中。"""
     started = perf_counter()
@@ -174,7 +195,9 @@ def record_tool_call(
                 {**call["args"], "runtime": request.runtime}
             )
         except ValidationError as exc:
-            raise AnalysisError("INVALID_TOOL_ARGUMENTS", "工具参数格式或取值无效。") from exc
+            raise AnalysisError(
+                "INVALID_TOOL_ARGUMENTS", "工具参数格式或取值无效。"
+            ) from exc
         arguments = parsed.model_dump(mode="json")
         message = execute(request)
         if not isinstance(message, ToolMessage):
@@ -184,7 +207,9 @@ def record_tool_call(
     except DatasetNotFoundError:
         error = ErrorDetail(code="DATASET_NOT_FOUND", message="当前数据集不存在。")
     except (NetCDFReadError, DatasetNodeReadError, DatasetNodeWriteError):
-        error = ErrorDetail(code="DATASET_UNAVAILABLE", message="当前数据集无法读取或缓存。")
+        error = ErrorDetail(
+            code="DATASET_UNAVAILABLE", message="当前数据集无法读取或缓存。"
+        )
 
     record = ToolCallRecord(
         id=call_id,
@@ -194,4 +219,6 @@ def record_tool_call(
     )
     if error is not None:
         return _tool_error(record, error)
-    return message.model_copy(update={"artifact": ToolExecution(record, message.artifact)})
+    return message.model_copy(
+        update={"artifact": ToolExecution(record, message.artifact)}
+    )

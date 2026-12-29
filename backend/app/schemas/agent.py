@@ -1,6 +1,8 @@
 """同步聊天接口的请求、工具记录与结果。"""
 
+from datetime import datetime
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
@@ -21,6 +23,7 @@ class ChatRequest(BaseModel):
 
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
     context: ChatContext = Field(default_factory=ChatContext)
+    conversation_id: UUID | None = None
 
 
 class ToolCallRecord(BaseModel):
@@ -71,3 +74,24 @@ class ChatResponse(BaseModel):
     answer: str
     tool_calls: list[ToolCallRecord]
     results: list[ToolResult]
+
+
+class Conversation(BaseModel):
+    id: UUID
+    title: str
+    updated_at: datetime
+
+
+class ConversationTurn(BaseModel):
+    id: int
+    message: str
+    context: ChatContext
+    filename: str | None
+    created_at: datetime
+    response: ChatResponse | None
+    error: ErrorDetail | None
+
+
+class ConversationHistory(BaseModel):
+    turns: list[ConversationTurn]
+    next_before: int | None

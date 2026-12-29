@@ -16,7 +16,10 @@ export function ChatSidebar() {
   const navigate = useNavigate()
   const { dataset } = useDatasetSession()
   const { selectedVariable } = useWorkspaceAnalysis()
-  const { turns, draft, reset } = useChatSession()
+  const {
+    conversations, conversationId, listing, creating, listError,
+    newConversation, selectConversation, refreshConversations,
+  } = useChatSession()
 
   return (
     <>
@@ -25,12 +28,31 @@ export function ChatSidebar() {
           block
           size="small"
           icon={<PlusOutlined />}
-          disabled={!turns.length && !draft}
-          title="清空当前对话，开始新对话"
-          onClick={reset}
+          loading={creating}
+          onClick={newConversation}
         >
           新对话
         </AppButton>
+        {listError && (
+          <div className={styles.sessionStatus}>
+            <p role="alert">{listError}</p>
+            <AppButton size="small" variant="text" onClick={refreshConversations}>重试列表</AppButton>
+          </div>
+        )}
+        {listing && !conversations.length && <p className={styles.sessionStatus} role="status">正在读取会话…</p>}
+        {conversations.length > 0 && (
+          <ul className={styles.conversationList} aria-label="历史会话">
+            {conversations.map(({ id, title }) => (
+              <li key={id}>
+                <button type="button" className={styles.conversationItem} title={title}
+                  aria-current={id === conversationId ? 'true' : undefined}
+                  disabled={creating} onClick={() => selectConversation(id)}>
+                  {title}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </SidebarSection>
 
       <SidebarSection title="当前数据上下文">

@@ -14,13 +14,18 @@ from app.api.analysis import router as analysis_router
 from app.api.datasets import STORAGE_ERRORS, storage_error_handler
 from app.api.datasets import router as datasets_router
 from app.api.health import router as health_router
+from app.core.config import DATA_DIR
 from app.core.errors import (
     ApiError,
     api_error_handler,
     validation_error_handler,
 )
 from app.services.analysis import AnalysisError
+from app.services.conversation_store import ConversationStore
 from core.log import logger
+
+
+CHAT_DB_PATH = DATA_DIR / "agent" / "history.sqlite3"
 
 
 @asynccontextmanager
@@ -28,6 +33,8 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     """初始化 Agent 并记录应用启动和关闭。"""
     model = create_chat_model()
     application.state.climate_agent = ClimateAgent(model) if model else None
+    application.state.conversation_store = ConversationStore(CHAT_DB_PATH)
+    application.state.conversation_store.initialize()
     logger.info(
         "应用启动 title={} version={}",
         application.title,

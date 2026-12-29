@@ -250,6 +250,58 @@
 
 /* Chat sidebar */
 
+.conversationList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  max-height: min(42vh, 320px);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  overflow: hidden auto;
+  list-style: none;
+}
+
+.conversationItem {
+  display: block;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  min-height: 30px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  color: var(--color-text-primary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversationItem:focus-visible {
+  outline-offset: -2px;
+}
+
+.conversationItem:hover {
+  background: var(--color-background-hover);
+}
+
+.conversationItem[aria-current='true'] {
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.sessionStatus {
+  margin-top: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.historyStatus {
+  margin: 0 auto var(--space-3);
+  text-align: center;
+}
+
 .sidebarHint {
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);

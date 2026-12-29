@@ -25,6 +25,9 @@ const mocks = vi.hoisted(() => ({
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
   sendAgentMessage: vi.fn(),
+  createAgentConversation: vi.fn(),
+  getAgentConversations: vi.fn(),
+  getAgentConversationHistory: vi.fn(),
 }))
 
 vi.mock('../api/client', async (importOriginal) => {
@@ -36,6 +39,8 @@ import { ApiError } from '../api/client'
 import { appRoutes } from '../router'
 
 const DATASET_ID = '6fb79df6195c4d58a90c26d20939f0bd'
+const CONVERSATION = { id: 'chat-1', title: '第一条会话', updated_at: '2026-12-29T00:00:00Z' }
+const OTHER_CONVERSATION = { ...CONVERSATION, id: 'chat-2', title: '第二条会话' }
 const GROUP_NAMES = [
   '文件',
   '数据',
@@ -107,6 +112,7 @@ function renderAt(initialPath = '/workspace') {
 }
 
 beforeEach(() => {
+  sessionStorage.removeItem('agent-active-conversation')
   mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
   mocks.getDatasetList.mockReset().mockResolvedValue([])
   mocks.uploadDataset.mockReset()
@@ -118,6 +124,9 @@ beforeEach(() => {
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
   mocks.sendAgentMessage.mockReset()
+  mocks.createAgentConversation.mockReset().mockResolvedValue(CONVERSATION)
+  mocks.getAgentConversations.mockReset().mockResolvedValue([])
+  mocks.getAgentConversationHistory.mockReset().mockResolvedValue({ turns: [], next_before: null })
 })
 
 describe('Application shell', () => {
@@ -816,10 +825,11 @@ describe('Application shell', () => {
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '识别 20 到 80 年之间的显著周期')
     await user.click(screen.getByRole('button', { name: '发送' }))
 
-    expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
+    await waitFor(() => expect(mocks.sendAgentMessage).toHaveBeenCalledExactlyOnceWith({
       message: '识别 20 到 80 年之间的显著周期',
       context: { dataset_id: DATASET_ID, selection },
-    }, expect.any(AbortSignal))
+      conversation_id: CONVERSATION.id,
+    }, expect.any(AbortSignal)))
     expect(await screen.findByText(response.answer)).toBeVisible()
     const tools = screen.getByRole('region', { name: '工具调用记录' })
     expect(within(tools).getByText('完成 · 42 ms')).toBeVisible()
@@ -836,15 +846,18 @@ describe('Application shell', () => {
     expect(await screen.findByText(response.answer)).toBeVisible()
   })
 
-  it('shows chat API errors and ignores a late answer after starting a new chat', async () => {
+  it('shows chat API errors and keeps a late answer out of a new conversation', async () => {
     const user = userEvent.setup()
     let finish!: (response: AgentChatResponse) => void
     mocks.sendAgentMessage
       .mockRejectedValueOnce(new ApiError('Agent 尚未配置模型。', { status: 503, code: 'AGENT_NOT_CONFIGURED' }))
       .mockReturnValueOnce(new Promise<AgentChatResponse>((resolve) => { finish = resolve }))
+    mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION, CONVERSATION])
+    sessionStorage.setItem('agent-active-conversation', CONVERSATION.id)
     renderAt('/chat')
     const input = screen.getByRole('textbox', { name: '消息输入' })
 
+    await waitFor(() => expect(mocks.getAgentConversationHistory).toHaveBeenCalled())
     await user.type(input, '检查当前数据集')
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect(await screen.findByText('Agent 尚未配置模型。')).toBeVisible()
@@ -854,12 +867,35 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('button', { name: '发送' }))
     expect(await screen.findByText('正在等待 Agent 回复…')).toBeVisible()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
-    const signal = mocks.sendAgentMessage.mock.calls[1][1] as AbortSignal
+    mocks.createAgentConversation.mockResolvedValueOnce(OTHER_CONVERSATION)
     await user.click(screen.getByRole('button', { name: '新对话' }))
-    expect(signal.aborted).toBe(true)
+    await waitFor(() => expect(screen.getByRole('button', { name: OTHER_CONVERSATION.title })).toHaveAttribute('aria-current', 'true'))
     await act(async () => finish({ status: 'completed', answer: '过期的答复', tool_calls: [], results: [] }))
     expect(screen.queryByText('过期的答复')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
+  })
+
+  it('loads the selected conversation, switches histories, and loads earlier turns', async () => {
+    const user = userEvent.setup()
+    const turn = (id: number, answer: string) => ({
+      id, message: `问题 ${id}`, context: { dataset_id: null, selection: null }, filename: null,
+      response: { status: 'completed', answer, tool_calls: [], results: [] }, error: null,
+    })
+    mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION, CONVERSATION])
+    mocks.getAgentConversationHistory.mockImplementation(async (id: string, before?: number) => {
+      if (id === OTHER_CONVERSATION.id) return { turns: [turn(3, '其他会话的回复')], next_before: null }
+      if (before) return { turns: [turn(1, '更早的回复')], next_before: null }
+      return { turns: [turn(2, '已保存的回复')], next_before: 2 }
+    })
+    sessionStorage.setItem('agent-active-conversation', CONVERSATION.id)
+    renderAt('/chat')
+    expect(await screen.findByText('已保存的回复')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '加载更早消息' }))
+    expect(await screen.findByText('更早的回复')).toBeVisible()
+    expect(screen.getByText('已保存的回复')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: OTHER_CONVERSATION.title }))
+    expect(await screen.findByText('其他会话的回复')).toBeVisible()
+    expect(screen.queryByText('已保存的回复')).not.toBeInTheDocument()
   })
 
   it('collapses and expands the sidebar without removing the route layout', async () => {

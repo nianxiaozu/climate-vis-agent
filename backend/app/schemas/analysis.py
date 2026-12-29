@@ -131,7 +131,7 @@ class PeriodResponse(AnalysisResponse):
 
     method: PeriodMethod | Literal["both"]
     period_range: tuple[float, float]
-    significance_level: ConfidenceLevel
+    significance_level: ConfidenceLevel # type: ignore
     peaks: dict[PeriodMethod, list[PeriodPeak]]
     period: float | None
     significance: PeriodSignificance | None

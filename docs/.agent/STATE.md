@@ -1,19 +1,19 @@
 # STATE.md — 当前开发状态
 
-> S-011，2026-12-27，Asia/Shanghai。取代 S-010。分支 main，工作开始时 HEAD 为 `b5d55ec`，原生 Agent 及聊天页已有未提交实现。
+> S-012，2026-12-29，Asia/Shanghai。取代 S-011。分支 main，本轮开始时 HEAD 为 `26e227a`。开始时已有两处分析工具相关暂存改动。
 
 ## 当前任务
 
-按 D-035 将同步 `POST /api/v1/agent/chat` 迁移到 LangChain 和 LangGraph。`model.py` 创建 `ChatOpenAI`，沿用 `LLM_*` 变量。`runner.py` 编译 StateGraph，控制调用 ID 校验、四次工具调用预算与终止。`tools.py` 声明两个只读工具，通过 ToolRuntime 获取本轮数据选择，并复用原有数据与分析服务。ToolMessage 的 artifact 用于生成工具记录和 HTTP 结果。
+Agent 会话历史 MVP 已实现。使用标准库 SQLite 保存会话和已结束轮次，数据位于 `backend/data/agent/history.sqlite3`。聊天页侧栏支持新建、切换会话，消息区支持刷新恢复和分页加载。每轮保留消息、数据选择、数据集文件名及结构化工具结果，或已知请求错误。
 
-聊天请求及响应契约保持兼容，前端沿用 S-010 的单轮调用和渲染。接口每次请求创建独立图状态。
+同会话最多参考最近六轮已回答记录，并受模型上下文预算限制。历史使用普通用户与助理消息，真实工具调用记录和四次额度按本轮计算。流程沿用独立的 LangGraph 运行，服务进程内同会话并发提交返回 409。
 
 ## 验证
 
-- `backend/` 执行 `.venv/bin/python -m pytest -q`，**146 项通过**，其中 9 项 Agent 测试；另有 5 条科学计算库弃用警告。测试通过模拟 HTTP 传输执行实际 LangChain 客户端、LangGraph 和科学服务。见 E-013。
-- `backend/` 执行 `uv --cache-dir /private/tmp/climate-agent-uv lock --offline`，解析成功。锁定 LangChain 1.7.1、langchain-openai 1.8.11、LangGraph 1.3.6。
-- 前端聊天页接入与 Chromium 验收证据见 E-012。
+- `backend/` 运行 `.venv/bin/python -m pytest -q`，148 项通过。
+- `frontend/` 运行 `npm test`，123 项通过；`npm run build` 成功。
+- 模拟模型测试覆盖数据库重开、真实周期计算、分页、会话隔离与逐轮预算。Chromium 用模拟 HTTP 接口检查两种窗口宽度下的新建、切换、刷新及历史结果。见 E-014。
 
 ## 边界
 
-真实模型联调待验证。Agent 按单条消息处理，运行上下文随本轮调用结束。跨轮 checkpoint 和其他分析工具为后续范围。
+按本地单用户部署设计。真实模型联调待验证。已结束轮次持久化，执行中断恢复与 LangGraph checkpoint 后置。未纳入编辑和删除会话。

@@ -1,6 +1,8 @@
 import type {
   AgentChatRequest,
   AgentChatResponse,
+  AgentConversation,
+  AgentConversationHistory,
   ClimatologyResponse,
   DatasetItem,
   DatasetMetadata,
@@ -289,4 +291,19 @@ export function sendAgentMessage(body: AgentChatRequest, signal?: AbortSignal): 
     body: JSON.stringify(body),
     signal,
   })
+}
+
+export function createAgentConversation(signal?: AbortSignal): Promise<AgentConversation> {
+  return requestJson<AgentConversation>('/agent/conversations', { method: 'POST', signal })
+}
+
+export function getAgentConversations(signal?: AbortSignal): Promise<AgentConversation[]> {
+  return requestJson<AgentConversation[]>('/agent/conversations', { signal })
+}
+
+export function getAgentConversationHistory(
+  id: string, before?: number, signal?: AbortSignal,
+): Promise<AgentConversationHistory> {
+  const path = `/agent/conversations/${encodeURIComponent(id)}/turns`
+  return requestJson<AgentConversationHistory>(before === undefined ? path : `${path}?before=${before}`, { signal })
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { AppButton } from '../components/common/AppButton'
 import { ChatComposer } from '../features/chat/ChatComposer'
 import { ChatEmptyState } from '../features/chat/ChatEmptyState'
 import { useChatSession } from '../features/chat/ChatSessionContext'
@@ -12,7 +13,10 @@ import styles from '../features/chat/chat.module.css'
 export function ChatPage() {
   const { dataset, phase, isDeleting } = useDatasetSession()
   const { selectedVariable, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
-  const { turns, send, pending } = useChatSession()
+  const {
+    turns, send, pending, conversationId, listing, creating,
+    historyLoading, historyError, hasOlder, loadOlder, retryHistory,
+  } = useChatSession()
   const messages = useRef<HTMLDivElement>(null)
   const [averagedSelection, setAveragedSelection] = useState<string | null>(null)
   const timeDimension = selection?.dimensions.time
@@ -22,11 +26,14 @@ export function ChatPage() {
   const reductionKey = JSON.stringify([dataset?.dataset_id, selection?.variable, timeDimension, otherDimensions])
   const average = averagedSelection === reductionKey && otherDimensions.length > 0
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
-    : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}` : null
+    : selectedVariable && !selection ? `请返回工作台修正选择。${errors.join(' ')}`
+    : historyLoading === 'latest' || (!conversationId && listing) ? '正在读取会话。'
+    : creating ? '正在新建会话。' : null
 
+  const lastTurn = turns.at(-1)
   useEffect(() => {
     if (messages.current) messages.current.scrollTop = messages.current.scrollHeight
-  }, [turns])
+  }, [lastTurn])
 
   function sendMessage() {
     send({
@@ -61,11 +68,23 @@ export function ChatPage() {
           role="log"
           aria-label="聊天消息"
         >
-          {turns.length ? (
+          {historyLoading === 'latest' && <p className={styles.muted} role="status">正在读取会话历史…</p>}
+          {historyError && (
+            <div className={styles.historyStatus}>
+              <p role="alert">{historyError}</p>
+              <AppButton size="small" disabled={pending} onClick={retryHistory}>重试历史</AppButton>
+            </div>
+          )}
+          {hasOlder && <div className={styles.historyStatus}>
+            <AppButton size="small" variant="text" loading={historyLoading === 'older'} onClick={loadOlder}>
+              加载更早消息
+            </AppButton>
+          </div>}
+          {turns.length > 0 ? (
             <ol className={styles.turns}>
               {turns.map((turn) => <ChatTurnView key={turn.id} turn={turn} />)}
             </ol>
-          ) : <ChatEmptyState />}
+          ) : !historyLoading && !historyError && <ChatEmptyState />}
         </div>
 
         {otherDimensions.length > 0 && (

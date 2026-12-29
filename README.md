@@ -371,6 +371,12 @@ LLM_API_KEY=your-api-key
 
 后端从 [`runner.py`](backend/app/agent/runner.py) 编译工作流。模型节点审核本批调用的 ID 和预算，`ToolNode` 执行 [`tools.py`](backend/app/agent/tools.py) 注册的工具，工具消息回到模型后继续生成答复。无法解析的调用也会按调用 ID 回传错误。工具通过 `ToolRuntime` 读取本轮数据选择，通过 `ToolMessage.artifact` 保留完整分析结果及调用记录，模型收到供总结使用的结果摘要。
 
+会话保存在 `backend/data/agent/history.sqlite3`。前端首次发送时可自动创建会话，也可从侧栏新建或切换。首条消息作为会话标题，历史保留每轮的数据选择、答复及工具结果。
+
+- `POST /api/v1/agent/conversations` 新建会话，`GET /api/v1/agent/conversations` 按最近活动列出会话。
+- `GET /api/v1/agent/conversations/{id}/turns` 返回一页历史。将 `next_before` 作为下一次的 `before` 可加载更早消息。
+- 向 `POST /api/v1/agent/chat` 提供 `conversation_id` 即可保存本轮并参考最近最多六轮已回答的历史。省略该字段时按独立消息处理。工具额度和当前数据选择按本轮计算。同一会话已有消息在当前后端进程处理时，再次提交会返回 `409`。
+
 ## 前端环境准备
 
 需要 Node.js `^20.19.0` 或 `>=22.12.0`，使用 npm 与 `package-lock.json` 锁定依赖。在 `frontend/` 目录执行：
@@ -393,7 +399,7 @@ npm run dev
 应用包含两个独立路由：
 
 - `/workspace`：专业分析工作台，保留数据集、变量选择、时间范围、空间范围侧栏，以及数据/地图/图表/分析四个视图区域。
-- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集、变量和维度，再发消息。多维变量需要分析周期时，可在发送前勾选对非时间维度等权平均。应用内切换页面时保留聊天记录，刷新后清空。每次请求提交当前消息及数据选择。
+- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集、变量和维度，再发消息。多维变量需要分析周期时，可在发送前勾选对非时间维度等权平均。侧栏可新建、切换会话，刷新后从后端加载历史。
 
 全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
 
