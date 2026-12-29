@@ -918,7 +918,7 @@ describe('Application shell', () => {
       create_conversation: true,
     }, expect.any(AbortSignal), expect.any(Function)))
     expect(await screen.findByText(response.answer)).toBeVisible()
-    const tools = screen.getByRole('region', { name: '工具调用记录' })
+    const tools = screen.getByRole('region', { name: '执行过程' })
     expect(within(tools).getByText('完成 · 42 ms')).toBeVisible()
     await user.click(within(tools).getByText('周期识别'))
     expect(within(tools).getByText('period-1')).toBeVisible()
@@ -962,7 +962,7 @@ describe('Application shell', () => {
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
   })
 
-  it('displays answer, reasoning summary and chart events before the turn finishes', async () => {
+  it('keeps streamed replies and tools in order and restores collapsed history after remounting', async () => {
     const user = userEvent.setup()
     let finish!: (response: AgentChatResponse) => void
     let receive!: (event: AgentStreamProgress) => void
@@ -971,6 +971,10 @@ describe('Application shell', () => {
       finish = resolve
     }))
     const call = { id: 'line-live', name: 'plot_time_series', arguments: {}, duration_ms: 12, error: null }
+    const inspection = {
+      id: 'inspect-live', name: 'inspect_dataset', arguments: {}, duration_ms: 0,
+      error: { code: 'INVALID_TOOL_ARGUMENTS', message: '参数无效。', details: {} },
+    }
     const result = {
       tool: 'plot_time_series' as const, tool_call_id: call.id, dataset_id: DATASET_ID,
       selection: { variable: 'signal', dimensions: { time: 'year' } },
@@ -979,37 +983,83 @@ describe('Application shell', () => {
         coordinates: { year: [2000, 2001] }, values: [1, 2], long_name: null, units: 'K', cache_hit: false,
       },
     }
-    renderAt('/chat')
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION, OTHER_CONVERSATION])
+    const { unmount } = renderAt('/chat')
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
     await user.click(screen.getByRole('button', { name: '发送' }))
 
     act(() => {
       receive({ type: 'model_started' })
       receive({ type: 'reasoning_delta', text: '核对时间维度。' })
+      receive({ type: 'answer_delta', text: '先读取时间坐标。' })
       receive({ type: 'tool_started', call })
     })
     expect(screen.getByText('思考摘要')).toBeVisible()
     expect(screen.getByText('核对时间维度。')).toBeVisible()
-    const tools = within(screen.getByRole('region', { name: '工具调用记录' }))
+    const tools = within(screen.getByRole('region', { name: '执行过程' }))
     expect(tools.getByText('运行中…')).toBeVisible()
+    const timelineLabels = () => Array.from(screen.getByRole('region', { name: '执行过程' }).querySelectorAll('summary'),
+      (item) => item.firstChild?.textContent)
+    expect(timelineLabels()).toEqual(['中间回复', '绘制时间序列'])
 
     act(() => receive({ type: 'tool_finished', call, result, checkpoint: null }))
     expect(await tools.findByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
     expect(tools.getByText('完成 · 12 ms')).toBeVisible()
     act(() => {
       receive({ type: 'model_started' })
+      receive({ type: 'answer_delta', text: '再核对数据集。' })
+      receive({ type: 'tool_finished', call: inspection, result: null, checkpoint: null })
+      receive({ type: 'model_started' })
       receive({ type: 'answer_delta', text: '**已绘制**' })
     })
+    const expectedOrder = ['中间回复', '绘制时间序列', '中间回复', '数据集检查']
+    expect(timelineLabels()).toEqual(expectedOrder)
+    expect(screen.getByText('先读取时间坐标。')).toBeVisible()
+    expect(screen.getByText('再核对数据集。')).toBeVisible()
     expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
 
-    await act(async () => finish({
+    const response: AgentChatResponse = {
       turn_id: 42, status: 'completed', answer: '**已绘制**时间序列。',
-      reasoning_summary: '核对时间维度。', tool_calls: [call], results: [result],
-    }))
+      reasoning_summary: '核对时间维度。', tool_calls: [call, inspection], results: [result],
+      timeline: [
+        { type: 'reply', text: '先读取时间坐标。' }, { type: 'tool', id: call.id },
+        { type: 'reply', text: '再核对数据集。' }, { type: 'tool', id: inspection.id },
+      ],
+    }
+    await act(async () => finish(response))
     expect(screen.getByText('已绘制', { selector: 'strong' })).toBeVisible()
-    expect(tools.getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
     expect(screen.queryByText('Agent 正在处理…')).not.toBeInTheDocument()
+    expect(timelineLabels()).toEqual(expectedOrder)
+    const chartCard = within(screen.getByRole('region', { name: '执行过程' })).getByText('完成 · 12 ms').closest('details')!
+    const reasoningCard = screen.getByText('思考摘要')
+    const intermediateCards = screen.getAllByText('中间回复')
+    for (const card of [chartCard, reasoningCard.closest('details'), ...intermediateCards.map((item) => item.closest('details'))]) {
+      expect(card).not.toHaveAttribute('open')
+    }
+    expect(screen.getByText('核对时间维度。')).not.toBeVisible()
+    expect(screen.getByText('先读取时间坐标。')).not.toBeVisible()
+    await user.click(reasoningCard)
+    for (const card of intermediateCards) await user.click(card)
+    await user.click(chartCard.querySelector('summary')!)
+    expect(screen.getByText('核对时间维度。')).toBeVisible()
+    expect(screen.getByText('先读取时间坐标。')).toBeVisible()
+    expect(screen.getByText('再核对数据集。')).toBeVisible()
+    expect(within(chartCard).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+
+    mocks.getAgentConversationHistory.mockImplementation(async (id: string) => ({
+      turns: id === CONVERSATION.id ? [{
+        id: 42, message: '绘制时间序列', filename: null, context: { dataset_id: null, selection: null }, response, error: null,
+      }] : [],
+      next_before: null,
+    }))
+    unmount()
+    renderAt('/chat')
+    const [restored] = await screen.findAllByText('中间回复')
+    expect(timelineLabels()).toEqual(expectedOrder)
+    expect(restored.closest('details')).not.toHaveAttribute('open')
+    await user.click(restored)
+    expect(screen.getByText('先读取时间坐标。')).toBeVisible()
   })
 
   it('renders spectrum, wavelet and preprocessing results saved in chat history', async () => {
@@ -1068,7 +1118,7 @@ describe('Application shell', () => {
     })
     renderAt('/chat')
 
-    const calls = await screen.findByRole('region', { name: '工具调用记录' })
+    const calls = await screen.findByRole('region', { name: '执行过程' })
     expect(within(calls).getAllByText(/使用预处理结果/)).toHaveLength(1)
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     const spectrum = within(calls).getByText('计算功率谱')
@@ -1192,7 +1242,7 @@ describe('Application shell', () => {
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
     await user.click(screen.getByRole('button', { name: '发送' }))
-    const tools = await screen.findByRole('region', { name: '工具调用记录' })
+    const tools = await screen.findByRole('region', { name: '执行过程' })
     await user.click(within(tools).getByText('绘制时间序列'))
     await screen.findByRole('img', { name: '变量序列 ECharts 图' })
     expect(agentSocket.chat).toHaveBeenCalledWith(expect.objectContaining({
@@ -1203,7 +1253,7 @@ describe('Application shell', () => {
     await user.click(within(editor).getByRole('combobox', { name: '时间 (time)' }))
     await user.click(await screen.findByText('lat', { selector: '.ant-select-item-option-content' }))
     await user.click(within(editor).getByRole('button', { name: '保存并绘图' }))
-    await screen.findByRole('img', { name: '变量序列 ECharts 图' })
+    await waitFor(() => expect(screen.getByText('完成 · 12 ms').closest('details')).not.toHaveAttribute('open'))
     await user.click(screen.getByRole('button', { name: '返回工作台' }))
     const updatedTime = await screen.findByRole('combobox', { name: 'time 角色维度' })
     await waitFor(() => expect(updatedTime.closest('.ant-select')).toHaveTextContent('lat'))
@@ -1250,6 +1300,9 @@ describe('Application shell', () => {
       .mockResolvedValueOnce(completed)
     renderAt('/chat')
 
+    const awaitingCard = await screen.findByText('绘制空间场', { selector: 'summary span' })
+    expect(awaitingCard.closest('details')).not.toHaveAttribute('open')
+    await user.click(awaitingCard)
     const form = await screen.findByRole('form', { name: '维度角色映射' })
     expect(within(form).getByText('latitude')).toBeVisible()
     const continueButton = within(form).getByRole('button', { name: '继续绘图' })
@@ -1261,6 +1314,9 @@ describe('Application shell', () => {
     expect(await within(form).findByText('绘图暂时失败。')).toBeVisible()
     await user.click(continueButton)
 
+    const completedCard = await screen.findByText('完成 · 12 ms')
+    expect(completedCard.closest('details')).not.toHaveAttribute('open')
+    await user.click(completedCard)
     expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
     expect(screen.queryByRole('form', { name: '维度角色映射' })).not.toBeInTheDocument()
     expect(agentSocket.resumePlot).toHaveBeenCalledTimes(2)
@@ -1274,6 +1330,8 @@ describe('Application shell', () => {
     const save = within(editor).getByRole('button', { name: '保存并绘图' })
     expect(save).toBeEnabled()
     await user.click(save)
+    await waitFor(() => expect(screen.getByText('完成 · 12 ms').closest('details')).not.toHaveAttribute('open'))
+    await user.click(screen.getByText('完成 · 12 ms'))
     expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
     expect(agentSocket.resumePlot).toHaveBeenLastCalledWith(
       CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions: { ...dimensions, time: null }, replace: true },

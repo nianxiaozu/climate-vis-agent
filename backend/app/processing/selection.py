@@ -97,6 +97,13 @@ def _parse_bound(bound: RangeBound, sample: Any, field: str, available: list) ->
         ) from exc
 
 
+def _range_values(start: Any, end: Any) -> list[RangeBound]:
+    return [
+        int(value) if isinstance(value, float) and value.is_integer() else value
+        for value in (to_json_safe(start), to_json_safe(end))
+    ]
+
+
 def _slice_range(
     data: xr.DataArray, dimension: str, role: str, bounds: tuple[RangeBound, RangeBound]
 ) -> tuple[xr.DataArray, list[RangeBound]]:
@@ -124,12 +131,13 @@ def _slice_range(
     low, high = valid.min(), valid.max()
     available = to_json_safe([low, high])
     start, end = (_parse_bound(b, low, field, available) for b in bounds)
-    given = [v if numeric else v.isoformat() for v in (start, end)]
+    given = _range_values(start, end)
     if start > end:
         raise _invalid_range(field, "start_after_end", given=given, available_range=available)
-    if start < low or end > high:
+    start, end = max(start, low), min(end, high)
+    if start > end:
         raise _invalid_range(
-            field, "out_of_coordinate_bounds", given=given, available_range=available
+            field, "no_coordinate_value_in_range", given=given, available_range=available
         )
 
     if len(valid) != len(index):
@@ -141,7 +149,7 @@ def _slice_range(
         raise _invalid_range(
             field, "no_coordinate_value_in_range", given=given, available_range=available
         )
-    return sliced, given
+    return sliced, _range_values(start, end)
 
 
 def _validate_mapping(

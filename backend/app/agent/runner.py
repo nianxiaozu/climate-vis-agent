@@ -6,6 +6,7 @@ from typing import Literal
 
 from langchain.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import BaseMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -17,11 +18,12 @@ from app.agent.plotting import plot_summary
 from app.agent.result_summaries import analysis_summary
 from app.agent.tools import TOOLS, ToolContext, publish_tool_result, record_tool_call, rejected_tool_call
 from app.schemas.agent import (
-    ChatContext, ChatRequest, ChatResponse, ConversationTurn, PeriodResult, PlotResult,
+    ChatContext, ChatRequest, ChatResponse, ChatTimelineEntry, ChatTimelineReply, ChatTimelineTool,
+    ConversationTurn, PeriodResult, PlotResult,
     PowerSpectrumResult, PreprocessingResult, WaveletResult,
 )
-from app.schemas.datasets import DimensionMapping
 from app.schemas.agent_stream import ModelStarted, PublishProgress
+from app.schemas.datasets import DimensionMapping
 from app.services.dataset_store import DatasetStore
 
 
@@ -30,6 +32,7 @@ HISTORY_TURN_LIMIT = 6
 HISTORY_TOKEN_LIMIT = 4000
 SYSTEM_PROMPT = """你是气候数据分析助手。根据用户的消息和当前数据选择决定是否调用工具。
 只使用当前数据集。分析的时间轴、归约方式或周期单位不明确时，查看元数据或请用户澄清。
+用户给出的时间和经纬度范围与数据坐标范围取交集，筛选边界无需对齐坐标点。直接使用用户给出的范围。
 用户要求绘制时间序列或空间场时，分别调用 plot_time_series 或 plot_spatial_field。绘图维度不明确时也调用工具，由前端提示用户选择映射。
 即使当前只选了数据集，也可以直接调用绘图工具自动匹配唯一变量。有多个候选时请用户指定变量。
 绘图工具成功后，图会显示在聊天中。说明使用的变量及实际平均的维度。
@@ -66,7 +69,7 @@ def build_chat_graph(model: BaseChatModel):
         }
         # 在执行节点之前审核整个批次，保留最后一次模型调用用于总结。
         if len(used_ids) + len(calls) > MAX_TOOL_CALLS:
-            return Command(update={"limit_reached": True}, goto=END)
+            return Command(update={"messages": [reply], "limit_reached": True}, goto=END)
 
         call_ids = [call.get("id") for call in calls]
         if any(not call_id for call_id in call_ids) or any(not call["name"] for call in calls):
@@ -170,6 +173,16 @@ def _history_messages(
     return [message for pair in reversed(pairs) for message in pair]
 
 
+def _turn_timeline(messages: Sequence[BaseMessage]) -> list[ChatTimelineEntry]:
+    timeline: list[ChatTimelineEntry] = []
+    for message in messages:
+        if isinstance(message, ToolMessage):
+            timeline.append(ChatTimelineTool(id=message.tool_call_id))
+        elif isinstance(message, AIMessage) and (text := visible_answer(message).strip()):
+            timeline.append(ChatTimelineReply(text=text))
+    return timeline
+
+
 class ClimateAgent:
     def __init__(self, model: BaseChatModel) -> None:
         self.graph = build_chat_graph(model)
@@ -199,6 +212,7 @@ class ClimateAgent:
             ],
             "limit_reached": False,
         }
+        previous_message_count = len(state["messages"])
         # 同一轮只访问一个数据集。保留工具执行顺序，避免并行占用计算资源。
         config = {"max_concurrency": 1, "recursion_limit": 3 * MAX_TOOL_CALLS + 2}
         tool_context = ToolContext(
@@ -214,7 +228,7 @@ class ClimateAgent:
                     publish(value)
                 else:
                     state = value
-        messages = state["messages"]
+        messages = state["messages"][previous_message_count:]
         executions = [message.artifact for message in messages if isinstance(message, ToolMessage)]
         checkpoints = [execution.checkpoint for execution in executions if execution.checkpoint is not None]
         if checkpoints:
@@ -227,6 +241,7 @@ class ClimateAgent:
             status=status,
             answer=answer,
             reasoning_summary="\n\n".join(filter(None, (reasoning_summary(message) for message in messages))) or None,
+            timeline=_turn_timeline(messages[:-1] if status == "completed" else messages),
             tool_calls=[execution.record for execution in executions],
             results=[execution.result for execution in executions if execution.result is not None],
             plot_checkpoints=checkpoints,

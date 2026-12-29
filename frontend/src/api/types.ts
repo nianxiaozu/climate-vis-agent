@@ -280,10 +280,13 @@ export interface ResumePlotRequest {
   replace?: boolean
 }
 
+export type ChatTimelineEntry = { type: 'reply'; text: string } | { type: 'tool'; id: string }
+
 export interface AgentChatResponse {
   status: 'completed' | 'limit_reached' | 'awaiting_mapping'
   answer: string
   reasoning_summary?: string | null
+  timeline?: ChatTimelineEntry[]
   tool_calls: AgentToolCall[]
   results: AgentToolResult[]
   plot_checkpoints?: AgentPlotSelection[]

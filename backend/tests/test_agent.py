@@ -114,7 +114,7 @@ def stream_reply(deltas, *, finish="stop", pause_after=None):
                            stream=ChatChunks(deltas, finish, pause_after))
 
 
-def test_websocket_streams_while_model_and_tool_are_running(agent_client, dataset_id, store, monkeypatch):
+def test_websocket_streams_while_model_and_tool_are_running(agent_client, dataset_id, store, monkeypatch, tmp_path):
     client, replies, requests = agent_client
     allow_tool = Event()
     allow_answer = Event()
@@ -127,7 +127,8 @@ def test_websocket_streams_while_model_and_tool_are_running(agent_client, datase
     monkeypatch.setattr(store, "get_metadata", delayed_metadata)
     replies.extend([
         stream_reply([
-            {"role": "assistant", "tool_calls": [{"index": 0, **tool_call("inspect-live", "inspect_dataset", "{")}]},
+            {"role": "assistant", "content": "<think>hidden sample</think>先检查坐标。",
+             "tool_calls": [{"index": 0, **tool_call("inspect-live", "inspect_dataset", "{")}]},
             {"tool_calls": [{"index": 0, "function": {"arguments": "}"}}]},
         ], finish="tool_calls"),
         stream_reply([
@@ -145,6 +146,7 @@ def test_websocket_streams_while_model_and_tool_are_running(agent_client, datase
             **chat_input(dataset_id), "conversation_id": conversation, "create_conversation": True,
         }})
         assert socket.receive_json() == {"type": "model_started"}
+        assert socket.receive_json() == {"type": "answer_delta", "text": "先检查坐标。"}
         started = socket.receive_json()
         assert started["type"] == "tool_started"
         assert started["call"]["id"] == "inspect-live"
@@ -161,6 +163,9 @@ def test_websocket_streams_while_model_and_tool_are_running(agent_client, datase
         result = completed["response"]
         assert result["answer"] == "已检查数据。"
         assert result["reasoning_summary"] is None
+        assert result["timeline"] == [
+            {"type": "reply", "text": "先检查坐标。"}, {"type": "tool", "id": "inspect-live"},
+        ]
         history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
         assert history["turns"][0]["response"] == result
 
@@ -171,6 +176,10 @@ def test_websocket_streams_while_model_and_tool_are_running(agent_client, datase
 
     assert all(request["stream"] is True for request in requests)
     assert requests[1]["messages"][-1]["tool_call_id"] == "inspect-live"
+    reopened = ConversationStore(tmp_path / "history.sqlite3")
+    reopened.initialize()
+    first = reopened.history(UUID(conversation), limit=30, before=None).turns[0].response
+    assert first is not None and first.model_dump(mode="json") == result
 
 
 def test_websocket_rejects_cross_origin_and_invalid_messages(client):
@@ -573,6 +582,7 @@ def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selecte
             "time_range": [2001, 2002],
         }
     replies.append({
+        "content": "先确认绘图需要的坐标。",
         "tool_calls": [tool_call("line", "plot_time_series"), tool_call("map", "plot_spatial_field")],
     })
     initial = client.post(CHAT, json={
@@ -583,6 +593,9 @@ def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selecte
     assert initial.status_code == 200, initial.text
     pending = initial.json()
     assert pending["status"] == "awaiting_mapping"
+    assert pending["timeline"] == [
+        {"type": "reply", "text": "先确认绘图需要的坐标。"}, {"type": "tool", "id": "line"}, {"type": "tool", "id": "map"},
+    ]
     assert pending["results"] == []
     assert all(call["error"] is None for call in pending["tool_calls"])
     line, field = pending["plot_checkpoints"]
@@ -627,6 +640,7 @@ def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selecte
         assert event["type"] == "completed"
         complete = event["response"]
     assert complete["status"] == "completed"
+    assert complete["timeline"] == pending["timeline"]
     assert complete["plot_checkpoints"] == []
     assert complete["results"][1]["data"]["values"] == ([[6, 7], [8, 9]] if selected else [[4, 5], [6, 7]])
     saved_turn, = client.get(history_path).json()["turns"]
@@ -833,7 +847,7 @@ def test_chat_rejects_entire_batch_when_it_exceeds_remaining_budget(agent_client
     client, replies, requests = agent_client
     replies.append({"tool_calls": [
         tool_call(f"inspect-{index}", "inspect_dataset") for index in range(MAX_TOOL_CALLS + 1)
-    ]})
+    ], "content": "先查看所有数据字段。"})
 
     response = client.post(CHAT, json=chat_input(dataset_id))
 
@@ -841,6 +855,7 @@ def test_chat_rejects_entire_batch_when_it_exceeds_remaining_budget(agent_client
     body = response.json()
     assert body["status"] == "limit_reached"
     assert body["tool_calls"] == body["results"] == []
+    assert body["timeline"] == [{"type": "reply", "text": "先查看所有数据字段。"}]
     assert len(requests) == 1
 
 
@@ -893,7 +908,7 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
     payload = {**chat_input(dataset_id), "conversation_id": conversation}
     reads = [tool_call(f"inspect-{i}", "inspect_dataset") for i in range(MAX_TOOL_CALLS - 1)]
     replies.extend([
-        {"tool_calls": [*reads, tool_call("period", "identify_period")]},
+        {"content": "先核对时间轴。", "tool_calls": [*reads, tool_call("period", "identify_period")]},
         {"content": "第一轮识别了信号的周期。"},
         {"tool_calls": [reads[0]]},
         {"content": "第二轮可以引用第一轮结果。"},
@@ -902,10 +917,12 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
     first = client.post(CHAT, json={**payload, "create_conversation": True})
     assert first.status_code == 200, first.text
     assert len(first.json()["tool_calls"]) == MAX_TOOL_CALLS
+    assert first.json()["timeline"][0] == {"type": "reply", "text": "先核对时间轴。"}
     second_text = "刚才的显著性如何？"
     second = client.post(CHAT, json={**payload, "message": second_text})
     assert second.status_code == 200, second.text
     assert [call["id"] for call in second.json()["tool_calls"]] == ["inspect-0"]
+    assert second.json()["timeline"] == [{"type": "tool", "id": "inspect-0"}]
     assert [result["tool"] for result in second.json()["results"]] == ["inspect_dataset"]
     followup = requests[2]["messages"]
     assert [message["role"] for message in followup] == ["system", "user", "assistant", "user"]

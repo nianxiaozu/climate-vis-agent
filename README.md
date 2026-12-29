@@ -155,7 +155,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 上例使用数值型 `year` 坐标。数值边界请传 JSON 数字，布尔值不能作为 0 或 1 使用。对于日期坐标，请使用完整 ISO 日期，如 `["2000-01-01", "2001-12-31"]`，可附加时间和 UTC 偏移。只写日期表示当天零点。公历时间支持到纳秒，超出可表示范围的时间会被拒绝。`cftime` 坐标按原始日历校验，支持微秒精度。例如 `2000-02-30` 在 `360_day` 日历中有效。
 
-后端只对参与范围筛选且尚未升序排列的轴排序。切片为闭区间，输出坐标与数值的顺序保持一致。
+后端对每个筛选轴取请求闭区间与坐标范围的交集，保留交集内的实际坐标点。比如经度最大值为 `357.5` 时，请求 `[280, 360]` 会筛选 `[280, 357.5]`。倒置的区间或没有选中坐标点的区间返回 `INVALID_RANGE`。后端只对参与范围筛选且尚未升序排列的轴排序，输出坐标与数值的顺序保持一致。
 
 `POST /api/v1/datasets/{dataset_id}/variable-data` 可传入 `reduce_dims` 对指定维度求平均。只有非空 `reduce_dims` 产生的平均结果会写入派生缓存。纯切片允许字符串变量，`cache_hit` 始终为 `false`。
 
@@ -399,7 +399,7 @@ LLM_API_KEY=your-api-key
 
 后端从 [`runner.py`](backend/app/agent/runner.py) 编译工作流。模型节点审核本批调用的 ID 和预算，`ToolNode` 执行 [`tools.py`](backend/app/agent/tools.py) 注册的工具，工具消息回到模型后继续生成答复。无法解析的调用也会按调用 ID 回传错误。工具通过 `ToolRuntime` 读取本轮数据选择，通过 `ToolMessage.artifact` 保留完整分析结果及调用记录，模型收到供总结使用的结果摘要。
 
-会话保存在 `backend/data/agent/history.sqlite3`。侧栏「新对话」打开一个草稿，首条消息提交后会话与首轮记录一起保存。首条消息作为会话标题，历史保留每轮的数据选择、答复及工具结果。可通过会话旁的删除按钮清理旧会话和它的历史。
+会话保存在 `backend/data/agent/history.sqlite3`。侧栏「新对话」打开一个草稿，首条消息提交后会话与首轮记录一起保存。首条消息作为会话标题，历史保留每轮的数据选择、最终答复及工具结果。新回复的 `timeline` 按执行顺序保存公开的中间回复及对应工具调用 ID，页面刷新或服务重启后可以重新展开查看。可通过会话旁的删除按钮清理旧会话和它的历史。
 
 - `GET /api/v1/agent/conversations` 按最近活动列出会话。
 - `GET /api/v1/agent/conversations/{id}/turns` 返回一页历史。将 `next_before` 作为下一次的 `before` 可加载更早消息。

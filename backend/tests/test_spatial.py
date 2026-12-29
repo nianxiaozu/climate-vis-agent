@@ -622,6 +622,28 @@ def test_range_selection_sorts_descending_and_unsorted_coordinates(
     assert second.json()["cache_hit"] is True
 
 
+def test_variable_data_intersects_requested_ranges_and_caches_clipped_bounds(client, store, sample_dataset):
+    dataset = sample_dataset.assign_coords(longitude=[0.0, 280.0, 350.0, 357.5])
+    dataset_id = store.save_derived_dataset(dataset, "longitude_boundary.nc").dataset_id
+    url = f"/api/v1/datasets/{dataset_id}/variable-data"
+    requested = _selection(time_range=[1999, 2001.5], spatial_range={"lat": [-90, 20.5], "lon": [280, 360]})
+    response = client.post(url, json=requested)
+    assert response.status_code == 200, response.text
+    assert response.json()["coordinates"] == {
+        "year": [2000, 2001], "latitude": [10.0, 20.0], "longitude": [280.0, 350.0, 357.5],
+    }
+    expected = dataset.temperature.sel(year=slice(2000, 2001), latitude=slice(10, 20), longitude=slice(280, 357.5))
+    np.testing.assert_allclose(response.json()["values"], expected.values)
+
+    first = client.post(url, json={**requested, "reduce_dims": ["year"]})
+    effective = _selection(time_range=[2000, 2001.5], spatial_range={"lat": [10, 20.5], "lon": [280, 357.5]})
+    second = client.post(url, json={**effective, "reduce_dims": ["year"]})
+    assert first.status_code == second.status_code == 200
+    assert first.json()["cache_hit"] is False
+    assert second.json()["cache_hit"] is True
+    np.testing.assert_allclose(second.json()["values"], expected.mean("year").values)
+
+
 def test_regional_mean_cache_write_handles_irregular_dask_chunks(
     tmp_path: Path,
 ) -> None:
@@ -828,7 +850,7 @@ def test_cftime_time_range_works_in_processing() -> None:
         ),
         (
             "climatology",
-            _selection(time_range=[1999, 2001]),
+            _selection(time_range=[1998, 1999]),
             "INVALID_RANGE",
             "time_range",
         ),
@@ -846,7 +868,7 @@ def test_cftime_time_range_works_in_processing() -> None:
         ),
         (
             "climatology",
-            _selection(spatial_range={"lat": [5, 20]}),
+            _selection(spatial_range={"lat": [5, 8]}),
             "INVALID_RANGE",
             "spatial_range.lat",
         ),
@@ -1005,6 +1027,10 @@ def test_non_gregorian_range_uses_dataset_calendar(client, tmp_path):
     assert result.status_code == 200
     assert result.json()["values"] == [2.0]
     assert result.json()["time"] == ["2000-02-30T00:00:00"]
+    clipped = client.post(url, json=_selection(time_range=["2000-02-30", "2000-03-02"]))
+    assert clipped.status_code == 200, clipped.text
+    assert clipped.json()["time"] == result.json()["time"]
+    assert clipped.json()["cache_hit"] is True
     invalid = client.post(url, json=_selection(time_range=["2000-02-31"] * 2))
     _assert_error(invalid, code="INVALID_RANGE", field="time_range")
 

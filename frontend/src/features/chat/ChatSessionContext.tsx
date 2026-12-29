@@ -6,9 +6,9 @@ import {
 } from '../../api/client'
 import { createAgentSocket } from '../../api/agentSocket'
 import type {
-  AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory, AgentStreamProgress, ResumePlotRequest,
+  AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory, ResumePlotRequest,
 } from '../../api/types'
-import { updateChatProgress, type ChatProgress } from './chatProgress'
+import { archiveChatProgress, updateChatProgress, type ChatArchive, type ChatProgress } from './chatProgress'
 
 type TurnOutcome =
   | { status: 'pending' }
@@ -22,6 +22,8 @@ export interface ChatTurn {
   filename: string | null
   outcome: TurnOutcome
   progress?: ChatProgress
+  archive?: ChatArchive
+  plotRevision?: number
 }
 
 interface ChatSessionValue {
@@ -177,12 +179,9 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     void refreshConversations()
   }
 
-  function showProgress(turnId: number, version: number, event: AgentStreamProgress) {
+  function showProgress(turnId: number, version: number, progress: ChatProgress) {
     if (viewVersion.current !== version) return
-    setTurns((previous) => previous.map((turn) => turn.id === turnId ? {
-      ...turn,
-      progress: updateChatProgress(turn.progress, turn.outcome.status === 'answered' ? turn.outcome.response : undefined, event),
-    } : turn))
+    setTurns((previous) => previous.map((turn) => turn.id === turnId ? { ...turn, progress } : turn))
   }
 
   async function send(context: AgentChatRequest['context'], filename: string | null) {
@@ -208,9 +207,13 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
       setDraft('')
       setTurns((previous) => [...previous, { id, localId: id, request, filename, outcome: { status: 'pending' } }])
 
+      let progress: ChatProgress | undefined
       let outcome: TurnOutcome
       try {
-        const response = await connection.chat(request, controller.signal, (event) => showProgress(id, version, event))
+        const response = await connection.chat(request, controller.signal, (event) => {
+          progress = updateChatProgress(progress, undefined, event)
+          showProgress(id, version, progress)
+        })
         outcome = { status: 'answered', response }
       } catch (error) {
         outcome = {
@@ -219,15 +222,17 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
         }
       }
       if (controller.signal.aborted) return
+      const response = outcome.status === 'answered' ? outcome.response : undefined
+      const archive = archiveChatProgress(progress, response)
+      const savedId = response?.turn_id ?? id
       // 已成功写入的首轮不依赖列表刷新来确认。失败或断线时结合服务器列表核对。
       if (outcome.status === 'answered' && unsavedId.current === conversation) {
         sessionStorage.setItem(SELECTION_KEY, conversation)
         unsavedId.current = null
       }
       if (viewVersion.current === version) {
-        const savedId = outcome.status === 'answered' ? outcome.response.turn_id ?? id : id
         setTurns((previous) => previous.map((turn) => turn.id === id ? {
-          ...turn, id: savedId, outcome, progress: outcome.status === 'failed' ? turn.progress : undefined,
+          ...turn, id: savedId, outcome, archive, progress: outcome.status === 'failed' ? progress : undefined,
         } : turn))
       } else if (currentId.current === conversation) {
         // 用户切回了原会话，从 SQLite 重新读取后台刚完成的轮次。
@@ -250,13 +255,19 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController()
     sendRequest.current = controller
     setPending(true)
+    const outcome = turns.find((turn) => turn.id === turnId)?.outcome
+    const base = outcome?.status === 'answered' ? outcome.response : undefined
+    let progress: ChatProgress | undefined
     try {
       const response = await connection.resumePlot(conversation, turnId, request, controller.signal,
-        (event) => showProgress(turnId, version, event))
+        (event) => {
+          progress = updateChatProgress(progress, base, event)
+          showProgress(turnId, version, progress)
+        })
       if (controller.signal.aborted) return
       if (viewVersion.current === version) {
         setTurns((previous) => previous.map((turn) => turn.id === turnId
-          ? { ...turn, outcome: { status: 'answered', response }, progress: undefined }
+          ? { ...turn, outcome: { status: 'answered', response }, progress: undefined, plotRevision: (turn.plotRevision ?? 0) + 1 }
           : turn))
       } else if (currentId.current === conversation) {
         void loadHistory(conversation)

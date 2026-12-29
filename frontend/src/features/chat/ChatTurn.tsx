@@ -3,7 +3,7 @@ import { Alert } from 'antd'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult } from '../../api/types'
+import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult, ChatTimelineEntry } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
 import { PeriodResult, PowerSpectrumResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
@@ -43,12 +43,12 @@ const ToolCallCard = memo(function ToolCallCard({ call, result, checkpoint, turn
   running: boolean
   interrupted: boolean
 }) {
-  const [open, setOpen] = useState(Boolean(checkpoint || (live && result && result.tool !== 'inspect_dataset')))
+  const [open, setOpen] = useState(Boolean(live && (checkpoint || (result && result.tool !== 'inspect_dataset'))))
   const [hasOpened, setHasOpened] = useState(open)
   const previous = useRef({ result, checkpoint })
   useEffect(() => {
-    if ((checkpoint && !previous.current.checkpoint)
-      || (live && result && result !== previous.current.result && result.tool !== 'inspect_dataset')) {
+    if (live && ((checkpoint && !previous.current.checkpoint)
+      || (result && result !== previous.current.result && result.tool !== 'inspect_dataset'))) {
       setOpen(true)
       setHasOpened(true)
     }
@@ -96,19 +96,39 @@ const ToolCallCard = memo(function ToolCallCard({ call, result, checkpoint, turn
   )
 })
 
-function ToolCalls({ response, turnId, live, runningIds, failed }: {
-  response: ChatContent; turnId: number; live: boolean; runningIds: string[]; failed: boolean
+function ActivityTimeline({ response, timeline, turnId, live, runningIds, failed }: {
+  response: ChatContent; timeline: ChatTimelineEntry[]; turnId: number; live: boolean; runningIds: string[]; failed: boolean
 }) {
+  const calls = new Map(response.tool_calls.map((call) => [call.id, call]))
   const results = new Map(response.results.map((result) => [result.tool_call_id, result]))
   const checkpoints = new Map(response.plot_checkpoints?.map((checkpoint) => [checkpoint.tool_call_id, checkpoint]))
+  const entries = timeline.filter((entry) => entry.type === 'reply' || calls.has(entry.id))
+  const recordedIds = new Set(entries.flatMap((entry) => entry.type === 'tool' ? [entry.id] : []))
+  // Saved responses without a streamed timeline still have their original tool order.
+  for (const id of calls.keys()) {
+    if (!recordedIds.has(id)) entries.push({ type: 'tool', id })
+  }
+  if (!entries.length) return null
+
   return (
-    <section className={styles.tools} aria-label="工具调用记录">
-      <h3>工具调用记录</h3>
-      {response.tool_calls.map((call) => (
-        <ToolCallCard key={call.id} call={call} result={results.get(call.id)}
-          checkpoint={checkpoints.get(call.id)} turnId={turnId} live={live}
-          running={live && runningIds.includes(call.id)} interrupted={failed && runningIds.includes(call.id)} />
-      ))}
+    <section className={styles.timeline} aria-label="执行过程">
+      <h3>执行过程</h3>
+      <ol className={styles.timelineItems}>
+        {entries.map((entry, index) => {
+          if (entry.type === 'reply') return (
+            <li key={`reply-${index}`}><StreamTextCard title="中间回复" text={entry.text} streaming={live} /></li>
+          )
+          const call = calls.get(entry.id)
+          if (!call) return null
+          return (
+            <li key={`tool-${call.id}`}>
+              <ToolCallCard call={call} result={results.get(call.id)} checkpoint={checkpoints.get(call.id)}
+                turnId={turnId} live={live} running={live && runningIds.includes(call.id)}
+                interrupted={failed && runningIds.includes(call.id)} />
+            </li>
+          )
+        })}
+      </ol>
     </section>
   )
 }
@@ -151,25 +171,31 @@ function ChatPlot({ result, turnId }: { result: AgentPlotResult; turnId: number 
   )
 }
 
-function ReasoningSummary({ text, live }: { text: string; live: boolean }) {
-  const [open, setOpen] = useState(live)
+function StreamTextCard({ title, text, streaming }: { title: string; text: string; streaming: boolean }) {
+  const [open, setOpen] = useState(streaming)
   return (
-    <details className={styles.reasoning} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>思考摘要</summary>
-      <MessageBody>{text}</MessageBody>
+    <details className={styles.streamText} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{title}</summary>
+      <div className={styles.streamTextBody}>
+        <MessageBody>{text}</MessageBody>
+      </div>
     </details>
   )
 }
 
 export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTurn }) {
-  const { request, outcome, progress } = turn
+  const { request, outcome, progress, archive } = turn
   const { selection } = request.context
   const source = [turn.filename, selection?.variable, selection?.time_range?.join(' – ')].filter(Boolean).join(' · ')
   const reduced = selection?.reduce_dims
   const response = outcome.status === 'answered' ? outcome.response : undefined
   const content = progress?.content ?? response
-  const live = outcome.status === 'pending' || (outcome.status === 'answered' && Boolean(progress))
-  const summary = content?.reasoning_summary?.trim()
+  const streaming = outcome.status === 'pending'
+  const live = streaming || (outcome.status === 'answered' && Boolean(progress))
+  const summary = archive?.reasoningSummary ?? content?.reasoning_summary?.trim()
+  const timeline = response?.timeline ?? archive?.timeline ?? progress?.timeline ?? []
+  // A new response gives the cards fresh disclosure state. Users can reopen them afterward.
+  const cardRevision = `${outcome.status}-${turn.plotRevision ?? 0}`
 
   return (
     <li className={styles.turn}>
@@ -188,11 +214,11 @@ export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTur
         <img className={styles.avatar} src={`${import.meta.env.BASE_URL}agent-icon.svg`} alt="" />
         <div className={styles.messageContent}>
           <div className={styles.messageMeta}><strong>Climate Agent</strong></div>
-          {summary && <ReasoningSummary text={summary} live={live} />}
-          {content?.answer && <MessageBody>{content.answer}</MessageBody>}
+          {summary && <StreamTextCard key={`summary-${cardRevision}`} title="思考摘要" text={summary} streaming={streaming} />}
+          {content && <ActivityTimeline key={`timeline-${cardRevision}`} response={content} timeline={timeline} turnId={turn.id}
+            live={live} runningIds={progress?.runningIds ?? []} failed={outcome.status === 'failed'} />}
+          {outcome.status !== 'failed' && content?.answer && <MessageBody>{content.answer}</MessageBody>}
           {response?.status === 'limit_reached' && <p className={styles.limit}>已达到本轮工具调用上限</p>}
-          {content && content.tool_calls.length > 0 && <ToolCalls response={content} turnId={turn.id} live={live}
-            runningIds={progress?.runningIds ?? []} failed={outcome.status === 'failed'} />}
           {outcome.status === 'pending' && <p className={styles.muted} role="status">{
             content?.answer || content?.tool_calls.length ? 'Agent 正在处理…' : '正在等待 Agent 回复…'
           }</p>}

@@ -133,10 +133,24 @@ ToolResult = Annotated[
 ]
 
 
+class ChatTimelineReply(BaseModel):
+    type: Literal["reply"] = "reply"
+    text: str
+
+
+class ChatTimelineTool(BaseModel):
+    type: Literal["tool"] = "tool"
+    id: str
+
+
+ChatTimelineEntry = Annotated[ChatTimelineReply | ChatTimelineTool, Field(discriminator="type")]
+
+
 class ChatResponse(BaseModel):
     status: Literal["completed", "limit_reached", "awaiting_mapping"]
     answer: str
     reasoning_summary: str | None = None
+    timeline: list[ChatTimelineEntry] = Field(default_factory=list)
     tool_calls: list[ToolCallRecord]
     results: list[ToolResult]
     plot_checkpoints: list[PlotCheckpoint] = Field(default_factory=list)
