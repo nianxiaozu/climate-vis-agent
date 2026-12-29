@@ -110,6 +110,9 @@ ECharts 只负责渲染。数值坐标可用 `[x, y]` 对和 value 轴；真实�
 - [ ] **A0-02** 注册 list_datasets、inspect_dataset、get_series、summarize_series、preprocess_series、power_spectrum；get_result 按结果资源实际情况实现。
 - [ ] **A0-03** wavelet_analysis、compare_series 等仅在对应服务实现并验证后注册。
 - [ ] **A0-04** 验收：第一版只读，无删除、覆盖、任意代码或 SQL；完整图表不进入模型上下文。
+- [x] **A0-05** Agent 能在聊天中绘制当前数据集的时间序列和经纬度空间场。工作台接口的数值对照及聊天历史重载已验证，见 E-016。
+- [x] **A0-06** 绘图所需维度缺失时在聊天中确认映射，并在原轮次续画。已验证请求重试和历史恢复，见 E-017。
+- [x] **A0-07** 二维场使用原有两轴。已确认的映射按数据集和变量保存，支持跨会话沿用和手动修改，见 E-018。
 
 ### A1：原生 Tool Calling
 

@@ -2,9 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useLocation } from 'react-router-dom'
 
 import {
-  ApiError, deleteAgentConversation, getAgentConversationHistory, getAgentConversations, sendAgentMessage,
+  ApiError, deleteAgentConversation, getAgentConversationHistory, getAgentConversations, resumeAgentPlot, sendAgentMessage,
 } from '../../api/client'
-import type { AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory } from '../../api/types'
+import type {
+  AgentChatRequest, AgentChatResponse, AgentConversation, AgentConversationHistory, ResumePlotRequest,
+} from '../../api/types'
 
 type TurnOutcome =
   | { status: 'pending' }
@@ -37,6 +39,7 @@ interface ChatSessionValue {
   setDraft: (draft: string) => void
   pending: boolean
   send: (context: AgentChatRequest['context'], filename: string | null) => void
+  resumePlot: (turnId: number, request: ResumePlotRequest) => Promise<void>
 }
 
 const ChatSessionContext = createContext<ChatSessionValue | null>(null)
@@ -208,9 +211,37 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
         unsavedId.current = null
       }
       if (viewVersion.current === version) {
-        setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, outcome } : turn))
+        const savedId = outcome.status === 'answered' ? outcome.response.turn_id ?? id : id
+        setTurns((previous) => previous.map((turn) => turn.id === id ? { ...turn, id: savedId, outcome } : turn))
       } else if (currentId.current === conversation) {
         // 用户切回了原会话，从 SQLite 重新读取后台刚完成的轮次。
+        void loadHistory(conversation)
+      }
+      void refreshConversations()
+    } finally {
+      if (!controller.signal.aborted) {
+        sendRequest.current = null
+        setPending(false)
+      }
+    }
+  }
+
+  async function resumePlot(turnId: number, request: ResumePlotRequest) {
+    const conversation = currentId.current
+    if (!conversation || sendRequest.current || historyRequest.current) return
+
+    const version = viewVersion.current
+    const controller = new AbortController()
+    sendRequest.current = controller
+    setPending(true)
+    try {
+      const response = await resumeAgentPlot(conversation, turnId, request, controller.signal)
+      if (controller.signal.aborted) return
+      if (viewVersion.current === version) {
+        setTurns((previous) => previous.map((turn) => turn.id === turnId
+          ? { ...turn, outcome: { status: 'answered', response } }
+          : turn))
+      } else if (currentId.current === conversation) {
         void loadHistory(conversation)
       }
       void refreshConversations()
@@ -234,7 +265,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
         if (currentId.current && nextBefore !== null) void loadHistory(currentId.current, nextBefore)
       },
       retryHistory: () => { if (currentId.current) void loadHistory(currentId.current) },
-      draft, setDraft, pending, send,
+      draft, setDraft, pending, send, resumePlot,
     }}>
       {children}
     </ChatSessionContext.Provider>

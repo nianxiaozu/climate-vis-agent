@@ -246,13 +246,35 @@ export type AgentToolResult = {
     }
   }
   | { tool: 'identify_period'; selection: VariableDataRequest; data: PeriodResponse }
+  | AgentPlotResult
 )
 
+export interface AgentPlotSelection {
+  tool_call_id: string
+  tool: 'plot_time_series' | 'plot_spatial_field'
+  dataset_id: string
+  selection: VariableDataRequest
+  dimension_options?: Partial<Record<RoleKey, string[]>>
+  required_roles?: RoleKey[] | null
+}
+
+export interface AgentPlotResult extends AgentPlotSelection {
+  data: VariableDataResponse
+}
+
+export interface ResumePlotRequest {
+  tool_call_id: string
+  dimensions: Partial<Record<RoleKey, string | null>>
+  replace?: boolean
+}
+
 export interface AgentChatResponse {
-  status: 'completed' | 'limit_reached'
+  status: 'completed' | 'limit_reached' | 'awaiting_mapping'
   answer: string
   tool_calls: AgentToolCall[]
   results: AgentToolResult[]
+  plot_checkpoints?: AgentPlotSelection[]
+  turn_id?: number | null
 }
 
 export interface AgentConversation {

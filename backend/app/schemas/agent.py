@@ -8,7 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints,
 
 from app.core.errors import ErrorDetail
 from app.schemas.analysis import PeriodResponse
-from app.schemas.datasets import VariableDataRequest
+from app.schemas.datasets import VariableDataRequest, VariableDataResponse
+
+
+PlotTool = Literal["plot_time_series", "plot_spatial_field"]
+DimensionRole = Literal["time", "lat", "lon"]
+PlotDimensions = dict[DimensionRole, str | None]
 
 
 class ChatContext(BaseModel):
@@ -73,14 +78,41 @@ class PeriodResult(BaseModel):
     data: PeriodResponse
 
 
-ToolResult = Annotated[DatasetInspectionResult | PeriodResult, Field(discriminator="tool")]
+class PlotSelection(BaseModel):
+    tool_call_id: str
+    tool: PlotTool
+    dataset_id: str
+    selection: VariableDataRequest
+    dimension_options: dict[DimensionRole, list[str]] = Field(default_factory=dict)
+    required_roles: list[DimensionRole] | None = None
+
+
+class PlotResult(PlotSelection):
+    data: VariableDataResponse
+
+
+class PlotCheckpoint(PlotSelection):
+    pass
+
+
+class ResumePlotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool_call_id: str = Field(min_length=1)
+    dimensions: PlotDimensions = Field(min_length=1)
+    replace: bool = False
+
+
+ToolResult = Annotated[DatasetInspectionResult | PeriodResult | PlotResult, Field(discriminator="tool")]
 
 
 class ChatResponse(BaseModel):
-    status: Literal["completed", "limit_reached"]
+    status: Literal["completed", "limit_reached", "awaiting_mapping"]
     answer: str
     tool_calls: list[ToolCallRecord]
     results: list[ToolResult]
+    plot_checkpoints: list[PlotCheckpoint] = Field(default_factory=list)
+    turn_id: int | None = None
 
 
 class Conversation(BaseModel):

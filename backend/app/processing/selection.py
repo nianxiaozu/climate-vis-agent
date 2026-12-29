@@ -18,6 +18,14 @@ from app.schemas.datasets import RangeBound, Selection, VariableDataRequest
 ROLE_KEYS = ("time", "lat", "lon")
 
 
+def merge_dimension_mapping(
+    current: dict[str, str | None], overrides: dict[str, str | None]
+) -> dict[str, str | None]:
+    """更新手动指定的角色，移除与新指定维度冲突的旧角色。"""
+    used = {dim for dim in overrides.values() if dim is not None}
+    return {**{role: dim for role, dim in current.items() if dim not in used}, **overrides}
+
+
 @dataclass(frozen=True)
 class ResolvedSelection:
     variable: str

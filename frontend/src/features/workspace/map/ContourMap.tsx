@@ -57,7 +57,7 @@ function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?
   return (
     <div className={styles.figure}>
       <div className={styles.frame} ref={ref}
-        style={{ aspectRatio: String(ratio), maxWidth: `${ratio * 660}px` }}>
+        style={{ aspectRatio: String(ratio), maxWidth: `calc(var(--contour-map-max-height, 660px) * ${ratio})` }}>
         <FieldCanvas grid={grid} scale={scale} />
         <svg aria-hidden="true" viewBox={`${x.min} ${-y.max} ${x.span} ${y.span}`}>
           {[origin, origin + 360].map((shift) => (

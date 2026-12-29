@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Annotated, Any, Literal
 
@@ -13,12 +13,17 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from app.core.errors import ErrorDetail
+from app.agent.plotting import plot_summary, plot_variable
+from app.core.errors import ApiError, ErrorDetail
 from app.schemas.agent import (
     DatasetField,
     DatasetInspection,
     DatasetInspectionResult,
     PeriodResult,
+    PlotCheckpoint,
+    PlotDimensions,
+    PlotResult,
+    PlotTool,
     ToolCallRecord,
     ToolResult,
 )
@@ -40,6 +45,7 @@ class ToolContext:
     store: DatasetStore
     selection: VariableDataRequest | None
     dataset_id: str | None
+    saved_plot_mappings: dict[str, PlotDimensions] = field(default_factory=dict)
 
     def require_dataset(self) -> str:
         if self.dataset_id is None:
@@ -63,6 +69,12 @@ class PeriodArguments(ToolArguments):
     )
     significance_level: ConfidenceLevel = Field( # type: ignore
         default=0.95, description="显著性水平，取值为 0.9，0.95，0.99。"
+    )
+
+
+class PlotArguments(ToolArguments):
+    variable: str | None = Field(
+        default=None, min_length=1, description="工作台未选变量时，可传入用户指定的变量名。"
     )
 
 
@@ -138,13 +150,44 @@ def identify_period(
     )
 
 
-TOOLS = (inspect_dataset, identify_period)
+def _render_plot(
+    runtime: ToolRuntime[ToolContext, MessagesState], variable: str | None, tool_name: PlotTool
+) -> tuple[str, PlotResult | PlotCheckpoint]:
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    result = plot_variable(
+        context.store, context.require_dataset(), context.selection,
+        variable, tool_name, runtime.tool_call_id, saved_mappings=context.saved_plot_mappings,
+    )
+    if isinstance(result, PlotCheckpoint):
+        return "等待用户确认维度角色映射。", result
+    return json.dumps(plot_summary(result), ensure_ascii=False), result
+
+
+@tool(args_schema=PlotArguments, response_format="content_and_artifact")
+def plot_time_series(
+    runtime: ToolRuntime[ToolContext, MessagesState], variable: str | None = None
+) -> tuple[str, PlotResult | PlotCheckpoint]:
+    """绘制当前数据集的时间序列。保留时间轴，对其余维度做等权平均。"""
+    return _render_plot(runtime, variable, "plot_time_series")
+
+
+@tool(args_schema=PlotArguments, response_format="content_and_artifact")
+def plot_spatial_field(
+    runtime: ToolRuntime[ToolContext, MessagesState], variable: str | None = None
+) -> tuple[str, PlotResult | PlotCheckpoint]:
+    """绘制当前数据集的二维场。二维变量保留原有两轴，多维变量保留经纬度并平均其他维度。"""
+    return _render_plot(runtime, variable, "plot_spatial_field")
+
+
+TOOLS = (inspect_dataset, identify_period, plot_time_series, plot_spatial_field)
 
 
 @dataclass(frozen=True)
 class ToolExecution:
     record: ToolCallRecord
     result: ToolResult | None = None
+    checkpoint: PlotCheckpoint | None = None
 
 
 def _tool_error(record: ToolCallRecord, error: ErrorDetail) -> ToolMessage:
@@ -202,7 +245,7 @@ def record_tool_call(
         message = execute(request)
         if not isinstance(message, ToolMessage):
             raise TypeError("气候分析工具须返回 ToolMessage。")
-    except AnalysisError as exc:
+    except (AnalysisError, ApiError) as exc:
         error = ErrorDetail(code=exc.code, message=str(exc), details=exc.details)
     except DatasetNotFoundError:
         error = ErrorDetail(code="DATASET_NOT_FOUND", message="当前数据集不存在。")
@@ -219,6 +262,9 @@ def record_tool_call(
     )
     if error is not None:
         return _tool_error(record, error)
-    return message.model_copy(
-        update={"artifact": ToolExecution(record, message.artifact)}
+    artifact = message.artifact
+    execution = (
+        ToolExecution(record, checkpoint=artifact) if isinstance(artifact, PlotCheckpoint)
+        else ToolExecution(record, result=artifact)
     )
+    return message.model_copy(update={"artifact": execution})

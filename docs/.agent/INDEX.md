@@ -104,6 +104,9 @@
 | E-013 | A2/A3 Agent 框架迁移（2026-12-27）。`backend/app/agent/`、`backend/tests/test_agent.py`、`backend/uv.lock` | 后端 146 项测试通过，包含 9 项 Agent 测试。模拟模型 HTTP 传输经过 ChatOpenAI、LangGraph 与真实周期服务，并验证与工作台分析结果及缓存一致。见 STATE S-011。 |
 | E-014 | F3/A4 SQLite 会话历史。`backend/app/services/conversation_store.py`、`backend/tests/test_agent.py`、`frontend/src/test/app-shell.test.tsx` | 后端 148 项、前端 123 项通过，生产构建成功。测试覆盖历史分页、数据库重开、多轮上下文与每轮预算。Chromium 用模拟接口验收新建、切换与刷新。见 STATE S-012。 |
 | E-015 | 会话删除与首轮持久化。`backend/app/api/agent.py`、`backend/tests/test_agent.py`、`frontend/src/test/app-shell.test.tsx` | 后端 150 项、前端 125 项通过，生产构建成功。Chromium 用模拟接口验证空草稿、首轮保存、取消删除及确认删除。见 STATE S-013。 |
+| E-016 | A0-05 Agent 绘图。`backend/app/agent/plotting.py`、`backend/tests/test_agent.py`、`frontend/src/features/chat/ChatTurn.tsx`、`frontend/src/test/app-shell.test.tsx` | 后端 153 项、前端 126 项通过，生产构建成功。用模拟模型、真实数据服务和 Chromium 验证仅选数据集绘图、工作台数值对照和历史重载。见 STATE S-014。 |
+| E-017 | A0-06 Agent 绘图维度确认。`backend/app/api/agent.py`、`backend/tests/test_agent.py`、`frontend/src/features/chat/PlotMappingForm.tsx`、`frontend/src/test/app-shell.test.tsx` | 后端 155 项、前端 127 项通过，生产构建成功。用真实本地 API、模拟模型和 Chromium 验证时间序列与空间场续画和历史恢复。见 STATE S-015。 |
+| E-018 | A0-07 二维场和已确认映射复用。`backend/app/agent/plotting.py`、`backend/app/services/conversation_store.py`、`backend/tests/test_agent.py`、`frontend/src/test/app-shell.test.tsx` | 后端 158 项、前端 127 项通过，生产构建成功。Chromium 验证二维矩阵、跨会话沿用和手动改轴后再次沿用。见 STATE S-016。 |
 
 新增证据格式：ID / 关联任务 / 日期 / 类型 / 实际相对路径或 commit / 行号、章节、测试名或日志定位 / 简述 / 可访问性 / 验证状态。
 

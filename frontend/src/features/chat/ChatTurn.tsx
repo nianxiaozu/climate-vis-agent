@@ -1,27 +1,35 @@
+import { useState } from 'react'
 import { Alert } from 'antd'
 
-import type { AgentChatResponse } from '../../api/types'
+import type { AgentChatResponse, AgentPlotResult } from '../../api/types'
+import { AppButton } from '../../components/common/AppButton'
 import { PeriodResult } from '../workspace/timeseries/AnalysisResults'
+import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
+import workspaceStyles from '../workspace/workspace.module.css'
 import type { ChatTurn } from './ChatSessionContext'
+import { PlotMappingForm } from './PlotMappingForm'
 import styles from './chat.module.css'
 
 const TOOL_LABELS: Record<string, string> = {
   inspect_dataset: '数据集检查',
   identify_period: '周期识别',
+  plot_time_series: '绘制时间序列',
+  plot_spatial_field: '绘制空间场',
 }
 
-function ToolCalls({ calls, results }: { calls: AgentChatResponse['tool_calls']; results: AgentChatResponse['results'] }) {
+function ToolCalls({ tool_calls, results, plot_checkpoints }: AgentChatResponse) {
   return (
     <section className={styles.tools} aria-label="工具调用记录">
       <h3>工具调用记录</h3>
-      {calls.map((call) => {
+      {tool_calls.map((call) => {
         const result = results.find((item) => item.tool_call_id === call.id)
+        const waiting = plot_checkpoints?.some((item) => item.tool_call_id === call.id)
         return (
           <details key={call.id} className={styles.toolCall}>
             <summary>
               <span>{TOOL_LABELS[call.name] ?? call.name}</span>
               <span className={call.error ? styles.toolError : styles.muted}>
-                {call.error ? '失败' : '完成'} · {call.duration_ms} ms
+                {call.error ? '失败' : waiting ? '等待映射' : '完成'} · {call.duration_ms} ms
               </span>
             </summary>
             <div className={styles.toolDetails}>
@@ -35,6 +43,24 @@ function ToolCalls({ calls, results }: { calls: AgentChatResponse['tool_calls'];
           </details>
         )
       })}
+    </section>
+  )
+}
+
+function ChatPlot({ result, turnId }: { result: AgentPlotResult; turnId: number }) {
+  const [editing, setEditing] = useState(false)
+  const { time = null, lat = null, lon = null } = result.data.dimensions
+  const label = result.tool === 'plot_time_series' ? '时间序列' : '空间场'
+  if (editing) {
+    return <PlotMappingForm plot={result} turnId={turnId} plotLabel={label} onClose={() => setEditing(false)} />
+  }
+  return (
+    <section aria-label={label} className={`${workspaceStyles.chartPanel} ${styles.plot}`}>
+      <VariablePreviewPlot data={result.data} mapping={{ time, lat, lon }}
+        reduceDims={result.selection.reduce_dims} plotLabel={label} />
+      {turnId > 0 && Object.keys(result.dimension_options ?? {}).length > 0 && (
+        <div><AppButton size="small" onClick={() => setEditing(true)}>修改维度映射</AppButton></div>
+      )}
     </section>
   )
 }
@@ -64,10 +90,22 @@ export function ChatTurnView({ turn }: { turn: ChatTurn }) {
           <>
             <p className={styles.messageBody}>{outcome.response.answer}</p>
             {outcome.response.status === 'limit_reached' && <p className={styles.limit}>已达到本轮工具调用上限</p>}
-            {outcome.response.tool_calls.length > 0 && <ToolCalls calls={outcome.response.tool_calls} results={outcome.response.results} />}
-            {outcome.response.results.map((result) => result.tool === 'identify_period' && (
-              <PeriodResult key={result.tool_call_id} result={result.data} />
+            {outcome.response.tool_calls.length > 0 && <ToolCalls {...outcome.response} />}
+            {outcome.response.plot_checkpoints?.map((checkpoint) => (
+              <PlotMappingForm key={checkpoint.tool_call_id} plot={checkpoint} turnId={turn.id}
+                plotLabel={TOOL_LABELS[checkpoint.tool]} />
             ))}
+            {outcome.response.results.map((result) => {
+              switch (result.tool) {
+                case 'identify_period':
+                  return <PeriodResult key={result.tool_call_id} result={result.data} />
+                case 'plot_time_series':
+                case 'plot_spatial_field':
+                  return <ChatPlot key={result.tool_call_id} result={result} turnId={turn.id} />
+                default:
+                  return null
+              }
+            })}
           </>
         )}
       </div>

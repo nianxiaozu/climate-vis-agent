@@ -1,5 +1,6 @@
 """SQLite 中的会话和已结束的聊天轮次。"""
 
+import json
 import sqlite3
 from _thread import LockType
 from collections.abc import Generator
@@ -11,6 +12,7 @@ from uuid import UUID
 from weakref import WeakValueDictionary
 
 from app.core.errors import ErrorDetail
+from app.processing.selection import merge_dimension_mapping
 from app.schemas.agent import (
     ChatContext,
     ChatRequest,
@@ -18,6 +20,8 @@ from app.schemas.agent import (
     Conversation,
     ConversationHistory,
     ConversationTurn,
+    PlotDimensions,
+    PlotResult,
 )
 
 
@@ -31,6 +35,12 @@ class ConversationBusy(Exception):
     pass
 
 
+def _decode_response(row: sqlite3.Row) -> ChatResponse | None:
+    if row["response"] is None:
+        return None
+    return ChatResponse.model_validate_json(row["response"]).model_copy(update={"turn_id": row["id"]})
+
+
 def _decode_turn(row: sqlite3.Row) -> ConversationTurn:
     """把数据库里的一行 sqlite3.Row 转成 Pydantic 的 ConversationTurn。"""
     return ConversationTurn(
@@ -39,7 +49,7 @@ def _decode_turn(row: sqlite3.Row) -> ConversationTurn:
         context=ChatContext.model_validate_json(row["context"]),
         filename=row["filename"],
         created_at=datetime.fromisoformat(row["created_at"]),
-        response=ChatResponse.model_validate_json(row["response"]) if row["response"] else None,
+        response=_decode_response(row),
         error=ErrorDetail.model_validate_json(row["error"]) if row["error"] else None,
     )
 
@@ -87,6 +97,12 @@ class ConversationStore:
                 );
                 CREATE INDEX IF NOT EXISTS turns_by_conversation
                     ON conversation_turns(conversation_id, id);
+                CREATE TABLE IF NOT EXISTS plot_dimension_mappings (
+                    dataset_id TEXT NOT NULL,
+                    variable TEXT NOT NULL,
+                    dimensions TEXT NOT NULL,
+                    PRIMARY KEY (dataset_id, variable)
+                );
             """)
 
     def list_conversations(self) -> list[Conversation]:
@@ -167,6 +183,50 @@ class ConversationStore:
             ).fetchall()
         return [_decode_turn(row) for row in reversed(rows)]
 
+    def turn_response(self, conversation_id: UUID, turn_id: int) -> ChatResponse | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id, response FROM conversation_turns WHERE conversation_id = ? AND id = ?",
+                (str(conversation_id), turn_id),
+            ).fetchone()
+        return _decode_response(row) if row is not None else None
+
+    def plot_mappings(self, dataset_id: str | None) -> dict[str, PlotDimensions]:
+        if dataset_id is None:
+            return {}
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT variable, dimensions FROM plot_dimension_mappings WHERE dataset_id = ?",
+                (dataset_id,),
+            )
+            return {row["variable"]: json.loads(row["dimensions"]) for row in rows}
+
+    def save_plot_confirmation(
+        self, conversation_id: UUID, turn_id: int, response: ChatResponse,
+        result: PlotResult, dimensions: PlotDimensions,
+    ) -> None:
+        """在同一事务中保存图表和该数据变量的已确认映射。"""
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE conversation_turns SET response = ? WHERE conversation_id = ? AND id = ?",
+                (response.model_dump_json(), str(conversation_id), turn_id),
+            )
+            connection.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (datetime.now(UTC).isoformat(), str(conversation_id)),
+            )
+            key = (result.dataset_id, result.selection.variable)
+            previous = connection.execute(
+                "SELECT dimensions FROM plot_dimension_mappings WHERE dataset_id = ? AND variable = ?", key
+            ).fetchone()
+            mapping = merge_dimension_mapping(json.loads(previous["dimensions"]) if previous else {}, dimensions)
+            connection.execute(
+                """INSERT INTO plot_dimension_mappings (dataset_id, variable, dimensions)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(dataset_id, variable) DO UPDATE SET dimensions = excluded.dimensions""",
+                (*key, json.dumps(mapping, ensure_ascii=False)),
+            )
+
     def save_turn(
         self,
         conversation_id: UUID,
@@ -175,7 +235,7 @@ class ConversationStore:
         *,
         response: ChatResponse | None = None,
         error: ErrorDetail | None = None,
-    ) -> None:
+    ) -> int:
         """保存一个会话轮次。"""
         now = datetime.now(UTC).isoformat()
         title = " ".join(request.message.split())[:48]
@@ -195,7 +255,7 @@ class ConversationStore:
                    WHERE id = ?""",
                 (title, now, str(conversation_id)),
             )
-            connection.execute(
+            inserted = connection.execute(
                 """INSERT INTO conversation_turns
                    (conversation_id, message, context, filename, created_at, response, error)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -205,3 +265,5 @@ class ConversationStore:
                     error.model_dump_json() if error else None,
                 ),
             )
+            assert inserted.lastrowid is not None
+            return inserted.lastrowid

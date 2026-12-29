@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getClimatology: vi.fn(),
   getRegionalMean: vi.fn(),
   sendAgentMessage: vi.fn(),
+  resumeAgentPlot: vi.fn(),
   deleteAgentConversation: vi.fn(),
   getAgentConversations: vi.fn(),
   getAgentConversationHistory: vi.fn(),
@@ -34,6 +35,10 @@ vi.mock('../api/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/client')>()
   return { ...actual, ...mocks }
 })
+
+vi.mock('../components/charts/EChartBox', () => ({
+  EChartBox: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />,
+}))
 
 import { ApiError } from '../api/client'
 import { appRoutes } from '../router'
@@ -124,6 +129,7 @@ beforeEach(() => {
   mocks.getClimatology.mockReset()
   mocks.getRegionalMean.mockReset()
   mocks.sendAgentMessage.mockReset()
+  mocks.resumeAgentPlot.mockReset()
   mocks.deleteAgentConversation.mockReset().mockResolvedValue(undefined)
   mocks.getAgentConversations.mockReset().mockResolvedValue([])
   mocks.getAgentConversationHistory.mockReset().mockResolvedValue({ turns: [], next_before: null })
@@ -873,6 +879,126 @@ describe('Application shell', () => {
     await act(async () => finish({ status: 'completed', answer: '过期的答复', tool_calls: [], results: [] }))
     expect(screen.queryByText('过期的答复')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '开始对话' })).toBeVisible()
+  })
+
+  it('renders both charts from a saved turn independently of the current dataset', async () => {
+    const dimensions = { time: 'year', lat: 'latitude', lon: 'longitude' }
+    const data = { variable: 'temperature', dimensions, long_name: '地表温度', units: 'K', cache_hit: false }
+    const response: AgentChatResponse = {
+      status: 'completed',
+      answer: '已绘制两张图。',
+      tool_calls: [
+        { id: 'line', name: 'plot_time_series', arguments: {}, duration_ms: 12, error: null },
+        { id: 'map', name: 'plot_spatial_field', arguments: {}, duration_ms: 13, error: null },
+      ],
+      results: [
+        {
+          tool: 'plot_time_series', tool_call_id: 'line', dataset_id: DATASET_ID,
+          selection: { variable: 'temperature', dimensions, reduce_dims: ['latitude', 'longitude'] },
+          data: { ...data, dims: ['year'], shape: [2], coordinates: { year: [2000, 2001] }, values: [280, 282] },
+        },
+        {
+          tool: 'plot_spatial_field', tool_call_id: 'map', dataset_id: DATASET_ID,
+          selection: { variable: 'temperature', dimensions, reduce_dims: ['year'] },
+          data: {
+            ...data, dims: ['longitude', 'latitude'], shape: [2, 2],
+            coordinates: { longitude: [100, 120], latitude: [20, 10] },
+            values: [[279, 280], [282, 283]],
+          },
+        },
+      ],
+    }
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION])
+    mocks.getAgentConversationHistory.mockResolvedValue({
+      turns: [{
+        id: 1, message: '绘制时序图和空间场', filename: 'sample_climate.nc',
+        context: { dataset_id: DATASET_ID, selection: null }, response, error: null,
+      }],
+      next_before: null,
+    })
+    renderAt('/chat')
+
+    const line = await screen.findByRole('region', { name: '时间序列' })
+    expect(within(line).getByRole('img', { name: '变量序列 ECharts 图' })).toBeVisible()
+    expect(within(line).getByText(/对 latitude、longitude 求平均/)).toBeVisible()
+    const map = screen.getByRole('region', { name: '空间场' })
+    expect(within(map).getByRole('img', { name: '二维空间场等值图' })).toBeVisible()
+    expect(within(map).getByText(/对 year 求平均/)).toBeVisible()
+    expect(screen.getByText('绘制时间序列')).toBeVisible()
+    expect(screen.getByText('绘制空间场')).toBeVisible()
+    expect(mocks.getVariableData).not.toHaveBeenCalled()
+  })
+
+  it('resumes a saved plot and can edit its confirmed mapping', async () => {
+    const user = userEvent.setup()
+    const turnId = 42
+    const call = { id: 'map', name: 'plot_spatial_field', arguments: {}, duration_ms: 12, error: null }
+    const awaiting: AgentChatResponse = {
+      status: 'awaiting_mapping', answer: '请确认维度角色映射。', tool_calls: [call], results: [],
+      turn_id: turnId, plot_checkpoints: [{
+        tool: 'plot_spatial_field', tool_call_id: call.id, dataset_id: DATASET_ID,
+        selection: { variable: 'temperature', dimensions: { lat: 'latitude', lon: null } },
+        dimension_options: { lat: ['latitude', 'column'], lon: ['latitude', 'column'] },
+      }],
+    }
+    const dimensions = { lat: 'latitude', lon: 'column' }
+    const completed: AgentChatResponse = {
+      status: 'completed', answer: '已绘制空间场。', tool_calls: [call], turn_id: turnId,
+      results: [{
+        tool: 'plot_spatial_field', tool_call_id: call.id, dataset_id: DATASET_ID,
+        selection: { variable: 'temperature', dimensions },
+        dimension_options: { time: ['latitude', 'column'], lat: ['latitude', 'column'], lon: ['latitude', 'column'] },
+        required_roles: ['lat', 'lon'],
+        data: {
+          variable: 'temperature', dimensions, long_name: null, units: 'K', cache_hit: false,
+          dims: ['latitude', 'column'], shape: [2, 2],
+          coordinates: { latitude: [10, 20], column: [100, 120] }, values: [[1, 2], [3, 4]],
+        },
+      }],
+    }
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION])
+    mocks.getAgentConversationHistory.mockResolvedValue({
+      turns: [{
+        id: turnId, message: '绘制空间场', filename: 'sample_climate.nc',
+        context: { dataset_id: DATASET_ID, selection: null }, response: awaiting, error: null,
+      }],
+      next_before: null,
+    })
+    mocks.resumeAgentPlot
+      .mockRejectedValueOnce(new ApiError('绘图暂时失败。', { status: 500, code: 'DATASET_UNAVAILABLE' }))
+      .mockResolvedValueOnce(completed)
+    renderAt('/chat')
+
+    const form = await screen.findByRole('form', { name: '维度角色映射' })
+    expect(within(form).getByText('latitude')).toBeVisible()
+    const continueButton = within(form).getByRole('button', { name: '继续绘图' })
+    expect(continueButton).toBeDisabled()
+    await user.click(within(form).getByRole('combobox', { name: '经度 (lon)' }))
+    expect(await screen.findByRole('option', { name: 'latitude' })).toHaveAttribute('aria-disabled', 'true')
+    await user.click(await screen.findByText('column', { selector: '.ant-select-item-option-content' }))
+    await user.click(continueButton)
+    expect(await within(form).findByText('绘图暂时失败。')).toBeVisible()
+    await user.click(continueButton)
+
+    expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
+    expect(screen.queryByRole('form', { name: '维度角色映射' })).not.toBeInTheDocument()
+    expect(mocks.resumeAgentPlot).toHaveBeenCalledTimes(2)
+    expect(mocks.resumeAgentPlot).toHaveBeenLastCalledWith(
+      CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions }, expect.any(AbortSignal),
+    )
+    mocks.resumeAgentPlot.mockResolvedValueOnce(completed)
+    await user.click(screen.getByRole('button', { name: '修改维度映射' }))
+    const editor = screen.getByRole('form', { name: '维度角色映射' })
+    expect(within(editor).getByRole('combobox', { name: /时间.*可选/ })).toHaveAttribute('aria-required', 'false')
+    const save = within(editor).getByRole('button', { name: '保存并绘图' })
+    expect(save).toBeEnabled()
+    await user.click(save)
+    expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
+    expect(mocks.resumeAgentPlot).toHaveBeenLastCalledWith(
+      CONVERSATION.id, turnId, { tool_call_id: call.id, dimensions: { ...dimensions, time: null }, replace: true },
+      expect.any(AbortSignal),
+    )
+    expect(mocks.sendAgentMessage).not.toHaveBeenCalled()
   })
 
   it('loads the selected conversation, switches histories, and loads earlier turns', async () => {

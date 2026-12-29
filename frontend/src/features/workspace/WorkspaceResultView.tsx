@@ -134,11 +134,13 @@ function ResultPlot({
   variable,
   mapping,
   spatialPlot,
+  plotLabel,
 }: {
   result: LoadedResult
   variable: string
   mapping: Record<RoleKey, string | null>
   spatialPlot?: ReactNode
+  plotLabel?: string
 }) {
   const title = result.data.long_name || variable
   const unit = result.data.units ? ` · 单位 ${result.data.units}` : ''
@@ -182,7 +184,7 @@ function ResultPlot({
         : `形状 ${shape}`
       return (
         <>
-          <ResultHeader title={title} meta={summary + unit} />
+          <ResultHeader title={title} meta={[plotLabel, summary + unit].filter(Boolean).join(' · ')} />
           {spatialPlot ?? (
             <EChartBox
               option={buildLineOption({
@@ -202,18 +204,26 @@ function ResultPlot({
   }
 }
 
-/** 渲染已经计算好的预处理切片，无需再向数据接口发起请求。 */
-export function VariablePreviewPlot({ data, mapping }: {
+/** 渲染已经计算好的变量切片，无需再向数据接口发起请求。 */
+export function VariablePreviewPlot({ data, mapping, reduceDims, plotLabel }: {
   data: VariableDataResponse
   mapping: Record<RoleKey, string | null>
+  reduceDims?: string[] | null
+  plotLabel?: string
 }) {
-  const result = useMemo(() => ({ kind: 'variable' as const, data, reduceDims: [] }), [data])
+  const result = useMemo(
+    () => ({ kind: 'variable' as const, data, reduceDims: reduceDims ?? [] }),
+    [data, reduceDims],
+  )
   const spatial = useMemo(() => prepareSpatialPlot(result, mapping), [result, mapping])
-  if (data.dims.length === 1) return <ResultPlot result={result} mapping={mapping} variable={data.variable} />
-  if (!spatial) return <EmptyState title="没有可绘制的数值" />
+  if (data.dims.length === 1) {
+    return <ResultPlot result={result} mapping={mapping} variable={data.variable} plotLabel={plotLabel} />
+  }
+  if (!spatial) return <ResultPlot result={result} mapping={mapping} variable={data.variable}
+    plotLabel={plotLabel} spatialPlot={<EmptyState title="没有可绘制的数值" />} />
   return (
     <FieldAppearance range={spatial.range}>
-      {(scale) => <ResultPlot result={result} mapping={mapping} variable={data.variable}
+      {(scale) => <ResultPlot result={result} mapping={mapping} variable={data.variable} plotLabel={plotLabel}
         spatialPlot={scale && spatial.render(scale)} />}
     </FieldAppearance>
   )

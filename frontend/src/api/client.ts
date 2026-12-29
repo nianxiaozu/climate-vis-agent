@@ -15,6 +15,7 @@ import type {
   PreprocessRequest,
   PreprocessResponse,
   RegionalMeanResponse,
+  ResumePlotRequest,
   SelectionRequest,
   VariableDataRequest,
   VariableDataResponse,
@@ -291,6 +292,20 @@ export function sendAgentMessage(body: AgentChatRequest, signal?: AbortSignal): 
     body: JSON.stringify(body),
     signal,
   })
+}
+
+export function resumeAgentPlot(
+  conversationId: string, turnId: number, body: ResumePlotRequest, signal?: AbortSignal,
+): Promise<AgentChatResponse> {
+  return requestJson<AgentChatResponse>(
+    `/agent/conversations/${encodeURIComponent(conversationId)}/turns/${turnId}/resume-plot`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    },
+  )
 }
 
 export async function deleteAgentConversation(id: string, signal?: AbortSignal): Promise<void> {

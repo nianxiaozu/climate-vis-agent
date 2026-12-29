@@ -19,7 +19,7 @@
 - `/workspace` 前端工作台：上传 NetCDF、查看维度/变量/坐标/属性、下载原文件
 - Vitest + Testing Library 前端测试
 
-`/chat` 通过 [Agent 聊天 API](#agent-聊天-api) 使用工作台当前的数据集和变量选择，展示模型答复、实际工具调用和周期识别结果。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
+`/chat` 通过 [Agent 聊天 API](#agent-聊天-api) 使用工作台当前的数据集和变量选择，展示模型答复、实际工具调用、周期识别结果、时间序列图和经纬度空间场图。工作台通过 ECharts 展示真实计算结果，其他分析入口在 Feature Registry 中标记为“计划中”。
 
 ## 后端环境准备
 
@@ -366,7 +366,11 @@ LLM_API_KEY=your-api-key
 ```
 
 - `inspect_dataset` 读取当前数据集的元数据。`identify_period` 使用当前选择，复用时序分析 API 的周期识别服务。工具结果使用 `tool_call_id` 与调用记录对应。
-- 响应包含 `answer`、`tool_calls` 和 `results`。每条结果标明 `tool` 和 `dataset_id`，周期结果包含实际 `selection` 和分析响应。工具失败会在对应调用的 `error` 中记录。
+- 在聊天中发送「绘制这个数据集的时间序列」或「绘制这个数据集的空间场」，Agent 分别调用 `plot_time_series` 或 `plot_spatial_field`。绘图优先使用工作台选中的变量、维度映射和范围。只选了数据集时，工具自动使用唯一可绘制的变量。如果有多个候选，可以在聊天中指定变量名。
+- 无法确定绘图所需的维度时，聊天会显示「维度角色映射」并预填已识别的角色。选好实际维度后点击「继续绘图」，结果显示在原来的消息里。待确认的映射表单可从会话历史恢复。
+- 已确认的角色映射按数据集 ID 和变量名保存在 SQLite。同一变量下次绘图时自动沿用所保存的角色映射，可以在图表中点击「修改维度映射」，保存后会重绘并更新后续绘图所用的映射。
+- 时间序列保留时间轴，多维空间场保留经纬度轴。其余维度在所选范围内做等权平均。二维场直接保留原有两轴，例如 `time × lat` 以矩阵场展示。绘图工具复用 `variable-data` 服务。聊天前端复用工作台的折线和等值图组件。
+- 响应包含 `answer`、`tool_calls` 和 `results`。每条结果标明 `tool` 和 `dataset_id`，周期和绘图结果包含实际 `selection` 和对应数据。模型只接收绘图摘要，完整坐标和值随响应返回给前端并保存到会话历史。工具失败会在对应调用的 `error` 中记录。
 - 单次请求最多处理四个工具调用。超出额度时返回 `status: "limit_reached"` 和本轮已完成的结果。模型未配置时返回 `503`，上游模型失败或超时分别返回 `502` 和 `504`。
 
 后端从 [`runner.py`](backend/app/agent/runner.py) 编译工作流。模型节点审核本批调用的 ID 和预算，`ToolNode` 执行 [`tools.py`](backend/app/agent/tools.py) 注册的工具，工具消息回到模型后继续生成答复。无法解析的调用也会按调用 ID 回传错误。工具通过 `ToolRuntime` 读取本轮数据选择，通过 `ToolMessage.artifact` 保留完整分析结果及调用记录，模型收到供总结使用的结果摘要。
@@ -375,6 +379,7 @@ LLM_API_KEY=your-api-key
 
 - `GET /api/v1/agent/conversations` 按最近活动列出会话。
 - `GET /api/v1/agent/conversations/{id}/turns` 返回一页历史。将 `next_before` 作为下一次的 `before` 可加载更早消息。
+- 绘图等待映射时，聊天响应的 `status` 为 `awaiting_mapping`，并返回 `plot_checkpoints` 和已保存的 `turn_id`。向 `POST /api/v1/agent/conversations/{id}/turns/{turn_id}/resume-plot` 提交 `tool_call_id` 和所选 `dimensions`。编辑已完成的图表时附带 `replace: true`。接口使用原数据集、变量和范围计算，返回更新后的同一轮响应，并保存成功确认的映射。
 - `DELETE /api/v1/agent/conversations/{id}` 删除会话及历史。成功返回 `204`，会话有消息正在处理时返回 `409`。
 - 新会话的第一条 `POST /api/v1/agent/chat` 请求同时提供客户端 UUID `conversation_id` 和 `create_conversation: true`。后续消息仅传同一个 `conversation_id`，即可保存本轮并参考最近最多六轮已回答的历史。省略会话 ID 时按独立消息处理。工具额度和当前数据选择按本轮计算。
 
@@ -400,7 +405,7 @@ npm run dev
 应用包含两个独立路由：
 
 - `/workspace`：专业分析工作台，保留数据集、变量选择、时间范围、空间范围侧栏，以及数据/地图/图表/分析四个视图区域。
-- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集、变量和维度，再发消息。多维变量需要分析周期时，可在发送前勾选对非时间维度等权平均。侧栏可新建、切换会话，刷新后从后端加载历史。
+- `/chat`：独立的 Climate Agent 页面。先在工作台选择数据集，再发消息。也可以先选好变量、维度和范围，供 Agent 使用。多维变量需要分析周期时，可在发送前勾选对非时间维度等权平均。侧栏可新建、切换会话，刷新后从后端加载历史。
 
 全局框架包括紧凑的 Header、八个分组的 Toolbar、可折叠 Sidebar 和由 `Feature Registry` 驱动的功能状态。窄屏时 Toolbar 会把放不下的分组收进“更多”菜单；侧边栏在 `1120px` 以下默认折叠，也可以手动展开或收起。Header 的 API 状态来自真实的 `GET /api/v1/health`。
 

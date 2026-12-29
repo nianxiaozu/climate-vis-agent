@@ -1,4 +1,4 @@
-"""在 HTTP 传输边界模拟模型，执行真实数据检查和周期识别。"""
+"""在 HTTP 传输边界模拟模型，执行真实的数据工具。"""
 
 import json
 from collections import deque
@@ -114,9 +114,11 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
 
     first, second, third = requests
     schemas = {entry["function"]["name"]: entry["function"]["parameters"] for entry in first["tools"]}
-    assert set(schemas) == {"inspect_dataset", "identify_period"}
+    assert set(schemas) == {"inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field"}
     assert schemas["inspect_dataset"]["properties"] == {}
     assert set(schemas["identify_period"]["properties"]) == {"method", "period_range", "significance_level"}
+    assert set(schemas["plot_time_series"]["properties"]) == {"variable"}
+    assert set(schemas["plot_spatial_field"]["properties"]) == {"variable"}
     assert dataset_id not in first["messages"][1]["content"]
     assert second["messages"][-2]["tool_calls"] == [inspect]
     assert second["messages"][-1]["tool_call_id"] == "inspect-1"
@@ -135,6 +137,284 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     assert direct.status_code == 200, direct.text
     assert result["data"]["cache_hit"] is False
     assert direct.json() == {**result["data"], "cache_hit": True}
+
+
+def test_chat_plots_only_dataset_selection(agent_client, dataset_id):
+    client, replies, requests = agent_client
+    replies.extend([
+        {"tool_calls": [tool_call("line", "plot_time_series")]},
+        {"content": "已绘制时间序列。"},
+    ])
+    response = client.post(CHAT, json={
+        "message": "绘制这个数据集的时间序列",
+        "context": {"dataset_id": dataset_id},
+    })
+
+    assert response.status_code == 200, response.text
+    result, = response.json()["results"]
+    assert result["tool"] == "plot_time_series"
+    assert result["selection"]["dimensions"] == {"time": "year"}
+    assert result["data"]["coordinates"]["year"][:3] == [2000, 2002, 2004]
+    assert result["data"]["values"][:3] == pytest.approx(np.sin(np.arange(3) * 2 * np.pi / 16))
+    summary = json.loads(requests[1]["messages"][-1]["content"])
+    assert summary == {
+        "tool": "plot_time_series", "variable": "signal", "units": None,
+        "dimensions": ["year"], "shape": [256], "reduce_dims": [],
+    }
+
+
+def test_chat_plots_selected_grid_and_restores_both_charts(agent_client, store):
+    client, replies, requests = agent_client
+    # 经度在最前，验证响应维度顺序和坐标可用于前端转置。
+    data = xr.Dataset(
+        {"temperature": (("longitude", "year", "latitude"), np.arange(12).reshape(2, 3, 2))},
+        coords={"longitude": [100, 120], "year": [2000, 2001, 2002], "latitude": [20, 10]},
+    )
+    dataset_id = store.save_derived_dataset(data, "grid.nc").dataset_id
+    conversation_id = str(uuid4())
+    payload = {
+        "message": "绘制当前选择的时间序列和空间场",
+        "conversation_id": conversation_id,
+        "context": {"dataset_id": dataset_id, "selection": {
+            "variable": "temperature",
+            "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+            "time_range": [2001, 2002],
+            "spatial_range": {"lat": [10, 20], "lon": [100, 120]},
+            "reduce_dims": ["longitude", "latitude"],
+        }},
+    }
+    replies.extend([
+        {"tool_calls": [tool_call("line", "plot_time_series"), tool_call("map", "plot_spatial_field")]},
+        {"content": "已绘制两张图。"},
+        {"content": "空间场沿时间平均。"},
+    ])
+
+    response = client.post(CHAT, json={**payload, "create_conversation": True})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    line, field = body["results"]
+    assert field["tool"] == "plot_spatial_field"
+    assert line["selection"]["reduce_dims"] == ["longitude", "latitude"]
+    assert field["selection"]["reduce_dims"] == ["year"]
+    assert line["data"]["values"] == [5.5, 7.5]
+    assert field["data"]["dims"] == ["longitude", "latitude"]
+    assert field["data"]["coordinates"]["latitude"] == [10, 20]
+    assert field["data"]["values"] == [[4, 3], [10, 9]]
+    base = f"/api/v1/datasets/{dataset_id}"
+    selection = {k: v for k, v in payload["context"]["selection"].items() if k != "reduce_dims"}
+    regional = client.post(f"{base}/regional-mean", json=selection)
+    climatology = client.post(f"{base}/climatology", json=selection)
+    assert regional.status_code == climatology.status_code == 200
+    assert line["data"]["values"] == regional.json()["values"]
+    assert np.asarray(field["data"]["values"]).T.tolist() == climatology.json()["values"]
+    assert all("values" not in json.loads(item["content"]) for item in requests[1]["messages"][-2:])
+    history = client.get(f"{CONVERSATIONS}/{conversation_id}/turns").json()
+    assert history["turns"][0]["response"] == body
+
+    assert client.post(CHAT, json={**payload, "message": "刚才的空间场怎么计算？"}).status_code == 200
+    evidence = json.loads(requests[2]["messages"][-2]["content"])["historical_results"]
+    assert [item["tool"] for item in evidence] == ["plot_time_series", "plot_spatial_field"]
+    assert all("values" not in item for item in evidence)
+
+
+def test_chat_plot_requests_variable_when_ambiguous_and_reports_selection_errors(agent_client, store):
+    client, replies, _ = agent_client
+    dataset = xr.Dataset({"a": ("time", [1, 2]), "b": ("time", [3, 4])}, coords={"time": [2000, 2001]})
+    dataset_id = store.save_derived_dataset(dataset, "series.nc").dataset_id
+    replies.extend([
+        {"tool_calls": [tool_call("ambiguous", "plot_time_series")]},
+        {"content": "请指定 a 或 b。"},
+        {"tool_calls": [tool_call("chosen", "plot_time_series", '{"variable":"b"}')]},
+        {"content": "已绘制 b。"},
+        {"tool_calls": [tool_call("bad-range", "plot_time_series")]},
+        {"content": "请修正时间范围。"},
+    ])
+    payload = {"message": "画时序图", "context": {"dataset_id": dataset_id}}
+    response = client.post(CHAT, json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["results"] == []
+    error = body["tool_calls"][0]["error"]
+    assert error["code"] == "AMBIGUOUS_PLOT_VARIABLE"
+    assert error["details"]["variables"] == ["a", "b"]
+
+    response = client.post(CHAT, json={**payload, "message": "画 b 的时序图"})
+    assert response.status_code == 200
+    assert response.json()["results"][0]["data"]["values"] == [3, 4]
+
+    payload["context"]["selection"] = {
+        "variable": "b", "dimensions": {"time": "time"}, "time_range": [2000, 1999],
+    }
+    response = client.post(CHAT, json=payload)
+    assert response.status_code == 200
+    assert response.json()["tool_calls"][0]["error"]["code"] == "INVALID_RANGE"
+
+
+@pytest.mark.parametrize("selected", [False, True])
+def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selected):
+    client, replies, requests = agent_client
+    grid = xr.Dataset(
+        {"temperature": (("record", "latitude", "column"), np.arange(12).reshape(3, 2, 2))},
+        coords={"record": [2000, 2001, 2002], "latitude": [10, 20], "column": [100, 120]},
+    )
+    dataset_id = store.save_derived_dataset(grid, "unmapped.nc").dataset_id
+    conversation_id = str(uuid4())
+    context = {"dataset_id": dataset_id}
+    if selected:
+        context["selection"] = {
+            "variable": "temperature", "dimensions": {"lat": "latitude"},
+            "time_range": [2001, 2002],
+        }
+    replies.append({
+        "tool_calls": [tool_call("line", "plot_time_series"), tool_call("map", "plot_spatial_field")],
+    })
+    initial = client.post(CHAT, json={
+        "message": "画时间序列和空间场", "context": context,
+        "conversation_id": conversation_id, "create_conversation": True,
+    })
+
+    assert initial.status_code == 200, initial.text
+    pending = initial.json()
+    assert pending["status"] == "awaiting_mapping"
+    assert pending["results"] == []
+    assert all(call["error"] is None for call in pending["tool_calls"])
+    line, field = pending["plot_checkpoints"]
+    assert list(line["dimension_options"]) == ["time"]
+    assert line["selection"]["dimensions"]["time"] is None
+    assert field["selection"]["dimensions"]["lat"] == "latitude"
+    assert field["dimension_options"]["lon"] == ["record", "latitude", "column"]
+    assert ("time" in field["dimension_options"]) == selected
+
+    history_path = f"{CONVERSATIONS}/{conversation_id}/turns"
+    turn, = client.get(history_path).json()["turns"]
+    assert turn["response"] == pending
+    assert turn["id"] == pending["turn_id"]
+    resume_path = f"{history_path}/{turn['id']}/resume-plot"
+    map_dims = {"lat": "latitude", "lon": "column"}
+    if selected:
+        map_dims["time"] = "record"
+    bad = client.post(resume_path, json={
+        "tool_call_id": "map", "dimensions": {**map_dims, "lon": "latitude"},
+    })
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "INVALID_PLOT_MAPPING"
+    assert client.get(history_path).json()["turns"][0]["response"] == pending
+
+    line_request = {"tool_call_id": "line", "dimensions": {"time": "record"}}
+    resumed = client.post(resume_path, json=line_request)
+    assert resumed.status_code == 200, resumed.text
+    partial = resumed.json()
+    assert partial["status"] == "awaiting_mapping"
+    assert [item["tool_call_id"] for item in partial["plot_checkpoints"]] == ["map"]
+    assert partial["results"][0]["data"]["values"] == ([5.5, 9.5] if selected else [1.5, 5.5, 9.5])
+    assert client.post(resume_path, json=line_request).json() == partial
+
+    resumed = client.post(resume_path, json={"tool_call_id": "map", "dimensions": map_dims})
+    assert resumed.status_code == 200, resumed.text
+    complete = resumed.json()
+    assert complete["status"] == "completed"
+    assert complete["plot_checkpoints"] == []
+    assert complete["results"][1]["data"]["values"] == ([[6, 7], [8, 9]] if selected else [[4, 5], [6, 7]])
+    saved_turn, = client.get(history_path).json()["turns"]
+    assert saved_turn["id"] == turn["id"]
+    assert saved_turn["response"] == complete
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("time_axis", ["time", "record"])
+def test_plot_two_dimensional_time_latitude_field_with_selected_range(agent_client, store, time_axis):
+    client, replies, _ = agent_client
+    grid = xr.Dataset(
+        {"temperature": ((time_axis, "lat"), [[1, 2], [3, 4], [5, 6]])},
+        coords={time_axis: [2000, 2001, 2002], "lat": [10, 20]},
+    )
+    dataset_id = store.save_derived_dataset(grid, "time_lat.nc").dataset_id
+    conversation_id = str(uuid4())
+    replies.append({"tool_calls": [tool_call("field", "plot_spatial_field")]})
+    if time_axis == "time":
+        replies.append({"content": "已绘制时间和纬度的二维场。"})
+    response = client.post(CHAT, json={
+        "message": "画二维空间场", "conversation_id": conversation_id, "create_conversation": True,
+        "context": {"dataset_id": dataset_id, "selection": {
+            "variable": "temperature",
+            "dimensions": {"time": "time" if time_axis == "time" else None, "lat": "lat"},
+            "time_range": [2001, 2002],
+        }},
+    })
+    assert response.status_code == 200, response.text
+    body = response.json()
+    if time_axis == "record":
+        assert body["status"] == "awaiting_mapping"
+        checkpoint, = body["plot_checkpoints"]
+        assert checkpoint["dimension_options"] == {"time": ["record", "lat"]}
+        path = f"{CONVERSATIONS}/{conversation_id}/turns/{body['turn_id']}/resume-plot"
+        response = client.post(path, json={"tool_call_id": "field", "dimensions": {"time": "record"}})
+        assert response.status_code == 200, response.text
+        body = response.json()
+    assert body["status"] == "completed"
+    result, = body["results"]
+    assert result["required_roles"] == ["time"]
+    assert result["data"]["dims"] == [time_axis, "lat"]
+    assert result["data"]["dimensions"] == {"time": time_axis, "lat": "lat"}
+    assert result["data"]["values"] == [[3, 4], [5, 6]]
+
+
+def test_plot_mapping_is_saved_per_dataset_and_variable_and_can_be_replaced(agent_client, store, tmp_path):
+    client, replies, requests = agent_client
+    grid = xr.Dataset(
+        {
+            "a": (("record", "band"), np.arange(6).reshape(3, 2)),
+            "b": (("record", "band"), np.arange(6).reshape(3, 2)),
+        },
+        coords={"record": [2000, 2001, 2002], "band": [10, 20]},
+    )
+    dataset_id = store.save_derived_dataset(grid, "mapped.nc").dataset_id
+    other_dataset = store.save_derived_dataset(grid, "other.nc").dataset_id
+    replies.extend([
+        {"tool_calls": [tool_call("line", "plot_time_series")]},
+        {"tool_calls": [tool_call("reused", "plot_time_series")]}, {"content": "已沿用映射。"},
+        {"tool_calls": [tool_call("updated", "plot_time_series")]}, {"content": "已沿用修改后的映射。"},
+        {"tool_calls": [tool_call("other-var", "plot_time_series")]},
+        {"tool_calls": [tool_call("other-dataset", "plot_time_series")]},
+    ])
+
+    def start_plot(dataset, variable="a"):
+        conversation = str(uuid4())
+        response = client.post(CHAT, json={
+            "message": "绘制时间序列", "conversation_id": conversation, "create_conversation": True,
+            "context": {"dataset_id": dataset, "selection": {"variable": variable, "dimensions": {}}},
+        })
+        assert response.status_code == 200, response.text
+        body = response.json()
+        path = f"{CONVERSATIONS}/{conversation}/turns/{body['turn_id']}/resume-plot"
+        return body, path
+
+    pending, path = start_plot(dataset_id)
+    assert pending["status"] == "awaiting_mapping"
+    confirmed = client.post(path, json={"tool_call_id": "line", "dimensions": {"time": "record"}})
+    assert confirmed.status_code == 200, confirmed.text
+
+    reopened = ConversationStore(tmp_path / "history.sqlite3")
+    reopened.initialize()
+    assert reopened.plot_mappings(dataset_id) == {"a": {"time": "record"}}
+    reused, path = start_plot(dataset_id)
+    assert reused["plot_checkpoints"] == []
+    assert reused["results"][0]["data"]["values"] == [0.5, 2.5, 4.5]
+
+    edited = client.post(path, json={
+        "tool_call_id": "reused", "replace": True,
+        "dimensions": {"time": "band", "lat": None, "lon": None},
+    })
+    assert edited.status_code == 200, edited.text
+    assert len(edited.json()["results"]) == 1
+    assert edited.json()["results"][0]["data"]["values"] == [2, 3]
+    assert reopened.plot_mappings(dataset_id) == {"a": {"time": "band", "lat": None, "lon": None}}
+    updated, _ = start_plot(dataset_id)
+    assert updated["results"][0]["data"]["coordinates"] == {"band": [10, 20]}
+    assert start_plot(dataset_id, "b")[0]["status"] == "awaiting_mapping"
+    assert start_plot(other_dataset)[0]["status"] == "awaiting_mapping"
+    assert len(requests) == 7
 
 
 def test_chat_returns_argument_and_selection_errors_to_model(agent_client, dataset_id):
