@@ -53,9 +53,10 @@ interface MapOptions {
   units?: string | null
   significant?: boolean[][]
   formatValue?: (value: number) => string
+  showColorbar?: boolean
 }
 
-function MapPlot({ grid, scale, units, significant, formatValue }: MapOptions) {
+function MapPlot({ grid, scale, units, significant, formatValue, showColorbar = true }: MapOptions) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [cursor, setCursor] = useState<{ u: number; v: number } | null>(null)
@@ -81,7 +82,7 @@ function MapPlot({ grid, scale, units, significant, formatValue }: MapOptions) {
   // 海岸线以 -180…180 为基准，平移相邻世界以适配 0…360 数据。
   const origin = 360 * Math.floor((x.min + 180) / 360)
   return (
-    <div className={styles.figure}>
+    <div className={showColorbar ? styles.figure : `${styles.figure} ${styles.sharedScaleFigure}`}>
       <div className={styles.frame} ref={ref}
         style={{ aspectRatio: String(ratio), maxWidth: `calc(var(--contour-map-max-height, 660px) * ${ratio})` }}>
         <FieldCanvas grid={grid} scale={scale} significant={significant} />
@@ -113,7 +114,7 @@ function MapPlot({ grid, scale, units, significant, formatValue }: MapOptions) {
           </div>
         )}
       </div>
-      <FieldColorbar scale={scale} width={width} />
+      {showColorbar && <FieldColorbar scale={scale} width={width} />}
     </div>
   )
 }

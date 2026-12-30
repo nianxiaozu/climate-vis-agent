@@ -166,27 +166,6 @@ const FEATURES: FeatureDefinition[] = [
     status: 'active',
     route: '/workspace?view=period',
   },
-  {
-    id: 'spatial.selection',
-    group: 'spatial',
-    label: '点位与区域选择',
-    description: '在地图视图中选择点位或矩形区域。',
-    status: 'planned',
-  },
-  {
-    id: 'spatial.aggregate',
-    group: 'spatial',
-    label: '区域聚合',
-    description: '按区域计算 mean、sum 或 std。',
-    status: 'planned',
-  },
-  {
-    id: 'spatial.hovmoller',
-    group: 'spatial',
-    label: 'Hovmöller 分析',
-    description: '时间—空间热力图的参数与结果区域。',
-    status: 'planned',
-  },
   ...SPATIAL_FEATURES,
   {
     id: 'advanced.abruptChange',
@@ -298,12 +277,7 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
   {
     id: 'spatial',
     label: '空间分析',
-    featureIds: [
-      'spatial.selection',
-      'spatial.aggregate',
-      'spatial.hovmoller',
-      ...SPATIAL_FEATURES.map(({ id }) => id),
-    ],
+    featureIds: SPATIAL_FEATURES.map(({ id }) => id),
   },
   {
     id: 'advanced',

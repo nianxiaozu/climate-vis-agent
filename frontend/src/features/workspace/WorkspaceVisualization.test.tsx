@@ -190,23 +190,36 @@ describe('spatial analysis workspace', () => {
     await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name }))
   }
 
-  it('plots the selected EOF and the corresponding time coefficients and variance', async () => {
+  it('plots every EOF with its time coefficients and a shared adjustable color scale', async () => {
     const user = userEvent.setup()
     mocks.getSpatialAnalysis.mockResolvedValue({
       ...response, method: 'eof',
       layers: [
         { ...field, key: 'eof-1', label: 'EOF 1', coefficients: [1, -2, 1, 0], explained_variance: 4, explained_variance_ratio: 0.8 },
-        { ...field, key: 'eof-2', label: 'EOF 2', coefficients: [0, 2, -1, -1], explained_variance: 1, explained_variance_ratio: 0.2 },
+        { ...field, key: 'eof-2', label: 'EOF 2', values: [[-5, -2], [0, 3]], coefficients: [0, 2, -1, -1], explained_variance: 1, explained_variance_ratio: 0.2 },
+        { ...field, key: 'eof-3', label: 'EOF 3', values: [[0, 4], [7, 9]], coefficients: [1, -1, 1, -1], explained_variance: 0, explained_variance_ratio: 0 },
       ],
     })
     await openDataset(user, 'temperature')
     await openAnalysis(user, 'EOF 分解')
     await user.click(screen.getByRole('button', { name: /运行分析/ }))
-    expect(await screen.findByRole('img', { name: 'EOF 1等值图' })).toBeVisible()
-    await user.selectOptions(screen.getByRole('combobox', { name: '空间模态' }), '1')
-    expect(screen.getByRole('img', { name: 'EOF 2等值图' })).toBeVisible()
-    expect(screen.getByRole('img', { name: 'EOF 2 时间系数' })).toBeVisible()
-    expect(screen.getByText('解释方差 1（20%）')).toBeVisible()
+    const gallery = within(await screen.findByRole('region', { name: 'EOF 空间模态' }))
+    const panels = gallery.getAllByRole('article')
+    expect(panels).toHaveLength(3)
+    for (const [index, panel] of panels.entries()) {
+      const mode = `EOF ${index + 1}`
+      expect(within(panel).getByRole('img', { name: `${mode}等值图` })).toBeVisible()
+      expect(within(panel).getByRole('img', { name: `${mode} 时间系数` })).toBeVisible()
+    }
+    expect(within(panels[1]).getByText('解释方差 1（20%）')).toBeVisible()
+    const colorbar = screen.getByLabelText('色标', { exact: true })
+    expect(within(colorbar).getByText('-5', { exact: true })).toBeVisible()
+    expect(within(colorbar).getByText('9', { exact: true })).toBeVisible()
+    const controls = within(screen.getByRole('form', { name: '空间场绘图设置' }))
+    await user.type(controls.getByLabelText('色标上限'), '10')
+    await user.click(controls.getByRole('button', { name: '应用' }))
+    expect(within(colorbar).getByText('10', { exact: true })).toBeVisible()
+    expect(gallery.getAllByRole('article')).toHaveLength(3)
     expect(mocks.getSpatialAnalysis).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
       method: 'eof', selection, modes: 3, latitude_weighted: true, significance_level: 0.05,
     }, expect.any(AbortSignal))
@@ -222,7 +235,10 @@ describe('spatial analysis workspace', () => {
     })
     mocks.getSpatialAnalysis.mockResolvedValue({
       ...response, method: 'lag-correlation', reference_variable: 'index',
-      layers: [{ ...field, key: 'lag-1', label: '滞后 +1 步', significant: [[true, false], [false, true]] }],
+      layers: [-1, 0, 1].map((lag) => ({
+        ...field, key: `lag-${lag}`, label: `滞后 ${lag < 0 ? '' : '+'}${lag} 步`,
+        significant: [[true, false], [false, true]],
+      })),
     })
     renderAtWorkspace()
     await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
@@ -235,11 +251,67 @@ describe('spatial analysis workspace', () => {
     await chooseVariable(user, 'temperature')
     await user.click(screen.getByRole('button', { name: /运行分析/ }))
     expect(await screen.findByRole('img', { name: '滞后 +1 步等值图' })).toBeVisible()
+    const gallery = within(screen.getByRole('region', { name: '滞后相关图层' }))
+    expect(gallery.getAllByRole('img', { name: /滞后.*等值图/ })).toHaveLength(3)
+    expect(screen.getByRole('form', { name: '空间场绘图设置' })).toBeVisible()
+    expect(screen.getByLabelText('色标', { exact: true })).toBeVisible()
     expect(screen.getByRole('checkbox', { name: /显示显著格点/ })).toBeChecked()
     expect(mocks.getSpatialAnalysis).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
       method: 'lag-correlation', selection, lags: [-1, 0, 1], significance_level: 0.05,
       reference: { dataset_id: predictor.dataset_id, selection: { variable: 'index', dimensions: { time: 'age', lat: null, lon: null } } },
     }, expect.any(AbortSignal))
+  })
+
+  it('shows both compared patterns with independently adjustable color scales', async () => {
+    const user = userEvent.setup()
+    mocks.getDatasetMetadata.mockResolvedValue({
+      ...BASE_METADATA,
+      variables: [...BASE_METADATA.variables, {
+        name: 'baseline', dimensions: ['latitude', 'longitude'], shape: [2, 2], dtype: 'float64', attributes: {},
+      }],
+    })
+    mocks.getSpatialAnalysis.mockResolvedValue({
+      ...response, method: 'pattern-correlation', reference_variable: 'baseline', time: [],
+      pattern_correlation: 0.75, paired_cells: 4,
+      layers: [
+        { ...field, key: 'target', label: '目标型态', units: 'K', values: [[-2, 0], [1, 3]] },
+        { ...field, key: 'reference', label: '参考型态', units: 'm/s', values: [[-1, 2], [3, 8]] },
+      ],
+    })
+
+    await openDataset(user, 'temperature')
+    await openAnalysis(user, '型态相关')
+    await user.selectOptions(screen.getByRole('combobox', { name: '参考空间场' }), 'baseline')
+    await user.click(screen.getByRole('button', { name: /运行分析/ }))
+
+    const comparison = within(await screen.findByRole('region', { name: '型态对比' }))
+    const [targetPanel, referencePanel] = comparison.getAllByRole('article')
+    const target = within(targetPanel)
+    const reference = within(referencePanel)
+    expect(target.getByRole('img', { name: '目标型态等值图' })).toBeVisible()
+    expect(reference.getByRole('img', { name: '参考型态等值图' })).toBeVisible()
+    expect(target.getByText('单位 K')).toBeVisible()
+    expect(reference.getByText('单位 m/s')).toBeVisible()
+    expect(screen.getByText(/型态相关系数 0.75 · 4 个重合有效格点/)).toBeVisible()
+    const targetBar = within(target.getByLabelText('色标', { exact: true }))
+    const referenceBar = within(reference.getByLabelText('色标', { exact: true }))
+    expect(targetBar.getByText('-2')).toBeVisible()
+    expect(targetBar.getByText('3')).toBeVisible()
+    expect(referenceBar.getByText('-1')).toBeVisible()
+    expect(referenceBar.getByText('8')).toBeVisible()
+    const targetSettings = within(target.getByRole('form', { name: '空间场绘图设置' }))
+    const referenceSettings = within(reference.getByRole('form', { name: '空间场绘图设置' }))
+    await user.type(targetSettings.getByLabelText('色标上限'), '10')
+    await user.click(targetSettings.getByRole('button', { name: '应用' }))
+    expect(targetBar.getByText('10')).toBeVisible()
+    expect(referenceBar.getByText('8')).toBeVisible()
+    await user.type(referenceSettings.getByLabelText('色标下限'), '-5')
+    await user.click(referenceSettings.getByRole('button', { name: '应用' }))
+    await user.click(targetSettings.getByRole('button', { name: '重置' }))
+    expect(targetBar.getByText('-2')).toBeVisible()
+    expect(targetBar.getByText('3')).toBeVisible()
+    expect(referenceBar.getByText('-5')).toBeVisible()
+    expect(comparison.getAllByRole('img')).toHaveLength(2)
   })
 })
 

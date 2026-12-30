@@ -17,10 +17,12 @@ export function FieldAppearance({
   range,
   children,
   controls,
+  settingsAbove = false,
 }: {
   range: ColorRange | null
   children: (scale: ColorScale | null) => ReactNode
   controls?: ReactNode
+  settingsAbove?: boolean
 }) {
   const [draft, setDraft] = useState(DEFAULT_DRAFT)
   const [applied, setApplied] = useState<Appearance>(DEFAULT_APPLIED)
@@ -69,7 +71,7 @@ export function FieldAppearance({
 
   return (
     <>
-      {plot}
+      {!settingsAbove && plot}
       <div className={styles.appearancePanel}>
         <form className={styles.appearance} aria-label="空间场绘图设置" onSubmit={apply} noValidate>
           <label>
@@ -104,6 +106,7 @@ export function FieldAppearance({
         </form>
         {controls}
       </div>
+      {settingsAbove && plot}
     </>
   )
 }

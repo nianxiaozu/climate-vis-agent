@@ -5,6 +5,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.sharedScaleFigure {
+  padding-bottom: 24px;
+}
+
 .frame {
   position: relative;
   margin: 0 auto;

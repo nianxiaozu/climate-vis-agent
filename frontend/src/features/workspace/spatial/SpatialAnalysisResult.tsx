@@ -5,49 +5,140 @@ import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { buildLineOption, formatNumberValue } from '../chartOptions'
 import { ContourMap } from '../map/ContourMap'
-import { FieldAppearance } from '../map/FieldAppearance'
+import type { ColorScale } from '../map/colorScale'
+import { FieldAppearance, FieldColorbar } from '../map/FieldAppearance'
 import { prepareField } from '../map/field'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import styles from '../timeseries/timeseries.module.css'
 import workspaceStyles from '../workspace.module.css'
+import galleryStyles from './spatial.module.css'
 
-export function SpatialAnalysisResult({ result }: { result: SpatialAnalysisResponse }) {
+const GALLERY_LABELS: Partial<Record<SpatialAnalysisResponse['method'], string>> = {
+  eof: 'EOF 空间模态',
+  'lag-correlation': '滞后相关图层',
+}
+
+function SignificanceToggle({ level, checked, onChange }: {
+  level: number
+  checked: boolean
+  onChange: (checked: boolean) => void
+}) {
+  return (
+    <label className={styles.check}>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      显示显著格点（逐点 p ≤ {level}）
+    </label>
+  )
+}
+
+function SpatialLayerGallery({ result, label }: { result: SpatialAnalysisResponse; label: string }) {
+  const [showSignificant, setShowSignificant] = useState(true)
+  const { panels, range } = useMemo(() => {
+    const panels = result.layers.map((layer) => {
+      const grid = prepareField({ lat: result.lat, lon: result.lon, values: layer.values })
+      const line = layer.coefficients && buildLineOption({
+        xValues: result.time, yValues: layer.coefficients, xName: '时间',
+        seriesName: layer.label.replace('EOF', 'PC'), units: result.coefficient_units,
+      })
+      return { layer, grid, line }
+    })
+    let min = Infinity
+    let max = -Infinity
+    for (const { grid } of panels) {
+      if (grid) {
+        min = Math.min(min, grid.min)
+        max = Math.max(max, grid.max)
+      }
+    }
+    return { panels, range: min === Infinity ? null : { min, max } }
+  }, [result])
+
+  function renderGallery(scale: ColorScale | null) {
+    return (
+      <>
+        {scale && <FieldColorbar scale={scale} />}
+        <section className={galleryStyles.gallery} aria-label={label}>
+          {panels.map(({ layer, grid, line }) => (
+            <article className={galleryStyles.panel} key={layer.key}>
+              <h4>{layer.label}</h4>
+              {layer.explained_variance_ratio !== null && (
+                <p className={styles.hint}>
+                  解释方差 {formatNumberValue(layer.explained_variance, 6)}
+                  （{formatNumberValue(layer.explained_variance_ratio * 100, 2)}%）
+                </p>
+              )}
+              {grid && scale ? (
+                <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units}
+                  significant={showSignificant ? layer.significant ?? undefined : undefined} showColorbar={false} />
+              ) : <EmptyState compact title="此图层没有有效格点" />}
+              {line && <EChartBox option={line} height={240} ariaLabel={`${layer.label} 时间系数`} />}
+            </article>
+          ))}
+        </section>
+      </>
+    )
+  }
+
+  return (
+    <>
+      {panels.some(({ grid, layer }) => grid && layer.significant) && (
+        <SignificanceToggle level={result.significance_level} checked={showSignificant} onChange={setShowSignificant} />
+      )}
+      {range ? (
+        <FieldAppearance range={range} settingsAbove>{renderGallery}</FieldAppearance>
+      ) : renderGallery(null)}
+    </>
+  )
+}
+
+function PatternComparison({ result }: { result: SpatialAnalysisResponse }) {
+  const panels = useMemo(() => result.layers.map((layer) => ({
+    layer,
+    grid: prepareField({ lat: result.lat, lon: result.lon, values: layer.values }),
+  })), [result])
+
+  return (
+    <>
+      <p>型态相关系数 {formatNumberValue(result.pattern_correlation, 6)} · {result.paired_cells} 个重合有效格点 · 非中心化</p>
+      <section className={galleryStyles.gallery} aria-label="型态对比">
+        {panels.map(({ layer, grid }) => (
+          <article className={galleryStyles.panel} key={layer.key}>
+            <h4>{layer.label}</h4>
+            {layer.units && <p className={styles.hint}>单位 {layer.units}</p>}
+            {grid ? (
+              <FieldAppearance range={grid}>
+                {(scale) => scale && (
+                  <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units} />
+                )}
+              </FieldAppearance>
+            ) : <EmptyState compact title="此图层没有有效格点" />}
+          </article>
+        ))}
+      </section>
+    </>
+  )
+}
+
+function SpatialLayerView({ result }: { result: SpatialAnalysisResponse }) {
   const [index, setIndex] = useState(0)
   const [showSignificant, setShowSignificant] = useState(true)
   const layer = result.layers[index]
   const grid = useMemo(() => prepareField({ lat: result.lat, lon: result.lon, values: layer.values }), [result, layer])
-  const line = useMemo(() => layer.coefficients && buildLineOption({
-    xValues: result.time, yValues: layer.coefficients, xName: '时间',
-    seriesName: layer.label.replace('EOF', 'PC'), units: result.coefficient_units,
-  }), [result, layer])
   const range = useMemo(() => grid && { min: grid.min, max: grid.max }, [grid])
-  const percent = layer.explained_variance_ratio == null
-    ? null : formatNumberValue(layer.explained_variance_ratio * 100, 2)
 
   return (
-    <div className={workspaceStyles.chartPanel}>
-      <ResultHeader title="分析结果" meta={[
-        result.variable, result.reference_variable && `参考 ${result.reference_variable}`,
-        result.time.length > 0 && `${result.time.length} 个时间步`,
-      ].filter(Boolean).join(' · ')} />
-      {result.method === 'pattern-correlation' && (
-        <p>型态相关系数 {formatNumberValue(result.pattern_correlation, 6)} · {result.paired_cells} 个重合有效格点 · 非中心化</p>
-      )}
+    <>
       <div className={styles.controls}>
         {result.layers.length > 1 && (
           <label className={styles.field}>
-            {result.method === 'eof' ? '空间模态' : '结果图层'}
+            结果图层
             <select value={index} onChange={(event) => setIndex(Number(event.target.value))}>
               {result.layers.map(({ key, label }, i) => <option key={key} value={i}>{label}</option>)}
             </select>
           </label>
         )}
-        {percent !== null && <span>解释方差 {formatNumberValue(layer.explained_variance, 6)}（{percent}%）</span>}
         {layer.significant && (
-          <label className={styles.check}>
-            <input type="checkbox" checked={showSignificant} onChange={(event) => setShowSignificant(event.target.checked)} />
-            显示显著格点（逐点 p ≤ {result.significance_level}）
-          </label>
+          <SignificanceToggle level={result.significance_level} checked={showSignificant} onChange={setShowSignificant} />
         )}
       </div>
       {grid ? (
@@ -59,7 +150,23 @@ export function SpatialAnalysisResult({ result }: { result: SpatialAnalysisRespo
           )}
         </FieldAppearance>
       ) : <EmptyState compact title={layer.key === 'change' ? '置信带内未检出候选突变时点' : '此图层没有有效格点'} />}
-      {line && <EChartBox option={line} height={320} ariaLabel={`${layer.label} 时间系数`} />}
+    </>
+  )
+}
+
+export function SpatialAnalysisResult({ result }: { result: SpatialAnalysisResponse }) {
+  const galleryLabel = GALLERY_LABELS[result.method]
+  const isPattern = result.method === 'pattern-correlation'
+  return (
+    <div className={isPattern || galleryLabel
+      ? `${workspaceStyles.chartPanel} ${galleryStyles.galleryContainer}` : workspaceStyles.chartPanel}>
+      <ResultHeader title="分析结果" meta={[
+        result.variable, result.reference_variable && `参考 ${result.reference_variable}`,
+        result.time.length > 0 && `${result.time.length} 个时间步`,
+      ].filter(Boolean).join(' · ')} />
+      {isPattern ? <PatternComparison result={result} />
+        : galleryLabel ? <SpatialLayerGallery result={result} label={galleryLabel} />
+          : <SpatialLayerView result={result} />}
     </div>
   )
 }
