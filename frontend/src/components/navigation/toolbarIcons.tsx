@@ -3,7 +3,6 @@ import {
   ApartmentOutlined,
   DatabaseOutlined,
   ExperimentOutlined,
-  ExportOutlined,
   FolderOutlined,
   GlobalOutlined,
   LineChartOutlined,
@@ -22,6 +21,5 @@ export const TOOLBAR_GROUP_ICONS: Record<
   spatial: GlobalOutlined,
   advanced: ExperimentOutlined,
   compare: ApartmentOutlined,
-  export: ExportOutlined,
   agent: RobotOutlined,
 }

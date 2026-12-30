@@ -69,7 +69,7 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled }: {
           options={variableOptions}
           disabled={
             !metadata ||
-            metadata.variables.length === 0 ||
+            metadata.variables.length <= 1 ||
             disabled
           }
           onChange={(value) => selectVariable(value)}

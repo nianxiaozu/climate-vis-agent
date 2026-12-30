@@ -3,3 +3,20 @@
   min-height: 220px;
   background: var(--color-background);
 }
+
+.exportableChart {
+  display: flow-root;
+  min-width: 0;
+}
+
+.exportBar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.exportError {
+  margin: 4px 0;
+  text-align: end;
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

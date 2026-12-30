@@ -5,6 +5,7 @@ import type {
   RangeBound, RoleKey, SelectionRequest, SpatialFieldMethod, SpatialFieldRequest, VariableDataRequest, VariableDataResponse,
 } from '../../api/types'
 import { EChartBox } from '../../components/charts/EChartBox'
+import type { ChartData } from '../../components/charts/chartData'
 import { EmptyState } from '../../components/common/EmptyState'
 import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from './chartOptions'
 import { useDatasetSession } from './DatasetSessionContext'
@@ -12,6 +13,7 @@ import { planVariableResult, type ResultView } from './dimensionMapping'
 import type { ColorRange, ColorScale } from './map/colorScale'
 import { ContourMap } from './map/ContourMap'
 import { prepareField, type SpatialField } from './map/field'
+import { fieldExport } from './map/fieldExport'
 import { DenseMatrixPlot } from './map/DenseMatrixPlot'
 import { FieldAppearance, FieldColorbar } from './map/FieldAppearance'
 import { FIELD_LABELS, SpatialFieldControls } from './map/SpatialFieldControls'
@@ -60,22 +62,27 @@ interface SpatialPlot {
   render: (scale: ColorScale) => ReactNode
 }
 
-function prepareMap(field: SpatialField, label: string): SpatialPlot | null {
+function prepareMap(field: SpatialField, label: string, exportData: ChartData): SpatialPlot | null {
   const grid = prepareField(field)
   if (!grid) return null
   return {
     range: { min: grid.min, max: grid.max },
-    render: (scale) => <ContourMap grid={grid} scale={scale} label={label} units={field.units} />,
+    render: (scale) => <ContourMap grid={grid} scale={scale} label={label} units={field.units} exportData={exportData} />,
   }
 }
 
 function prepareSpatialPlot(
   result: LoadedResult,
   mapping: Record<RoleKey, string | null>,
+  variable: string,
 ): SpatialPlot | null {
   if (result.kind === 'spatial-field') {
     const label = result.method === 'climatology' ? '气候态空间场' : FIELD_LABELS[result.method]
-    return prepareMap(result.data, `${label}等值图`)
+    const { baseline_time_range: baseline } = result.data
+    return prepareMap(result.data, `${label}等值图`, fieldExport(result.data, variable, `${variable}-${label}`, {
+      method: result.method, time_count: result.data.time_count,
+      ...(baseline && { baseline_start: baseline[0], baseline_end: baseline[1] }),
+    }))
   }
   if (result.kind !== 'variable') return null
 
@@ -88,7 +95,8 @@ function prepareSpatialPlot(
     const latValues = getVariableCoordinate(data, lat)
     const lonValues = getVariableCoordinate(data, lon)
     const values = first === lat ? matrix : transposeMatrix(matrix, latValues.length, lonValues.length)
-    return prepareMap({ lat: latValues, lon: lonValues, values, units: data.units }, '二维空间场等值图')
+    const field = { lat: latValues, lon: lonValues, values, units: data.units }
+    return prepareMap(field, '二维空间场等值图', fieldExport(field, data.variable, `${data.variable}-空间场`))
   }
 
   const range = matrixRange(matrix)
@@ -103,6 +111,11 @@ function prepareSpatialPlot(
   const dense = Math.max(xValues.length, yValues.length) > 512 || xValues.length * yValues.length > 65_536
   const { units } = data
   const title = data.long_name || data.variable
+  const exportData: ChartData = {
+    filename: `${data.variable}-二维场`,
+    axes: [{ name: yName, values: yValues }, { name: xName, values: xValues }],
+    fields: [{ name: data.variable, values, units }],
+  }
 
   return {
     range,
@@ -113,16 +126,16 @@ function prepareSpatialPlot(
         values={values}
         units={units}
         scale={scale}
+        exportData={exportData}
       />
     ) : (
-      <div>
-        <EChartBox
-          option={buildMatrixFieldOption({ xValues, yValues, values, xName, yName, title, units, scale })}
-          height={370}
-          ariaLabel="二维空间场 ECharts 图"
-        />
-        <FieldColorbar scale={scale} />
-      </div>
+      <EChartBox
+        option={buildMatrixFieldOption({ xValues, yValues, values, xName, yName, title, units, scale })}
+        height={370}
+        ariaLabel="二维空间场 ECharts 图"
+        exportData={exportData}
+        footer={<FieldColorbar scale={scale} />}
+      />
     ),
   }
 }
@@ -176,6 +189,8 @@ function ResultPlot({
             })}
             height={380}
             ariaLabel="区域平均序列 ECharts 图"
+            exportData={{ filename: `${variable}-区域平均`, axes: [{ name: 'time', values: data.time }],
+              fields: [{ name: variable, values: data.values, units: data.units }] }}
           />
         </>
       )
@@ -186,20 +201,24 @@ function ResultPlot({
       const summary = reduceDims.length
         ? `对 ${reduceDims.join('、')} 求平均 · 形状 ${shape}`
         : `形状 ${shape}`
+      const xValues = getVariableCoordinate(data, data.dims[0])
+      const yValues = asNumericVector(data.values)
       return (
         <>
           <ResultHeader title={title} meta={[plotLabel, summary + unit].filter(Boolean).join(' · ')} />
           {spatialPlot ?? (
             <EChartBox
               option={buildLineOption({
-                xValues: getVariableCoordinate(data, data.dims[0]),
-                yValues: asNumericVector(data.values),
+                xValues,
+                yValues,
                 xName: dimensionLabel(mapping, data.dims[0]),
                 seriesName: data.variable,
                 units: data.units,
               })}
               height={380}
               ariaLabel="变量序列 ECharts 图"
+              exportData={{ filename: `${variable}-序列`, axes: [{ name: data.dims[0], values: xValues }],
+                fields: [{ name: data.variable, values: yValues, units: data.units }] }}
             />
           )}
         </>
@@ -219,7 +238,7 @@ export function VariablePreviewPlot({ data, mapping, reduceDims, plotLabel }: {
     () => ({ kind: 'variable' as const, data, reduceDims: reduceDims ?? [] }),
     [data, reduceDims],
   )
-  const spatial = useMemo(() => prepareSpatialPlot(result, mapping), [result, mapping])
+  const spatial = useMemo(() => prepareSpatialPlot(result, mapping, data.variable), [result, mapping, data.variable])
   if (data.dims.length === 1) {
     return <ResultPlot result={result} mapping={mapping} variable={data.variable} plotLabel={plotLabel} />
   }
@@ -264,8 +283,8 @@ function WorkspaceVariableResult({ view, datasetId, analysis }: {
   }, [selection, plan, method, baseline])
   const query = useAbortableQuery(datasetId, request, loadResult)
   const spatialPlot = useMemo(
-    () => view === 'map' && query.data ? prepareSpatialPlot(query.data, roleMapping) : null,
-    [view, query.data, roleMapping],
+    () => view === 'map' && query.data && selectedVariable ? prepareSpatialPlot(query.data, roleMapping, selectedVariable.name) : null,
+    [view, query.data, roleMapping, selectedVariable],
   )
 
   if (mappingLoading) return <RequestLoading label="正在读取维度映射…" />

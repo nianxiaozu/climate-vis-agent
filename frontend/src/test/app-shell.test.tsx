@@ -57,7 +57,6 @@ const GROUP_NAMES = [
   '空间分析',
   '高级分析',
   '对比分析',
-  '导出',
   'Agent',
 ]
 
@@ -167,6 +166,7 @@ describe('Application shell', () => {
         within(toolbar).getByRole('button', { name: `${groupName}功能菜单` }),
       ).toBeInTheDocument()
     }
+    expect(within(toolbar).queryByRole('button', { name: '导出功能菜单' })).not.toBeInTheDocument()
 
     for (const section of ['数据集', '变量选择', '时间范围', '空间范围']) {
       expect(
@@ -355,7 +355,7 @@ describe('Application shell', () => {
 
     await user.click(sampleButton)
 
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
       DATASET_ID,
       expect.any(AbortSignal),
@@ -476,7 +476,7 @@ describe('Application shell', () => {
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
     )
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '更换文件' }))
 
@@ -555,7 +555,7 @@ describe('Application shell', () => {
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
     )
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
     const menu = await screen.findByRole('menu')
@@ -608,7 +608,7 @@ describe('Application shell', () => {
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
     )
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
     const menu = await screen.findByRole('menu')
     await user.click(
@@ -620,7 +620,7 @@ describe('Application shell', () => {
     )
 
     expect(await screen.findByText('删除数据集失败。')).toBeInTheDocument()
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: /sample_climate\.nc/ }),
     ).toHaveAttribute('aria-pressed', 'true')
@@ -657,7 +657,7 @@ describe('Application shell', () => {
 
     chooseFile(container, file)
 
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     expect(screen.getByText('float32')).toBeInTheDocument()
     expect(await screen.findByText('结构已读取')).toBeInTheDocument()
     expect(mocks.getDatasetList).toHaveBeenCalledTimes(2)
@@ -700,10 +700,10 @@ describe('Application shell', () => {
     await screen.findByText('正在读取数据集结构')
     const signal = mocks.getDatasetMetadata.mock.calls[0][1] as AbortSignal
     chooseFile(container, netcdfFile())
-    await screen.findByText('temperature')
+    await screen.findByText('temperature', { selector: 'strong' })
     expect(signal.aborted).toBe(true)
     await act(async () => finishFirst({ ...METADATA, filename: 'old.nc', variables: [] }))
-    expect(screen.getByText('temperature')).toBeInTheDocument()
+    expect(screen.getByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     expect(screen.queryByText('old.nc')).not.toBeInTheDocument()
   })
 
@@ -736,7 +736,7 @@ describe('Application shell', () => {
       .setup()
       .click(screen.getByRole('button', { name: '重试读取结构' }))
 
-    expect(await screen.findByText('temperature')).toBeInTheDocument()
+    expect(await screen.findByText('temperature', { selector: 'strong' })).toBeInTheDocument()
     expect(mocks.getDatasetMetadata).toHaveBeenCalledTimes(2)
     expect(
       screen.queryByText('上传文件不是可读取的 NetCDF 文件。'),
@@ -816,8 +816,7 @@ describe('Application shell', () => {
     expect(router.state.location.pathname).toBe('/chat')
 
     const first = (await sidebar.findByText(METADATA.filename)).closest('details')!
-    await user.click(await within(first).findByRole('combobox', { name: '变量选择' }))
-    await user.click(await screen.findByText('temperature', { selector: '.ant-select-item-option-content' }))
+    expect(within(first).getByRole('combobox', { name: '变量选择' })).toBeDisabled()
     const firstTime = within(first).getByLabelText('时间范围起始')
     await waitFor(() => expect(firstTime).toBeEnabled())
     await user.type(firstTime, '1900')
@@ -829,8 +828,7 @@ describe('Application shell', () => {
     const nextCatalog = await screen.findByRole('dialog', { name: '添加数据集到 Agent' })
     await user.click(await within(nextCatalog).findByRole('button', { name: /precipitation\.nc/ }))
     const second = (await sidebar.findByText(other.filename)).closest('details')!
-    await user.click(await within(second).findByRole('combobox', { name: '变量选择' }))
-    await user.click(await screen.findByText('precipitation', { selector: '.ant-select-item-option-content' }))
+    await waitFor(() => expect(within(second).getByLabelText('时间范围起始')).toBeEnabled())
     expect(within(second).getByLabelText('时间范围起始')).toHaveValue('')
     expect(within(second).getByText('当前')).toBeVisible()
 
@@ -903,10 +901,8 @@ describe('Application shell', () => {
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
     await screen.findByText('float32')
-    const variable = screen.getByRole('combobox', { name: '变量选择' })
-    await user.click(variable)
-    const options = await screen.findAllByText('temperature', { selector: '.ant-select-item-option-content' })
-    await user.click(options[options.length - 1])
+    expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByLabelText('时间范围起始')).toBeEnabled())
     await user.type(screen.getByLabelText('时间范围起始'), '2000')
     await user.type(screen.getByLabelText('时间范围结束'), '2100')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
@@ -1166,6 +1162,13 @@ describe('Application shell', () => {
     expect(modes.getByRole('img', { name: 'EOF 1等值图' })).toBeVisible()
     expect(modes.getByRole('img', { name: 'EOF 1 时间系数' })).toBeVisible()
     expect(modes.getByText('解释方差 3（75%）')).toBeVisible()
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const blobs = vi.spyOn(URL, 'createObjectURL')
+    await user.click(modes.getByRole('button', { name: '导出 EOF 1等值图' }))
+    await user.click(await screen.findByRole('menuitem', { name: '导出为 NetCDF' }))
+    expect(download.mock.contexts[0].download).toBe('signal-EOF 1.nc')
+    const [netcdf] = blobs.mock.lastCall!
+    expect(Array.from(new Uint8Array(await netcdf.slice(0, 4).arrayBuffer()))).toEqual([67, 68, 70, 1])
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     const spectrum = within(calls).getByText('计算功率谱')
     await user.click(spectrum)
@@ -1270,11 +1273,7 @@ describe('Application shell', () => {
     })
     renderAt()
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
-    const variable = await screen.findByRole('combobox', { name: '变量选择' })
-    await waitFor(() => expect(variable).toBeEnabled())
-    await user.click(variable)
-    await user.click(await screen.findByText('temperature', { selector: '.ant-select-item-option-content' }))
-    const mapping = screen.getByRole('heading', { name: '维度角色映射' }).closest('section')!
+    const mapping = (await screen.findByRole('heading', { name: '维度角色映射' })).closest('section')!
     const time = within(mapping).getByRole('combobox', { name: 'time 角色维度' })
     await waitFor(() => expect(time.closest('.ant-select')).toHaveTextContent('lat'))
     await user.click(time)

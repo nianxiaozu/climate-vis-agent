@@ -23,6 +23,7 @@ import type {
   DatasetMetadata,
   PreprocessRequest,
 } from '../../api/types'
+import { triggerBrowserDownload } from '../../components/common/triggerBrowserDownload'
 
 const ALLOWED_SUFFIXES = ['.nc', '.nc4', '.cdf']
 
@@ -71,18 +72,6 @@ function toDatasetError(error: unknown): DatasetError {
     code: 'UNEXPECTED_ERROR',
     message: '操作失败，请稍后重试。',
   }
-}
-
-function triggerBrowserDownload(blob: Blob, filename: string): void {
-  const objectUrl = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = objectUrl
-  link.download = filename
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
 /** 同一类操作只保留最后一个请求，取消和判断过期共用 AbortSignal。 */

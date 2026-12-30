@@ -8,7 +8,7 @@ import {
 } from './registry'
 
 describe('Feature Registry', () => {
-  it('keeps the eight approved toolbar groups in product order', () => {
+  it('keeps the toolbar groups in product order', () => {
     expect(TOOLBAR_GROUPS.map((group) => group.label)).toEqual([
       '文件',
       '数据',
@@ -16,7 +16,6 @@ describe('Feature Registry', () => {
       '空间分析',
       '高级分析',
       '对比分析',
-      '导出',
       'Agent',
     ])
     expect(TOOLBAR_GROUPS.every((group) => group.featureIds.length > 0)).toBe(
@@ -84,15 +83,6 @@ describe('Feature Registry', () => {
   })
 
   it('returns features for each group in registry order', () => {
-    const exportFeatures = getGroupFeatures('export')
-    expect(exportFeatures.map((feature) => feature.label)).toEqual([
-      '导出 CSV',
-      '导出 NetCDF 子集',
-      '导出图表',
-      '导出结果包',
-    ])
-    expect(
-      exportFeatures.every((feature) => feature.status === 'planned'),
-    ).toBe(true)
+    expect(getGroupFeatures('file').map((feature) => feature.id)).toEqual(['file.upload', 'file.download', 'file.delete'])
   })
 })

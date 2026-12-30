@@ -116,6 +116,10 @@ async function chooseVariable(
   name: string,
 ) {
   const select = screen.getByRole('combobox', { name: '变量选择' })
+  if (select.hasAttribute('disabled')) {
+    expect(within(select.closest('.ant-select') as HTMLElement).getByText(name)).toBeVisible()
+    return
+  }
   await user.click(select)
   const options = await screen.findAllByText(name, {
     selector: '.ant-select-item-option-content',
@@ -141,7 +145,7 @@ async function openDataset(
   await user.click(
     await screen.findByRole('button', { name: /climate3d\.nc/ }),
   )
-  await screen.findByText(variableName)
+  await screen.findAllByText(variableName)
   await chooseVariable(user, variableName)
 }
 
@@ -210,7 +214,15 @@ describe('spatial analysis workspace', () => {
       const mode = `EOF ${index + 1}`
       expect(within(panel).getByRole('img', { name: `${mode}等值图` })).toBeVisible()
       expect(within(panel).getByRole('img', { name: `${mode} 时间系数` })).toBeVisible()
+      expect(within(panel).getByRole('button', { name: `导出 ${mode} 时间系数` })).toBeVisible()
     }
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+    const blobs = vi.spyOn(URL, 'createObjectURL')
+    await user.click(within(panels[1]).getByRole('button', { name: '导出 EOF 2等值图' }))
+    await user.click(await screen.findByRole('menuitem', { name: '导出为 CSV' }))
+    expect(download.mock.contexts[0].download).toBe('temperature-EOF 2.csv')
+    const [csv] = blobs.mock.lastCall!
+    expect(await csv.text()).toBe('lat,lon,eof-2\r\n10,100,-5\r\n10,110,-2\r\n20,100,0\r\n20,110,3\r\n')
     expect(within(panels[1]).getByText('解释方差 1（20%）')).toBeVisible()
     const colorbar = screen.getByLabelText('色标', { exact: true })
     expect(within(colorbar).getByText('-5', { exact: true })).toBeVisible()
@@ -229,7 +241,9 @@ describe('spatial analysis workspace', () => {
     const user = userEvent.setup()
     const predictor = { dataset_id: 'b'.repeat(32), filename: 'predictor.nc' }
     mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, predictor])
-    mocks.getDatasetMetadata.mockImplementation(async (id: string) => id === DATASET_ID ? BASE_METADATA : {
+    mocks.getDatasetMetadata.mockImplementation(async (id: string) => id === DATASET_ID ? {
+      ...BASE_METADATA, variables: [...BASE_METADATA.variables, { ...BASE_METADATA.variables[0], name: 'alternative' }],
+    } : {
       ...BASE_METADATA, filename: predictor.filename, dimensions: { age: time.length },
       variables: [{ name: 'index', dimensions: ['age'], shape: [time.length], dtype: 'float64', attributes: {} }],
     })
@@ -246,7 +260,7 @@ describe('spatial analysis workspace', () => {
     await user.selectOptions(screen.getByLabelText('方法'), 'lag-correlation')
     await user.selectOptions(screen.getByLabelText('参考数据集'), predictor.dataset_id)
     await screen.findByRole('option', { name: 'index' })
-    await user.selectOptions(screen.getByLabelText('参考时间序列'), 'index')
+    expect(screen.getByLabelText('参考时间序列')).toHaveValue('index')
     expect(screen.getByRole('button', { name: /运行分析/ })).toBeDisabled()
     await chooseVariable(user, 'temperature')
     await user.click(screen.getByRole('button', { name: /运行分析/ }))

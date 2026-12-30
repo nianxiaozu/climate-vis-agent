@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 
+import { ChartExport } from '../../../components/charts/ChartExport'
+import type { ChartData } from '../../../components/charts/chartData'
 import { formatNumberValue } from '../chartOptions'
 import coastline from './coastline.json'
 import type { ColorScale } from './colorScale'
@@ -83,20 +85,20 @@ function MapPlot({ grid, scale, units, significant, formatValue, showColorbar = 
   const origin = 360 * Math.floor((x.min + 180) / 360)
   return (
     <div className={showColorbar ? styles.figure : `${styles.figure} ${styles.sharedScaleFigure}`}>
-      <div className={styles.frame} ref={ref}
+      <div className={styles.frame} ref={ref} data-chart-outline
         style={{ aspectRatio: String(ratio), maxWidth: `calc(var(--contour-map-max-height, 660px) * ${ratio})` }}>
         <FieldCanvas grid={grid} scale={scale} significant={significant} />
-        <svg aria-hidden="true" viewBox={`${x.min} ${-y.max} ${x.span} ${y.span}`}>
+        <svg aria-hidden="true" data-chart-layer viewBox={`${x.min} ${-y.max} ${x.span} ${y.span}`}>
           {[origin, origin + 360].map((shift) => (
             <path key={shift} transform={`translate(${shift} 0)`} d={coastline.path}
               fill="none" stroke="#151820" strokeWidth="0.9" vectorEffect="non-scaling-stroke" />
           ))}
         </svg>
         {ticks(x, width, 76).map(({ value, percent }) => (
-          <span key={value} className={styles.lon} style={{ left: `${percent}%` }}>{value}°</span>
+          <span key={value} data-chart-text className={styles.lon} style={{ left: `${percent}%` }}>{value}°</span>
         ))}
         {ticks(y, width / ratio, 44).map(({ value, percent }) => (
-          <span key={value} className={styles.lat} style={{ bottom: `${percent}%` }}>
+          <span key={value} data-chart-text className={styles.lat} style={{ bottom: `${percent}%` }}>
             {Math.abs(value)}°{value > 0 ? 'N' : value < 0 ? 'S' : ''}
           </span>
         ))}
@@ -119,10 +121,14 @@ function MapPlot({ grid, scale, units, significant, formatValue, showColorbar = 
   )
 }
 
-export function ContourMap({ label, ...options }: MapOptions & { label: string }) {
+export function ContourMap({ label, exportData, getSharedColorbar, ...options }: MapOptions & {
+  label: string
+  exportData: ChartData
+  getSharedColorbar?: () => HTMLElement | null
+}) {
   return (
-    <div role="img" aria-label={label}>
-      <MapPlot {...options} />
-    </div>
+    <ChartExport label={label} data={exportData} getSharedColorbar={getSharedColorbar}>
+      <div role="img" aria-label={label}><MapPlot {...options} /></div>
+    </ChartExport>
   )
 }

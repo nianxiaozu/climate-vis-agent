@@ -125,14 +125,20 @@ function insideCone(result: WaveletResponse, column: number, row: number) {
   return result.period[row] <= result.coi[column]
 }
 
-export function buildWaveletOption(result: WaveletResponse, significantOnly: boolean): EChartsOption | null {
-  const range = matrixRange(result.power)
-  if (!range || !result.period.length || !result.time.length) return null
-  const { period, time, significance, coi } = result
-  const mask = significance.map((row, y) => row.map((ratio, x) => ratio > 1 && (!significantOnly || insideCone(result, x, y))))
+export function waveletPlotData(result: WaveletResponse, significantOnly: boolean) {
+  const mask = result.significance.map((row, y) => row.map((ratio, x) => ratio > 1 && (!significantOnly || insideCone(result, x, y))))
   const values = significantOnly
     ? result.power.map((row, y) => row.map((power, x) => mask[y][x] ? power : null))
     : result.power
+  return { mask, values }
+}
+
+export function buildWaveletOption(
+  result: WaveletResponse, significantOnly: boolean, { mask, values } = waveletPlotData(result, significantOnly),
+): EChartsOption | null {
+  const range = matrixRange(result.power)
+  const { period, time, coi, significance } = result
+  if (!range || !period.length || !time.length) return null
   if (significantOnly && !values.some((row) => row.some((value) => value !== null))) return null
   const outline = waveletOutline(mask, time.length)
   const scale = createColorScale(range, 'Viridis', 16)

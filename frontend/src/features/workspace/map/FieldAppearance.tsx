@@ -1,5 +1,5 @@
 import { Input } from 'antd'
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useMemo, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 
 import { AppButton } from '../../../components/common/AppButton'
 import { parseBoundText } from '../analysisSelection'
@@ -111,18 +111,18 @@ export function FieldAppearance({
   )
 }
 
-export function FieldColorbar({ scale, width }: { scale: ColorScale; width?: number }) {
+export function FieldColorbar({ scale, width, ref }: { scale: ColorScale; width?: number; ref?: Ref<HTMLDivElement> }) {
   const { min, max, colors } = scale
   const plotWidth = width ?? 0
   const divisions = plotWidth < 230 ? 1 : plotWidth < 470 ? 2 : 4
   const stops = min === max ? [0.5] : Array.from({ length: divisions + 1 }, (_, i) => i / divisions)
   return (
-    <div className={width === undefined ? `${styles.scale} ${styles.chartScale}` : styles.scale} aria-label="色标">
-      <div className={styles.bands}>
-        {colors.map((color, index) => <span key={index} style={{ backgroundColor: color }} />)}
+    <div ref={ref} className={width === undefined ? `${styles.scale} ${styles.chartScale}` : styles.scale} aria-label="色标">
+      <div className={styles.bands} data-chart-outline>
+        {colors.map((color, index) => <span key={index} data-chart-fill style={{ backgroundColor: color }} />)}
       </div>
       {stops.map((t) => (
-        <span className={styles.level} key={t} style={{ left: `${t * 100}%` }}>
+        <span className={styles.level} data-chart-text key={t} style={{ left: `${t * 100}%` }}>
           {formatNumberValue(min * (1 - t) + max * t)}
         </span>
       ))}

@@ -174,21 +174,10 @@ export function useDatasetAnalysis(
     })
   }, [mappingQuery.data, mappingKey, inference])
 
-  useEffect(() => {
-    const switched = selectionDatasetId !== datasetId
-    const removed = metadata && selectedVariableName && !selectedVariable
-    if (switched || removed) {
-      setSelectionDatasetId(datasetId)
-      setSelectedVariableName(null)
-      setFields(initialFields(null))
-      setSaveError(null)
-    }
-  }, [datasetId, selectionDatasetId, metadata, selectedVariableName, selectedVariable])
-
   const selectVariable = useCallback(
     (name: string | null) => {
       const variable = name ? metadata?.variables.find((candidate) => candidate.name === name) ?? null : null
-      if (variable?.name === selectedVariableName && datasetId === selectionDatasetId) return
+      if ((variable?.name ?? null) === selectedVariableName && datasetId === selectionDatasetId) return
       setSelectedVariableName(variable?.name ?? null)
       setSelectionDatasetId(datasetId)
       setFields(variable
@@ -198,6 +187,14 @@ export function useDatasetAnalysis(
     },
     [datasetId, metadata, selectedVariableName, selectionDatasetId],
   )
+  useEffect(() => {
+    const onlyVariable = metadata?.variables.length === 1 ? metadata.variables[0] : null
+    if (onlyVariable) {
+      selectVariable(onlyVariable.name)
+    } else if (selectionDatasetId !== datasetId || (metadata && selectedVariableName && !selectedVariable)) {
+      selectVariable(null)
+    }
+  }, [datasetId, selectionDatasetId, metadata, selectedVariableName, selectedVariable, selectVariable])
 
   const setRoleDimension = useCallback((role: RoleKey, dimension: string | null) => {
     setFields((previous) => ({ ...previous, roleMapping: { ...previous.roleMapping, [role]: dimension } }))

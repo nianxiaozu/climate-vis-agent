@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { BarChart, CustomChart, LineChart, HeatmapChart } from 'echarts/charts'
 import {
   GridComponent,
@@ -11,6 +11,8 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { EChartsType } from 'echarts/core'
 import type { EChartsOption } from 'echarts'
 
+import { ChartExport } from './ChartExport'
+import type { ChartData } from './chartData'
 import styles from './charts.module.css'
 
 echarts.use([
@@ -29,12 +31,16 @@ interface EChartBoxProps {
   option: EChartsOption | null
   height?: number
   ariaLabel?: string
+  exportData?: ChartData
+  footer?: ReactNode
 }
 
 export function EChartBox({
   option,
   height = 320,
   ariaLabel = 'ECharts 图表',
+  exportData,
+  footer,
 }: EChartBoxProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<EChartsType | null>(null)
@@ -75,12 +81,9 @@ export function EChartBox({
   }, [option])
 
   return (
-    <div
-      ref={containerRef}
-      className={styles.chartBox}
-      style={{ height }}
-      role="img"
-      aria-label={ariaLabel}
-    />
+    <ChartExport label={ariaLabel} data={option ? exportData : undefined}>
+      <div ref={containerRef} className={styles.chartBox} style={{ height }} role="img" aria-label={ariaLabel} />
+      {footer}
+    </ChartExport>
   )
 }

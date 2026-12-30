@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 
 import type { PeriodResponse, PowerSpectrumResponse, SummaryResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
+import type { ChartData } from '../../../components/charts/chartData'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { formatNumberValue } from '../chartOptions'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
-import { buildHistogramOption, buildSpectrumOption, buildWaveletOption, timeUnit, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
-import { globalWaveletSpectrum, spectrumAtPosition, type SpectrumPeak } from './spectrumData'
+import { buildHistogramOption, buildSpectrumOption, buildWaveletOption, timeUnit, waveletPlotData, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
+import { globalWaveletSpectrum, spectrumAtPosition, type SpectrumData, type SpectrumPeak } from './spectrumData'
 import styles from './timeseries.module.css'
 
 function AnalysisResultHeader({ title, result }: { title: string; result: TimeSeriesAnalysisResponse }) {
@@ -39,7 +40,15 @@ export function SummaryResult({ result }: { result: SummaryResponse }) {
   return (
     <div className={workspaceStyles.chartPanel}>
       <AnalysisResultHeader title="描述统计结果" result={result} />
-      <EChartBox option={option} height={280} ariaLabel="样本分布直方图" />
+      <EChartBox option={option} height={280} ariaLabel="样本分布直方图" exportData={{
+        filename: `${result.variable}-直方图`,
+        axes: [{ name: 'bin', values: result.histogram.counts.map((_, index) => index + 1) }],
+        fields: [
+          { name: 'lower_bound', values: result.histogram.edges.slice(0, -1), units: result.unit },
+          { name: 'upper_bound', values: result.histogram.edges.slice(1), units: result.unit },
+          { name: 'count', values: result.histogram.counts },
+        ],
+      }} />
       <div className={styles.periodTables}>
         <div className={styles.peakTableWrap}>
           <table className={styles.peakTable}>
@@ -66,6 +75,18 @@ export function SummaryResult({ result }: { result: SummaryResponse }) {
       </div>
     </div>
   )
+}
+
+function spectrumExport(data: SpectrumData, result: TimeSeriesAnalysisResponse, label: string): ChartData {
+  return {
+    filename: `${result.variable}-${label}`,
+    axes: [{ name: 'period', values: data.periods, units: result.time_unit }],
+    fields: [
+      { name: 'power', values: data.power },
+      ...data.thresholds.map(({ level, values }) => ({ name: `significance_${level}`, values })),
+    ],
+    attributes: { source_variable: result.variable, period_min: data.range[0], period_max: data.range[1] },
+  }
 }
 
 function PeriodScaleSelector({ scale, onChange }: { scale: PeriodScale; onChange: (value: PeriodScale) => void }) {
@@ -144,7 +165,7 @@ export function PowerSpectrumResult({ result, periodRange }: { result: PowerSpec
               </span>
             ))}
           </div>
-          <EChartBox option={option} height={370} ariaLabel="功率谱图" />
+          <EChartBox option={option} height={370} ariaLabel="功率谱图" exportData={spectrumExport(data, result, '功率谱')} />
           <PeriodScaleSelector scale={scale} onChange={setScale} />
           <SpectrumPeaksTable peaks={data.peaks} unit={result.time_unit} powerLabel="功率谱密度"
             levelLabel="最高显著性水平" minimumLevel="90" />
@@ -161,7 +182,8 @@ function globalThresholdLabel(level: string) {
 export function WaveletResult({ result, periodRange }: { result: WaveletResponse; periodRange: [number, number] | null }) {
   const [significantOnly, setSignificantOnly] = useState(false)
   const [scale, setScale] = useState<PeriodScale>('value')
-  const option = useMemo(() => buildWaveletOption(result, significantOnly), [result, significantOnly])
+  const wavelet = useMemo(() => waveletPlotData(result, significantOnly), [result, significantOnly])
+  const option = useMemo(() => buildWaveletOption(result, significantOnly, wavelet), [result, significantOnly, wavelet])
   const data = useMemo(() => globalWaveletSpectrum(result, periodRange), [result, periodRange])
   const globalOption = useMemo(() => data && buildSpectrumOption(data, result.time_unit, scale, '全局小波功率', globalThresholdLabel),
     [data, result.time_unit, scale])
@@ -188,7 +210,17 @@ export function WaveletResult({ result, periodRange }: { result: WaveletResponse
           </>
         )}
       </div>
-      {option ? <EChartBox option={option} height={420} ariaLabel="小波功率热力图与影响锥" /> : (
+      {option ? <EChartBox option={option} height={420} ariaLabel="小波功率热力图与影响锥" exportData={{
+        filename: `${result.variable}-小波功率`,
+        axes: [{ name: 'period', values: result.period, units: result.time_unit }, { name: 'time', values: result.time }],
+        fields: [
+          { name: 'power', values: wavelet.values },
+          { name: 'significance_ratio', values: result.significance },
+          { name: 'significant', values: wavelet.mask },
+          { name: 'coi', values: result.coi, units: result.time_unit, axes: [1] },
+        ],
+        attributes: { mother: result.mother, significance_level: result.significance_level },
+      }} /> : (
         <EmptyState compact title={significantOnly ? '影响锥内没有达到阈值的功率' : '没有可绘制的小波功率'} />
       )}
       {data && globalOption && (
@@ -202,7 +234,7 @@ export function WaveletResult({ result, periodRange }: { result: WaveletResponse
               </span>
             ) : <span className={styles.hint}>当前响应未提供全局显著性阈值。</span>}
           </div>
-          <EChartBox option={globalOption} height={280} ariaLabel="全局小波谱图" />
+          <EChartBox option={globalOption} height={280} ariaLabel="全局小波谱图" exportData={spectrumExport(data, result, '全局小波谱')} />
           <PeriodScaleSelector scale={scale} onChange={setScale} />
           {threshold && <SpectrumPeaksTable peaks={data.peaks} unit={result.time_unit} powerLabel="全局小波功率"
             levelLabel="置信水平" minimumLevel={threshold.level} />}

@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 
 import type { CoordinateValue } from '../../../api/types'
+import { ChartExport } from '../../../components/charts/ChartExport'
+import type { ChartData } from '../../../components/charts/chartData'
 import { formatNumberValue } from '../chartOptions'
 import type { ColorScale } from './colorScale'
 import { FieldColorbar } from './FieldAppearance'
@@ -27,13 +29,14 @@ function ticks(axis: Axis, pixels: number, spacing: number) {
 }
 
 export function DenseMatrixPlot({
-  x, y, values, units, scale,
+  x, y, values, units, scale, exportData,
 }: {
   x: Axis
   y: Axis
   values: (number | null)[][]
   units: string | null
   scale: ColorScale
+  exportData: ChartData
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rasterRef = useRef<ReturnType<typeof rasterizeMatrix> | null>(null)
@@ -80,18 +83,19 @@ export function DenseMatrixPlot({
   const row = cursor ? Math.floor(cursor.sample / x.coordinates.length) : 0
 
   return (
-    <div className={styles.figure} role="img" aria-label="二维空间场热图">
-      <div className={`${styles.frame} ${styles.matrixFrame}`}>
+    <ChartExport label="二维空间场热图" data={exportData}>
+      <div className={styles.figure} role="img" aria-label="二维空间场热图">
+      <div className={`${styles.frame} ${styles.matrixFrame}`} data-chart-outline>
         <canvas ref={canvasRef} aria-hidden="true" onPointerMove={track} onPointerLeave={() => setCursor(null)} />
-        <span className={styles.matrixAxisY}>{y.name}</span>
-        <span className={styles.matrixAxisX}>{x.name}</span>
+        <span className={styles.matrixAxisY} data-chart-text>{y.name}</span>
+        <span className={styles.matrixAxisX} data-chart-text>{x.name}</span>
         {size.width > 0 && ticks(x, size.width, 85).map(({ index, percent }) => (
-          <span key={index} className={styles.lon} style={{ left: `${percent}%` }}>
+          <span key={index} data-chart-text className={styles.lon} style={{ left: `${percent}%` }}>
             {coordinateLabel(x.coordinates[index], 2)}
           </span>
         ))}
         {size.height > 0 && ticks(y, size.height, 44).map(({ index, percent }) => (
-          <span key={index} className={styles.lat} style={{ bottom: `${percent}%` }}>
+          <span key={index} data-chart-text className={styles.lat} style={{ bottom: `${percent}%` }}>
             {coordinateLabel(y.coordinates[index], 2)}
           </span>
         ))}
@@ -108,6 +112,7 @@ export function DenseMatrixPlot({
         )}
       </div>
       <FieldColorbar scale={scale} width={size.width} />
-    </div>
+      </div>
+    </ChartExport>
   )
 }

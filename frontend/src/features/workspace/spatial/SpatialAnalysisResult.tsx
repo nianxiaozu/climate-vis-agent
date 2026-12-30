@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 
-import type { SpatialAnalysisResponse } from '../../../api/types'
+import type { SpatialAnalysisLayer, SpatialAnalysisResponse } from '../../../api/types'
+import type { ChartData } from '../../../components/charts/chartData'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { buildLineOption, formatNumberValue } from '../chartOptions'
@@ -8,6 +9,7 @@ import { ContourMap } from '../map/ContourMap'
 import type { ColorScale } from '../map/colorScale'
 import { FieldAppearance, FieldColorbar } from '../map/FieldAppearance'
 import { prepareField } from '../map/field'
+import { fieldExport } from '../map/fieldExport'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import styles from '../timeseries/timeseries.module.css'
 import workspaceStyles from '../workspace.module.css'
@@ -16,6 +18,25 @@ import galleryStyles from './spatial.module.css'
 const GALLERY_LABELS: Partial<Record<SpatialAnalysisResponse['method'], string>> = {
   eof: 'EOF 空间模态',
   'lag-correlation': '滞后相关图层',
+}
+
+function layerExport(result: SpatialAnalysisResponse, layer: SpatialAnalysisLayer): ChartData {
+  const variable = layer.key === 'reference' ? result.reference_variable ?? result.variable : result.variable
+  const attributes = {
+    method: result.method, source_variable: variable,
+    ...(result.reference_variable && { reference_variable: result.reference_variable }),
+    ...(layer.explained_variance === null ? {} : { explained_variance: layer.explained_variance }),
+    ...(layer.explained_variance_ratio === null ? {} : { explained_variance_ratio: layer.explained_variance_ratio }),
+    ...(layer.significant && { significance_level: result.significance_level }),
+  }
+  const data = fieldExport({ ...result, values: layer.values, units: layer.units }, layer.key, `${variable}-${layer.label}`, attributes)
+  const fields = [...data.fields]
+  if (layer.key === 'change') {
+    fields.push({ name: 'change_time', values: layer.values.map((row) => row.map((value) =>
+      value === null ? null : result.time[value - 1] ?? null)) })
+  }
+  if (layer.significant) fields.push({ name: 'significant', values: layer.significant })
+  return { ...data, fields }
 }
 
 function SignificanceToggle({ level, checked, onChange }: {
@@ -33,6 +54,7 @@ function SignificanceToggle({ level, checked, onChange }: {
 
 function SpatialLayerGallery({ result, label }: { result: SpatialAnalysisResponse; label: string }) {
   const [showSignificant, setShowSignificant] = useState(true)
+  const sharedColorbar = useRef<HTMLDivElement>(null)
   const { panels, range } = useMemo(() => {
     const panels = result.layers.map((layer) => {
       const grid = prepareField({ lat: result.lat, lon: result.lon, values: layer.values })
@@ -56,7 +78,7 @@ function SpatialLayerGallery({ result, label }: { result: SpatialAnalysisRespons
   function renderGallery(scale: ColorScale | null) {
     return (
       <>
-        {scale && <FieldColorbar scale={scale} />}
+        {scale && <FieldColorbar scale={scale} ref={sharedColorbar} />}
         <section className={galleryStyles.gallery} aria-label={label}>
           {panels.map(({ layer, grid, line }) => (
             <article className={galleryStyles.panel} key={layer.key}>
@@ -69,9 +91,15 @@ function SpatialLayerGallery({ result, label }: { result: SpatialAnalysisRespons
               )}
               {grid && scale ? (
                 <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units}
-                  significant={showSignificant ? layer.significant ?? undefined : undefined} showColorbar={false} />
+                  significant={showSignificant ? layer.significant ?? undefined : undefined} showColorbar={false}
+                  exportData={layerExport(result, layer)} getSharedColorbar={() => sharedColorbar.current} />
               ) : <EmptyState compact title="此图层没有有效格点" />}
-              {line && <EChartBox option={line} height={240} ariaLabel={`${layer.label} 时间系数`} />}
+              {line && layer.coefficients && (
+                <EChartBox option={line} height={240} ariaLabel={`${layer.label} 时间系数`} exportData={{
+                  filename: `${result.variable}-${layer.label}-时间系数`, axes: [{ name: 'time', values: result.time }],
+                  fields: [{ name: 'coefficient', values: layer.coefficients, units: result.coefficient_units }],
+                }} />
+              )}
             </article>
           ))}
         </section>
@@ -108,7 +136,8 @@ function PatternComparison({ result }: { result: SpatialAnalysisResponse }) {
             {grid ? (
               <FieldAppearance range={grid}>
                 {(scale) => scale && (
-                  <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units} />
+                  <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units}
+                    exportData={layerExport(result, layer)} />
                 )}
               </FieldAppearance>
             ) : <EmptyState compact title="此图层没有有效格点" />}
@@ -146,6 +175,7 @@ function SpatialLayerView({ result }: { result: SpatialAnalysisResponse }) {
           {(scale) => scale && (
             <ContourMap grid={grid} scale={scale} label={`${layer.label}等值图`} units={layer.units}
               significant={showSignificant ? layer.significant ?? undefined : undefined}
+              exportData={layerExport(result, layer)}
               formatValue={layer.key === 'change' ? (value) => String(result.time[value - 1]) : undefined} />
           )}
         </FieldAppearance>

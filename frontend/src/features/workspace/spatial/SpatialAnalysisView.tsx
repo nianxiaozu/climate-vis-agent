@@ -77,7 +77,8 @@ export function SpatialAnalysisView({ view }: { view: SpatialView }) {
   const referenceMetadata = sameDataset ? metadata : metadataQuery.data
   const candidates = referenceMetadata?.variables.filter((variable) => isNumericDtype(variable.dtype)
     && (pattern ? variable.dimensions.length >= 2 : varyingDimensions(variable).length <= 1 && variable.dimensions.length >= 1)) ?? []
-  const referenceVariable = candidates.find(({ name }) => name === referenceName)
+  const singleReference = referenceMetadata?.variables.length === 1
+  const referenceVariable = singleReference ? candidates[0] : candidates.find(({ name }) => name === referenceName)
   const referenceMapping = useMemo(() => {
     if (!referenceVariable) return null
     const dims = referenceVariable.dimensions
@@ -209,7 +210,7 @@ export function SpatialAnalysisView({ view }: { view: SpatialView }) {
             </label>
             <label className={styles.field}>
               {pattern ? '参考空间场' : '参考时间序列'}
-              <select value={referenceName} disabled={metadataQuery.loading} onChange={(event) => {
+              <select value={referenceVariable?.name ?? ''} disabled={metadataQuery.loading || singleReference} onChange={(event) => {
                 setReferenceDataset(referenceId ?? '')
                 setReferenceName(event.target.value)
                 setOverrides({})

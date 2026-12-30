@@ -7,7 +7,6 @@ export type ToolbarGroupId =
   | 'spatial'
   | 'advanced'
   | 'compare'
-  | 'export'
   | 'agent'
 
 export type FeatureAction =
@@ -203,34 +202,6 @@ const FEATURES: FeatureDefinition[] = [
     status: 'planned',
   },
   {
-    id: 'export.csv',
-    group: 'export',
-    label: '导出 CSV',
-    description: '导出处理后的序列与分析结果。',
-    status: 'planned',
-  },
-  {
-    id: 'export.netcdf',
-    group: 'export',
-    label: '导出 NetCDF 子集',
-    description: '导出选定范围的数据子集或派生数据集。',
-    status: 'planned',
-  },
-  {
-    id: 'export.chart',
-    group: 'export',
-    label: '导出图表',
-    description: '导出当前可信图表或预览包。',
-    status: 'planned',
-  },
-  {
-    id: 'export.bundle',
-    group: 'export',
-    label: '导出结果包',
-    description: '打包结果、参数、来源和图表。',
-    status: 'planned',
-  },
-  {
     id: 'agent.open',
     group: 'agent',
     label: 'Climate Agent',
@@ -292,16 +263,6 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
     id: 'compare',
     label: '对比分析',
     featureIds: ['compare.multiSeries', 'compare.crossFile'],
-  },
-  {
-    id: 'export',
-    label: '导出',
-    featureIds: [
-      'export.csv',
-      'export.netcdf',
-      'export.chart',
-      'export.bundle',
-    ],
   },
   {
     id: 'agent',
