@@ -311,7 +311,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 ## 时序分析 API
 
-三个工具均使用 `POST /api/v1/datasets/{dataset_id}/analysis/{tool}`，各自提供独立的请求与响应模型。请求复用单变量选择，`selection.dimensions.time` 指定实际时间维度。下面是一个区域平均序列的周期识别请求。
+四个工具均使用 `POST /api/v1/datasets/{dataset_id}/analysis/{tool}`，各自提供独立的请求与响应模型。请求复用单变量选择，`selection.dimensions.time` 指定实际时间维度。下面是一个区域平均序列的周期识别请求。
 
 ```json
 {
@@ -329,6 +329,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 | `tool` | 方法及主要返回字段 |
 |---|---|
+| `summary` | 计算一维序列的描述统计，支持单个样本与不规则采样。返回有效与缺测样本数、均值、样本方差与标准差、极值、偏度、超额峰度、分位数和直方图。可用 `quantiles` 指定最多 9 个 0 到 1 之间的分位数，默认为 `[0.05, 0.25, 0.5, 0.75, 0.95]`，空列表省略分位数。可用 `bins` 指定 2 到 200 个分箱，默认 20。重合的分箱边界会合并。 |
 | `power-spectrum` | `method: "periodogram"`（默认）计算单边功率谱密度，省略零频率。未归约的维度逐点计算，`power` 的末轴对应 `freq`，其余轴见 `dims` 和 `coordinates`。全缺测或常数格点返回 `null` 功率，全部序列均不可用时返回 422。 |
 | `power-spectrum` | `method: "redfit"` 支持不规则的一维序列，返回偏差修正功率。两种功率谱方法均返回 `thresholds["90"]`、`thresholds["95"]`、`thresholds["99"]`，各自与 `power` 形状相同。旧客户端仍可读取 REDFIT 的 `significance`，其水平由 `significance_level` 指定（默认 0.95）。 |
 | `wavelet` | 一维 Morlet 小波。返回 `time`、`period`、`power[period][time]`、`significance[period][time]` 和 `coi[time]`。显著性矩阵为功率与局部 AR(1) 阈值的比值。比值大于 1 且周期未超过对应的 COI 时，可标记为影响锥内的显著点。阈值水平可选 0.90、0.95（默认）、0.99。 |
@@ -337,7 +338,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 - 功率谱默认使用 AR(1) 红噪声卡方检验。`mctest: true` 使用蒙特卡洛逐频率阈值，`nsim` 默认为 1000。REDFIT 在卡方模式下也使用 `nsim` 次模拟估计谱偏差。
 - 两种功率谱都支持频率过采样因子 `ofac`（默认 1）、50% 重叠分段数 `n50`（默认 1）和窗函数 `iwin`（`rectangular` 默认，另有 `welch`、`hanning`、`triangular`、`blackmanharris`）。周期图对各窗的单边功率谱密度取平均。
 - 可传入 `period_range: [最短周期, 最长周期]`，两个界限均以 `time_unit` 计，可含小数。后端用 `2 × 采样间隔 / 最短周期` 计算 `hifac`，REDFIT 使用有效样本的平均间隔。周期图最高到奈奎斯特频率。省略周期范围时可直接指定 `hifac`（默认 1）。响应包含实际使用的 `hifac` 和 `mctest`。
-- 按选择切片、对 `reduce_dims` 指定的维度做等权平均后，自动裁掉序列首尾连续的缺测值。逐点周期图取各非空序列的有效范围交集。内部缺测由 `missing` 处理，默认报错，`"linear"` 为线性插值，`"drop"` 仅用于 REDFIT。分析前沿时间去均值，需要一维的方法会要求显式归约剩余维度。
+- 按选择切片后，对 `reduce_dims` 指定的维度做等权平均。描述统计保留完整时段，只用有限数值计算统计量。其余分析自动裁掉首尾连续的缺测值并沿时间去均值。逐点周期图取各非空序列的有效范围交集。内部缺测由 `missing` 处理，默认报错，`"linear"` 为线性插值，`"drop"` 仅用于 REDFIT。需要一维的方法会要求显式归约剩余维度。
 - 周期图、小波及周期识别校验等间隔采样。数值时间轴继承坐标单位，无单位时标为 `coordinate`。稳定的日历月或年按 `month` 或 `year` 计算，其他日期按经过的 `day` 计算。频率使用 `1/time_unit`，周期和 COI 使用 `time_unit`。结果回传 `sampling_interval`（不规则时为 `null`）、`sample_count` 和实际分析序列的 `time_range`（首尾时间坐标）。
 - 结果写入独立派生 DataNode，缓存键包含选择、方法参数、分析版本和相关库版本。REDFIT 限 1024 个样本，周期模拟限 16384 个样本，所有输出受 `max_result_values` 限制。
 
@@ -388,7 +389,8 @@ LLM_API_KEY=your-api-key
 - `inspect_dataset` 读取当前数据集的元数据。`identify_period` 使用当前选择，复用时序分析 API 的周期识别服务。工具结果使用 `tool_call_id` 与调用记录对应。
 - 选中变量后，可以在聊天中要求「计算 8 到 80 年周期内的功率谱」或「对纬度等权平均后做 Morlet 小波分析」。`power_spectrum` 支持周期图和 REDFIT，`wavelet_analysis` 支持 Morlet、Paul 和 DOG。周期轴单位跟随实际时间坐标。REDFIT 和小波需要一维序列，Agent 会把指令中的平均维度传给分析工具。
 - `preview_preprocessing` 支持按给定顺序预览去趋势、标准化、滑动平均和去季节循环。例如发送「沿时间去趋势，再做 5 点滑动平均」。省略操作维度时使用已映射的时间轴，逐格点的其他维度会保留在预览结果中。
-- 「先做 4 点滑动平均，再对平滑后的结果做小波分析」会先完成预处理，再把结果的 `result_id` 作为 `input_result_id` 交给小波分析。功率谱和周期识别也能接收这个输入。明确要求「分别对原数据执行」时，各工具独立使用当前选择。已生成的结果也可在同一会话的最近轮次中继续引用，适用于当前数据集。
+- `summarize_series` 计算当前一维序列的描述统计，在聊天中显示统计表、分位数和直方图。
+- 「先做 4 点滑动平均，再对平滑后的结果做小波分析」会先完成预处理，再把结果的 `result_id` 作为 `input_result_id` 交给小波分析。描述统计、功率谱和周期识别也能接收这个输入。明确要求「分别对原数据执行」时，各工具独立使用当前选择。已生成的结果也可在同一会话的最近轮次中继续引用，适用于当前数据集。
 - 后端按引用读取已计算的预处理数据，保留坐标和单位。链式一维分析优先采用指定的平均维度。若未指定，就对剩余非时间维度做等权平均。传 `reduce_dims: []` 可保留各维度。工具调用记录会显示链式输入编号和实际归约维度。
 - 在聊天中发送「绘制这个数据集的时间序列」或「绘制这个数据集的空间场」，Agent 分别调用 `plot_time_series` 或 `plot_spatial_field`。绘图优先使用工作台选中的变量、维度映射和范围。只选了数据集时，工具自动使用唯一可绘制的变量。如果有多个候选，可以在聊天中指定变量名。
 - 无法确定绘图所需的维度时，聊天会显示「维度角色映射」并预填已识别的角色。选好实际维度后点击「继续绘图」，结果显示在原来的消息里。待确认的映射表单可从会话历史恢复。

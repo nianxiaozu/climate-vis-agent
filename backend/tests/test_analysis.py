@@ -1,4 +1,4 @@
-"""使用已知周期的真实 NetCDF 验证三条时序分析链路。"""
+"""使用真实 NetCDF 验证时序分析链路。"""
 
 from pathlib import Path
 
@@ -10,8 +10,8 @@ from scipy.signal import welch
 from scipy.stats import chi2
 
 from app.processing.analysis.periodicity import _separated_peaks
-from app.schemas.analysis import PeriodRequest
-from app.services.analysis import AnalysisError, get_period
+from app.schemas.analysis import PeriodRequest, SummaryRequest
+from app.services.analysis import AnalysisError, get_period, get_summary
 from app.services.dataset_store import DatasetStore
 from config.app_config import app_config
 
@@ -441,3 +441,150 @@ def test_validates_sampling_missing_values_and_size(client, analysis_id, monkeyp
     oversized = post(client, analysis_id, "wavelet", "signal")
     assert oversized.status_code == 413
     assert oversized.json()["error"]["code"] == "ANALYSIS_RESULT_TOO_LARGE"
+
+
+def test_summary_returns_known_statistics(client, analysis_id):
+    response = post(client, analysis_id, "summary", "no_peaks")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["variable"] == "no_peaks"
+    assert body["time_unit"] == "year"
+    assert body["sampling_interval"] == 2
+    assert body["sample_count"] == 256
+    assert body["time_range"] == [2000, 2510]
+    assert body["total_count"] == 256
+    assert body["valid_count"] == 256
+    assert body["missing_count"] == 0
+    assert body["mean"] == pytest.approx(127.5)
+    assert body["minimum"] == pytest.approx(0)
+    assert body["maximum"] == pytest.approx(255)
+    assert body["range"] == pytest.approx(255)
+    assert body["variance"] == pytest.approx(256 * 257 / 12)
+    assert body["std"] == pytest.approx(np.sqrt(256 * 257 / 12))
+    assert set(body["quantiles"]) == {"0.05", "0.25", "0.5", "0.75", "0.95"}
+    assert body["quantiles"]["0.05"] == pytest.approx(12.75)
+    assert body["quantiles"]["0.5"] == pytest.approx(127.5)
+    assert body["quantiles"]["0.95"] == pytest.approx(242.25)
+    histogram = body["histogram"]
+    assert len(histogram["edges"]) == len(histogram["counts"]) + 1
+    assert sum(histogram["counts"]) == 256
+    assert not body["cache_hit"]
+    assert post(client, analysis_id, "summary", "no_peaks").json() == {
+        **body,
+        "cache_hit": True,
+    }
+
+
+def test_summary_counts_missing_values(client, analysis_id):
+    body = post(client, analysis_id, "summary", "gapped").json()
+    assert body["total_count"] == 256
+    assert body["valid_count"] == 255
+    assert body["missing_count"] == 1
+    assert body["mean"] == pytest.approx(0, abs=1e-9)
+
+
+def test_summary_constant_series_has_zero_dispersion(client, analysis_id):
+    body = post(client, analysis_id, "summary", "constant").json()
+    assert body["mean"] == pytest.approx(0.1)
+    assert body["minimum"] == pytest.approx(0.1)
+    assert body["maximum"] == pytest.approx(0.1)
+    assert body["range"] == pytest.approx(0, abs=1e-12)
+    assert body["std"] == pytest.approx(0, abs=1e-12)
+    assert body["variance"] == pytest.approx(0, abs=1e-12)
+    assert body["skewness"] is None
+    assert body["kurtosis"] is None
+
+
+def test_summary_custom_quantiles_and_bins(client, analysis_id):
+    body = post(client, analysis_id, "summary", "signal", quantiles=[0.5], bins=5).json()
+    assert set(body["quantiles"]) == {"0.5"}
+    assert len(body["histogram"]["counts"]) == 5
+    assert len(body["histogram"]["edges"]) == 6
+
+
+def test_summary_parameter_limits(client, analysis_id):
+    for options in (
+        {"bins": 1},
+        {"bins": 201},
+        {"quantiles": [1.5]},
+        {"quantiles": [-0.1]},
+    ):
+        response = post(client, analysis_id, "summary", "signal", **options)
+        assert response.status_code == 422, (options, response.text)
+
+
+def test_summary_rejects_all_missing(client, analysis_id):
+    response = post(client, analysis_id, "summary", "missing")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "NO_USABLE_SERIES"
+
+
+def test_summary_direct_service_and_http_share_the_same_cache(client, analysis_id, store):
+    request = SummaryRequest.model_validate(
+        {"selection": {"variable": "signal", "dimensions": {"time": "year"}}}
+    )
+    result = get_summary(store, analysis_id, request)
+    assert result.sample_count == 256
+    assert result.mean == pytest.approx(0, abs=1e-9)
+    assert not result.cache_hit
+
+    response = post(client, analysis_id, "summary", "signal")
+    assert response.status_code == 200, response.text
+    assert response.json() == {**result.model_dump(mode="json"), "cache_hit": True}
+
+
+@pytest.mark.parametrize("variable,date", [("monthly", "2000-01-30"), ("daily", "2001-01-01")])
+def test_summary_accepts_one_calendar_sample(client, analysis_id, store, variable, date):
+    if variable == "daily":
+        dataset = xr.Dataset(
+            {"daily": ("date", [1.0], {"units": "K"})},
+            coords={"date": np.array([date], dtype="datetime64[D]")},
+        )
+        analysis_id = store.save_derived_dataset(dataset, "single-date.nc").dataset_id
+    response = post(
+        client, analysis_id, "summary", variable, time="date",
+        selection={"time_range": [date, date]}, quantiles=[],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["time_range"][0] == body["time_range"][1]
+    assert body["sampling_interval"] is None
+    assert body["total_count"] == body["valid_count"] == 1
+    assert body["std"] is body["variance"] is None
+    assert body["quantiles"] == {}
+    assert sum(body["histogram"]["counts"]) == 1
+
+
+def test_summary_keeps_missing_endpoints_and_irregular_sampling(client, analysis_id):
+    irregular = post(client, analysis_id, "summary", "irregular", time="age")
+    assert irregular.status_code == 200, irregular.text
+    assert irregular.json()["sampling_interval"] is None
+    descending = post(client, analysis_id, "summary", "descending_edge", time="backward")
+    assert descending.status_code == 200, descending.text
+    assert descending.json()["time_range"] == [2000, 2510]
+    assert descending.json()["missing_count"] == 5
+
+
+@pytest.mark.parametrize(
+    "values,expected_range,expected_std",
+    [
+        ([-1e308, 1e308], None, 1e308 * np.sqrt(2)),
+        ([1e308] * 4, 0, 0),
+        ([1e16, 1e16 + 2], 2, np.sqrt(2)),
+        ([2**60, 2**60 + 1], 1, np.sqrt(0.5)),
+    ],
+)
+def test_summary_handles_extreme_and_nearby_values(client, store, values, expected_range, expected_std):
+    dataset = xr.Dataset({"signal": ("year", values)}, coords={"year": np.arange(len(values))})
+    dataset_id = store.save_derived_dataset(dataset, "values.nc").dataset_id
+    response = post(client, dataset_id, "summary", "signal", quantiles=[0, 0.5, 1])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["range"] == expected_range
+    assert body["std"] == pytest.approx(expected_std)
+    assert body["mean"] == pytest.approx(sum(value / len(values) for value in values))
+    assert body["quantiles"]["0.5"] == body["mean"]
+    histogram = body["histogram"]
+    assert sum(histogram["counts"]) == len(values)
+    assert len(histogram["edges"]) == len(histogram["counts"]) + 1
+    assert all(np.diff(histogram["edges"]) > 0)

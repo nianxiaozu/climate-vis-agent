@@ -57,6 +57,8 @@ def select_series(
 
 def _calendar_offsets(dates, elapsed_days: np.ndarray) -> tuple[np.ndarray, str]:
     """稳定的月内位置（含月末）按日历月计，其他日期用实际经过的天。"""
+    if len(dates) == 1:
+        return elapsed_days, "day"
     months = np.array([date.year * 12 + date.month for date in dates])
     same_day = all(date.day == dates[0].day for date in dates)
     month_end = all(date.day == date.daysinmonth for date in dates)
@@ -228,3 +230,17 @@ def prepare_series(
         raise SeriesError("NO_USABLE_SERIES", "所选数据没有方差为正的有效序列。")
     rows[~usable] = np.nan
     return Series(data.copy(data=values), offsets, time_unit, dt)
+
+
+def raw_series(data: xr.DataArray) -> Series:
+    """保留原始数值与缺测的序列，供描述统计等不需要去均值/插值的分析使用。"""
+    time_dim = data.dims[-1]
+    offsets, time_unit = _ordered_offsets(data[time_dim])
+    steps = np.abs(np.diff(offsets))
+    median = float(np.median(steps)) if steps.size else None
+    dt = median if median is not None and np.allclose(steps, median, rtol=1e-6, atol=0) else None
+    if offsets[-1] < offsets[0]:
+        data = data.isel({time_dim: slice(None, None, -1)})
+        offsets = offsets[::-1]
+    offsets = offsets - offsets[0]
+    return Series(data, offsets, time_unit, dt)

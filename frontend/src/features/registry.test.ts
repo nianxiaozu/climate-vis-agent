@@ -56,6 +56,7 @@ describe('Feature Registry', () => {
       'file.upload',
       'timeseries.period',
       'timeseries.powerSpectrum',
+      'timeseries.summary',
       'timeseries.wavelet',
     ])
     expect(

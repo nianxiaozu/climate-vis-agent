@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react'
 
-import type { PeriodResponse, PowerSpectrumResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
+import type { PeriodResponse, PowerSpectrumResponse, SummaryResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { formatNumberValue } from '../chartOptions'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
-import { buildSpectrumOption, buildWaveletOption, timeUnit, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
+import { buildHistogramOption, buildSpectrumOption, buildWaveletOption, timeUnit, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
 import { globalWaveletSpectrum, spectrumAtPosition, type SpectrumPeak } from './spectrumData'
 import styles from './timeseries.module.css'
 
@@ -14,9 +14,58 @@ function AnalysisResultHeader({ title, result }: { title: string; result: TimeSe
   const interval = result.sampling_interval === null
     ? '不规则采样'
     : `采样间隔 ${formatNumberValue(result.sampling_interval)} ${timeUnit(result.time_unit)}`
-  const details = [result.variable, `${result.sample_count} 个样本`, interval]
+  const details = [result.variable, `${result.sample_count} 个样本`]
+  if (result.sample_count > 1) details.push(interval)
   if (result.time_range) details.push(`实际分析时间范围 ${result.time_range.join(' – ')}`)
   return <ResultHeader title={title} meta={details.join(' · ')} />
+}
+
+export function SummaryResult({ result }: { result: SummaryResponse }) {
+  const option = useMemo(() => buildHistogramOption(result.histogram, result.unit), [result.histogram, result.unit])
+  const quantiles = Object.entries(result.quantiles).sort(([left], [right]) => Number(left) - Number(right))
+  const statistics = [
+    ['总样本数', result.total_count.toLocaleString()],
+    ['有效样本数', result.valid_count.toLocaleString()],
+    ['缺测样本数', result.missing_count.toLocaleString()],
+    ['均值', formatNumberValue(result.mean, 6)],
+    ['样本标准差', formatNumberValue(result.std, 6)],
+    ['样本方差', formatNumberValue(result.variance, 6)],
+    ['最小值', formatNumberValue(result.minimum, 6)],
+    ['最大值', formatNumberValue(result.maximum, 6)],
+    ['极差', formatNumberValue(result.range, 6)],
+    ['偏度', formatNumberValue(result.skewness, 6)],
+    ['超额峰度', formatNumberValue(result.kurtosis, 6)],
+  ]
+  return (
+    <div className={workspaceStyles.chartPanel}>
+      <AnalysisResultHeader title="描述统计结果" result={result} />
+      <EChartBox option={option} height={280} ariaLabel="样本分布直方图" />
+      <div className={styles.periodTables}>
+        <div className={styles.peakTableWrap}>
+          <table className={styles.peakTable}>
+            <caption>{result.unit ? `统计量（变量单位 ${result.unit}）` : '统计量'}</caption>
+            <tbody>
+              {statistics.map(([label, value]) => (
+                <tr key={label}><th scope="row">{label}</th><td>{value}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {quantiles.length > 0 && (
+          <div className={styles.peakTableWrap}>
+            <table className={styles.peakTable}>
+              <caption>分位数</caption>
+              <tbody>
+                {quantiles.map(([label, value]) => (
+                  <tr key={label}><th scope="row">{label}</th><td>{formatNumberValue(value, 6)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function PeriodScaleSelector({ scale, onChange }: { scale: PeriodScale; onChange: (value: PeriodScale) => void }) {

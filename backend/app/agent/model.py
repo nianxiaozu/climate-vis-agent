@@ -64,6 +64,10 @@ class _VisibleAnswer:
 
 
 def visible_answer(message: BaseMessage) -> str:
+    """
+    从大模型的输出中剥离 <think>...</think> 思考内容，
+    只保留最终展示给用户的正文，同时兼容流式输出时标签被拆分到多个片段的情况
+    """
     answer = _VisibleAnswer()
     return answer.feed(message.text) + answer.finish()
 
@@ -160,7 +164,11 @@ def invoke_chat_model(
 
 
 if __name__ == "__main__":
-    model = create_chat_model()
-    if model is not None:
-        response = invoke_chat_model(model, ["Hello, how are you?"])
-        print(response.text)
+    from app.agent.tools import TOOLS
+
+    model = create_chat_model().bind_tools(TOOLS)
+    reply = invoke_chat_model(model, ["先查看一下当前数据集。"])
+    print("content:", repr(reply.text))
+    print("additional_kwargs:", reply.additional_kwargs)
+    print("content blocks:", reply.content)
+    print("reasoning summary:", reply.model_dump_json())

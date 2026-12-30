@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 
-import { getPeriod, getPowerSpectrum, getWavelet } from '../../../api/client'
+import { getPeriod, getPowerSpectrum, getSummary, getWavelet } from '../../../api/client'
 import type {
   ConfidenceLevel, PeriodRequest, PeriodResponse, PowerSpectrumRequest, PowerSpectrumResponse,
-  SpectrumMethod, SpectrumWindow, WaveletMother, WaveletRequest, WaveletResponse, WaveletSigtest,
+  SpectrumMethod, SpectrumWindow, SummaryRequest, SummaryResponse,
+  WaveletMother, WaveletRequest, WaveletResponse, WaveletSigtest,
 } from '../../../api/types'
 import { AppButton } from '../../../components/common/AppButton'
 import { EmptyState } from '../../../components/common/EmptyState'
@@ -14,21 +15,24 @@ import { useAbortableQuery } from '../useAbortableQuery'
 import { isNumericDtype } from '../variableData'
 import { useWorkspaceAnalysis } from '../WorkspaceAnalysisContext'
 import { RequestError, RequestLoading } from '../WorkspaceRequestFeedback'
-import { PeriodResult, PowerSpectrumResult, WaveletResult } from './AnalysisResults'
+import { PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from './AnalysisResults'
 import styles from './timeseries.module.css'
 
 type Draft =
+  | { view: 'summary'; body: SummaryRequest }
   | { view: 'power-spectrum'; body: PowerSpectrumRequest }
   | { view: 'wavelet'; body: WaveletRequest }
   | { view: 'period'; body: PeriodRequest }
 
 type Result =
+  | { view: 'summary'; data: SummaryResponse }
   | { view: 'power-spectrum'; data: PowerSpectrumResponse; periodRange: [number, number] | null }
   | { view: 'wavelet'; data: WaveletResponse; periodRange: [number, number] | null }
   | { view: 'period'; data: PeriodResponse }
 
 async function loadAnalysis(datasetId: string, { draft }: { draft: Draft }, signal: AbortSignal): Promise<Result> {
   switch (draft.view) {
+    case 'summary': return { view: draft.view, data: await getSummary(datasetId, draft.body, signal) }
     case 'power-spectrum': return {
       view: draft.view, data: await getPowerSpectrum(datasetId, draft.body, signal), periodRange: draft.body.period_range ?? null,
     }
@@ -100,6 +104,20 @@ const REDFIT_MISSING_POLICIES = [...MISSING_POLICIES, ['drop', '丢弃缺测点'
 const LEVELS = [[0.9, '90%'], [0.95, '95%'], [0.99, '99%']] as const
 const REDUCTIONS = [['mean', '等权平均'], ['pointwise', '逐点计算']] as const
 
+function readSummaryOptions(binsText: string, quantilesText: string) {
+  const bins = Number(binsText)
+  if (!Number.isInteger(bins) || bins < 2 || bins > 200) {
+    return { error: '直方图分箱数必须为 2 到 200 之间的整数。' }
+  }
+  const entries = quantilesText.trim() ? quantilesText.split(/[,，]/).map((entry) => entry.trim()) : []
+  const quantiles = entries.map(Number)
+  if (quantiles.length > 9 || entries.some((entry) => !entry)
+    || quantiles.some((value) => !Number.isFinite(value) || value < 0 || value > 1)) {
+    return { error: '请用逗号分隔 0 到 1 之间的分位数，最多填写 9 个。' }
+  }
+  return { options: { bins, quantiles } }
+}
+
 export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const { dataset, phase, isDeleting } = useDatasetSession()
   const { selectedVariable, selectionResult: { selection, errors } } = useWorkspaceAnalysis()
@@ -122,6 +140,8 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const [waveletPad, setWaveletPad] = useState('1.0')
   const [waveletPeriodMin, setWaveletPeriodMin] = useState('')
   const [waveletPeriodMax, setWaveletPeriodMax] = useState('')
+  const [histogramBins, setHistogramBins] = useState('20')
+  const [quantiles, setQuantiles] = useState('0.05, 0.25, 0.5, 0.75, 0.95')
   const [submission, setSubmission] = useState<{ draft: Draft } | null>(null)
 
   const datasetId = dataset?.dataset_id
@@ -135,6 +155,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const reductionSelectable = view === 'power-spectrum' && !redfit && otherDims.length > 0
   const averaging = !(reductionSelectable && reduction === 'pointwise')
   const usesSimulations = spectrumTest === 'mc' || redfit
+  const summaryParams = useMemo(() => readSummaryOptions(histogramBins, quantiles), [histogramBins, quantiles])
   const spectrumParams = useMemo(() => {
     const simulations = usesSimulations ? Number(nsim) : 1000
     if (!Number.isSafeInteger(simulations) || simulations < 1) {
@@ -179,6 +200,9 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
     const input = averaging && otherDims.length ? { ...selection, reduce_dims: otherDims } : selection
     const regularMissing = missing === 'drop' ? 'error' : missing
     switch (view) {
+      case 'summary':
+        if (!summaryParams.options) return null
+        return { view, body: { selection: input, ...summaryParams.options } }
       case 'power-spectrum':
         if (!spectrumParams.options) return null
         return { view, body: { selection: input, method: spectrumMethod, missing: redfit ? missing : regularMissing, ...spectrumParams.options } }
@@ -200,7 +224,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           missing: regularMissing, significance_level: level,
         } }
     }
-  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, spectrumMethod, spectrumParams, targetPeriodRange, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range])
+  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, summaryParams, spectrumMethod, spectrumParams, targetPeriodRange, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range])
   // 输入变化时立即使旧请求失效，包括切换回来后尚未重新提交的情况。
   const query = useAbortableQuery(datasetId, submission?.draft === draft ? submission : null, loadAnalysis)
 
@@ -233,7 +257,18 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
               }} />
           )}
           {reductionSelectable && <SelectField label="序列处理" value={reduction} options={REDUCTIONS} onChange={setReduction} />}
-          <SelectField label="缺测处理" value={missing} options={redfit ? REDFIT_MISSING_POLICIES : MISSING_POLICIES} onChange={setMissing} />
+          {view !== 'summary' && (
+            <SelectField label="缺测处理" value={missing} options={redfit ? REDFIT_MISSING_POLICIES : MISSING_POLICIES} onChange={setMissing} />
+          )}
+          {view === 'summary' && (
+            <>
+              <NumberField label="直方图分箱数" value={histogramBins} onChange={setHistogramBins} step={1} />
+              <label className={styles.field}>
+                <span>分位数（0–1，逗号分隔）</span>
+                <input value={quantiles} placeholder="留空可省略分位数" onChange={(event) => setQuantiles(event.target.value)} />
+              </label>
+            </>
+          )}
           {view === 'period' && (
             <>
               <NumberField label="目标周期下限" value={targetPeriodMin} onChange={setTargetPeriodMin} placeholder="自动" />
@@ -261,7 +296,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
               <NumberField label="周期上限" value={waveletPeriodMax} onChange={setWaveletPeriodMax} placeholder="自动" step={1} />
             </>
           )}
-          {view !== 'power-spectrum' && (
+          {(view === 'wavelet' || view === 'period') && (
             <SelectField label="置信水平" value={level} options={LEVELS} onChange={setLevel} />
           )}
           <AppButton variant="primary" htmlType="submit" aria-label={runLabel} disabled={!draft || query.loading} loading={query.loading} size="small">
@@ -271,11 +306,13 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
         {averaging && otherDims.length > 0 && <p className={styles.hint}>等权平均维度 {otherDims.join('、')}</p>}
       </form>
       {selectionError && <RequestError message={selectionError} />}
+      {view === 'summary' && summaryParams.error && <RequestError message={summaryParams.error} />}
       {view === 'power-spectrum' && spectrumParams.error && <RequestError message={spectrumParams.error} />}
       {view === 'period' && targetPeriodRange.error && <RequestError message={targetPeriodRange.error} />}
       {view === 'wavelet' && waveletParamError && <RequestError message={waveletParamError} />}
       {query.loading && <RequestLoading label="正在运行时序分析…" />}
       {query.error && <RequestError {...query.error} onRetry={query.reload} />}
+      {query.data?.view === 'summary' && <SummaryResult result={query.data.data} />}
       {query.data?.view === 'power-spectrum' && <PowerSpectrumResult result={query.data.data} periodRange={query.data.periodRange} />}
       {query.data?.view === 'wavelet' && <WaveletResult result={query.data.data} periodRange={query.data.periodRange} />}
       {query.data?.view === 'period' && <PeriodResult result={query.data.data} />}

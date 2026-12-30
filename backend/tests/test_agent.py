@@ -273,8 +273,9 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     schemas = {entry["function"]["name"]: entry["function"]["parameters"] for entry in first["tools"]}
     assert set(schemas) == {
         "inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field",
-        "power_spectrum", "wavelet_analysis", "preview_preprocessing",
+        "summarize_series", "power_spectrum", "wavelet_analysis", "preview_preprocessing",
     }
+    assert set(schemas["summarize_series"]["properties"]) == {"bins", "quantiles", "input_result_id", "reduce_dims"}
     assert schemas["inspect_dataset"]["properties"] == {}
     assert set(schemas["identify_period"]["properties"]) == {
         "method", "period_range", "significance_level", "input_result_id", "reduce_dims",
@@ -299,6 +300,51 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     assert direct.status_code == 200, direct.text
     assert result["data"]["cache_hit"] is False
     assert direct.json() == {**result["data"], "cache_hit": True}
+
+
+def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id):
+    client, replies, requests = agent_client
+    options = {"bins": 8, "quantiles": [0.25, 0.5]}
+    replies.extend([
+        stream_reply([{"role": "assistant", "tool_calls": [{
+            "index": 0, **tool_call("summary", "summarize_series", json.dumps(options)),
+        }]}], finish="tool_calls"),
+        stream_reply([{"role": "assistant", "content": "已计算原始序列的描述统计。"}]),
+        {"content": "上一轮的有效样本数为 256。"},
+    ])
+    conversation = str(uuid4())
+    payload = {**chat_input(dataset_id), "message": "计算描述统计并画直方图。", "conversation_id": conversation}
+
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "chat", "request": {**payload, "create_conversation": True}})
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "tool_started"
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished"
+        assert finished["call"]["error"] is None
+        result = finished["result"]
+        assert result["tool"] == "summarize_series"
+        assert len(result["data"]["histogram"]["counts"]) == 8
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "answer_delta"
+        assert socket.receive_json()["response"]["results"] == [result]
+
+    direct = client.post(
+        f"/api/v1/datasets/{dataset_id}/analysis/summary",
+        json={"selection": payload["context"]["selection"], **options},
+    )
+    assert direct.status_code == 200, direct.text
+    assert direct.json() == {**result["data"], "cache_hit": True}
+    model_summary = json.loads(requests[1]["messages"][-1]["content"])
+    assert model_summary["valid_count"] == 256
+    assert model_summary["quantiles"] == result["data"]["quantiles"]
+    assert model_summary["histogram_bins"] == 8
+    assert "histogram" not in model_summary
+    history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
+    assert history["turns"][0]["response"]["results"] == [result]
+    followup = client.post(CHAT, json={**payload, "message": "有效样本有多少？"})
+    assert followup.status_code == 200, followup.text
+    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
 
 
 def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client, dataset_id):
@@ -389,6 +435,7 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
                 "input_result_id": preview["result_id"], "period_range": [3, 48],
             })),
             tool_call("raw", "wavelet_analysis", '{"reduce_dims":["lat"],"period_range":[3,48]}'),
+            tool_call("summary", "summarize_series", json.dumps({"input_result_id": preview["result_id"]})),
         ]}
 
     replies.extend([
@@ -400,13 +447,17 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
     assert response.status_code == 200, response.text
     body = response.json()
     assert all(call["error"] is None for call in body["tool_calls"])
-    preview, chain, raw = body["results"]
+    preview, chain, raw, summary = body["results"]
     assert chain["input_result_id"] == preview["result_id"]
     assert raw["input_result_id"] is None
     assert chain["selection"]["reduce_dims"] == raw["selection"]["reduce_dims"] == ["lat"]
     assert chain["data"]["cache_key"] != raw["data"]["cache_key"]
     assert chain["data"]["sample_count"] == raw["data"]["sample_count"] - 3
-    chain_summary, raw_summary = [json.loads(message["content"]) for message in requests[2]["messages"][-2:]]
+    assert summary["input_result_id"] == preview["result_id"]
+    assert summary["selection"]["reduce_dims"] == ["lat"]
+    assert summary["data"]["total_count"] == 94
+    assert summary["data"]["missing_count"] == 3
+    chain_summary, raw_summary, _ = [json.loads(message["content"]) for message in requests[2]["messages"][-3:]]
     assert chain_summary["max_global_power_scale"]["period"] == pytest.approx(24, rel=0.2)
     assert raw_summary["max_global_power_scale"]["period"] == pytest.approx(4, rel=0.2)
 

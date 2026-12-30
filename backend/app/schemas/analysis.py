@@ -135,3 +135,39 @@ class PeriodResponse(AnalysisResponse):
     peaks: dict[PeriodMethod, list[PeriodPeak]]
     period: float | None
     significance: PeriodSignificance | None
+
+
+class SummaryRequest(AnalysisRequest):
+    """描述统计请求：可选分位数与直方图分段数。"""
+
+    quantiles: list[Annotated[float, Field(ge=0, le=1)]] = Field(
+        default_factory=lambda: [0.05, 0.25, 0.5, 0.75, 0.95],
+        max_length=9,
+    )
+    bins: int = Field(default=20, ge=2, le=200)
+
+
+class Histogram(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    edges: list[float]
+    counts: list[int]
+
+
+class SummaryResponse(AnalysisResponse):
+    """描述统计结果：均值、离散度、分位数与直方图。"""
+
+    unit: str | None
+    total_count: int
+    valid_count: int
+    missing_count: int
+    mean: float | None
+    std: float | None
+    variance: float | None
+    minimum: float | None
+    maximum: float | None
+    range: float | None
+    skewness: float | None
+    kurtosis: float | None
+    quantiles: dict[str, float | None]
+    histogram: Histogram

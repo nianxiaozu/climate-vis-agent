@@ -6,7 +6,7 @@ import remarkGfm from 'remark-gfm'
 import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult, ChatTimelineEntry } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
-import { PeriodResult, PowerSpectrumResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
+import { PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
 import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
 import workspaceStyles from '../workspace/workspace.module.css'
 import type { ChatTurn } from './ChatSessionContext'
@@ -17,6 +17,7 @@ import styles from './chat.module.css'
 const TOOL_LABELS: Record<string, string> = {
   inspect_dataset: '数据集检查',
   identify_period: '周期识别',
+  summarize_series: '描述统计',
   power_spectrum: '计算功率谱',
   wavelet_analysis: '小波分析',
   preview_preprocessing: '预处理预览',
@@ -140,6 +141,8 @@ function ToolResultView({ result, turnId }: { result: AgentToolResult; turnId: n
   switch (result.tool) {
     case 'identify_period':
       return <PeriodResult result={result.data} />
+    case 'summarize_series':
+      return <SummaryResult result={result.data} />
     case 'power_spectrum':
       return <PowerSpectrumResult result={result.data} periodRange={result.period_range} />
     case 'wavelet_analysis':

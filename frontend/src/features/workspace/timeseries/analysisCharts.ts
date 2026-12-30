@@ -1,6 +1,6 @@
 import type { CustomSeriesOption, EChartsOption, HeatmapSeriesOption, LineSeriesOption, XAxisComponentOption, YAXisComponentOption } from 'echarts'
 
-import type { WaveletResponse } from '../../../api/types'
+import type { SummaryResponse, WaveletResponse } from '../../../api/types'
 import { chart as chartTokens, colors } from '../../../theme/tokens'
 import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from '../chartOptions'
 import { createColorScale } from '../map/colorScale'
@@ -13,6 +13,31 @@ export type PeriodScale = 'value' | 'log'
 export function timeUnit(unit: string) {
   const labels: Record<string, string> = { day: '天', month: '月', year: '年', coordinate: '坐标单位' }
   return Object.hasOwn(labels, unit) ? labels[unit] : unit
+}
+
+export function buildHistogramOption({ edges, counts }: SummaryResponse['histogram'], unit: string | null): EChartsOption {
+  const labels = counts.map((_, i) => `[${edges[i]}, ${edges[i + 1]}${i === counts.length - 1 ? ']' : ')'}`)
+  const axisLabel = { color: chartTokens.label, fontSize: 11, hideOverlap: true }
+  return {
+    animation: false,
+    grid: { left: 14, right: 24, top: 34, bottom: 42, containLabel: true },
+    xAxis: {
+      type: 'category', data: labels, name: unit ? `数值（${unit}）` : '数值',
+      nameLocation: 'middle', nameGap: 30, nameTextStyle: { color: chartTokens.label },
+      axisLabel: { ...axisLabel, formatter: (_, index) => formatNumberValue(edges[index], 5) },
+      axisLine: { lineStyle: { color: chartTokens.axis } },
+      axisTick: { alignWithLabel: true },
+    },
+    yAxis: {
+      type: 'value', minInterval: 1, name: '样本数', nameTextStyle: { color: chartTokens.label },
+      axisLabel, splitLine: { lineStyle: { color: chartTokens.grid } },
+    },
+    tooltip: { trigger: 'axis', renderMode: 'richText', confine: true, axisPointer: { type: 'shadow' } },
+    series: [{
+      type: 'bar', name: '样本数', data: counts, barWidth: '96%',
+      itemStyle: { color: colors.primary },
+    }],
+  }
 }
 
 function thresholdLine(xValues: number[], threshold: (number | null)[], name: string, color: string): LineSeriesOption {

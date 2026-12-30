@@ -28,6 +28,7 @@ from app.schemas.agent import (
     PlotTool,
     PowerSpectrumResult,
     PreprocessingResult,
+    SummaryResult,
     ToolCallRecord,
     ToolResult,
     WaveletResult,
@@ -38,12 +39,13 @@ from app.schemas.analysis import (
     PeriodRange,
     PeriodRequest,
     PowerSpectrumRequest,
+    SummaryRequest,
     WaveletRequest,
 )
 from app.schemas.agent_stream import PublishProgress, ToolFinished, ToolStarted
 from app.schemas.datasets import DimensionMapping, Selection, VariableDataRequest, VariableMetadata
 from app.schemas.preprocess import OperationSpec, PreprocessRequest
-from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_wavelet
+from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_summary, get_wavelet
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
 from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
@@ -98,6 +100,14 @@ class PeriodArguments(AnalysisArguments):
     significance_level: ConfidenceLevel = Field( # type: ignore
         default=0.95, description="显著性水平，取值为 0.9，0.95，0.99。"
     )
+
+
+class SummaryArguments(AnalysisArguments):
+    quantiles: list[Annotated[float, Field(ge=0, le=1)]] = Field(
+        default_factory=lambda: [0.05, 0.25, 0.5, 0.75, 0.95],
+        max_length=9, description="要计算的分位数，取 0 到 1。空列表表示不计算分位数。",
+    )
+    bins: int = Field(default=20, ge=2, le=200, description="直方图的分箱数。")
 
 
 class PlotArguments(ToolArguments):
@@ -281,6 +291,27 @@ def identify_period(
     )
 
 
+@tool(args_schema=SummaryArguments, response_format="content_and_artifact")
+def summarize_series(
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
+) -> tuple[str, SummaryResult]:
+    """计算一维序列的描述统计、分位数与直方图。支持原选择、预处理结果和不规则采样，单独计数缺测。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    selection, preprocess_key = _analysis_input(runtime, input_result_id, reduce_dims, requires_1d=True)
+    request = SummaryRequest(selection=selection, **options)
+    result = SummaryResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
+        input_result_id=input_result_id,
+        data=get_summary(context.store, dataset_id, request, preprocess_key=preprocess_key),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
 @tool(args_schema=PowerSpectrumArguments, response_format="content_and_artifact")
 def power_spectrum(
     runtime: ToolRuntime[ToolContext, MessagesState],
@@ -385,7 +416,7 @@ def plot_spatial_field(
 
 TOOLS = (
     inspect_dataset, identify_period, plot_time_series, plot_spatial_field,
-    power_spectrum, wavelet_analysis, preview_preprocessing,
+    summarize_series, power_spectrum, wavelet_analysis, preview_preprocessing,
 )
 
 

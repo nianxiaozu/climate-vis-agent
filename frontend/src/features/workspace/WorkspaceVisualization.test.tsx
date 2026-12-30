@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   getPowerSpectrum: vi.fn(),
   getWavelet: vi.fn(),
   getPeriod: vi.fn(),
+  getSummary: vi.fn(),
   previewPreprocess: vi.fn(),
   savePreprocess: vi.fn(),
   uploadDataset: vi.fn(),
@@ -40,6 +41,7 @@ const chartMocks = vi.hoisted(() => {
 
 vi.mock('echarts/core', () => ({ init: chartMocks.init, use: vi.fn() }))
 vi.mock('echarts/charts', () => ({
+  BarChart: {},
   CustomChart: {},
   LineChart: {},
   ScatterChart: {},
@@ -152,6 +154,7 @@ beforeEach(() => {
   mocks.getPowerSpectrum.mockReset()
   mocks.getWavelet.mockReset()
   mocks.getPeriod.mockReset()
+  mocks.getSummary.mockReset()
   mocks.previewPreprocess.mockReset()
   mocks.savePreprocess.mockReset()
   mocks.uploadDataset.mockReset()
@@ -185,6 +188,38 @@ describe('time-series analysis workspace', () => {
     time_range: [2000, 2001],
   }
   const run = () => screen.getByRole('button', { name: /^(运行|执行)分析$/ })
+
+  it('runs descriptive statistics on the selected and reduced time series', async () => {
+    const user = userEvent.setup()
+    mocks.getSummary.mockResolvedValue({
+      ...resultBase, sample_count: 3, unit: 'K', total_count: 3, valid_count: 2, missing_count: 1,
+      mean: 2, std: 1.414214, variance: 2, minimum: 1, maximum: 3, range: 2, skewness: null, kurtosis: null,
+      quantiles: { '0.5': 2 }, histogram: { edges: [1, 2, 3], counts: [1, 1] },
+    })
+    await openAnalysis(user, '描述统计')
+    const bins = screen.getByLabelText('直方图分箱数')
+    const quantiles = screen.getByLabelText('分位数（0–1，逗号分隔）')
+    fireEvent.change(bins, { target: { value: '201' } })
+    expect(run()).toBeDisabled()
+    fireEvent.change(bins, { target: { value: '2' } })
+    fireEvent.change(quantiles, { target: { value: '1.5' } })
+    expect(run()).toBeDisabled()
+    fireEvent.change(quantiles, { target: { value: '0.5' } })
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: '样本分布直方图' })).toBeVisible()
+    expect(screen.getByRole('row', { name: '缺测样本数 1' })).toBeVisible()
+    expect(screen.getByRole('row', { name: '偏度 —' })).toBeVisible()
+    expect(within(screen.getByRole('table', { name: '分位数' })).getByRole('row', { name: '0.5 2' })).toBeVisible()
+    expect(mocks.getSummary).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, bins: 2, quantiles: [0.5],
+    }, expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ data: ['[1, 2)', '[2, 3]'] }),
+      series: [expect.objectContaining({ type: 'bar', data: [1, 1] })],
+    }), expect.anything())
+    fireEvent.change(bins, { target: { value: '3' } })
+    expect(screen.queryByRole('img', { name: '样本分布直方图' })).not.toBeInTheDocument()
+  })
 
   it('uses the existing selection for REDFIT and lets users inspect a pointwise spectrum', async () => {
     const user = userEvent.setup()

@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from app.core.errors import ErrorDetail
-from app.schemas.analysis import PeriodResponse, PowerSpectrumResponse, WaveletResponse
+from app.schemas.analysis import PeriodResponse, PowerSpectrumResponse, SummaryResponse, WaveletResponse
 from app.schemas.datasets import DimensionMapping, DimensionRole, Selection, VariableDataRequest, VariableDataResponse
 from app.schemas.preprocess import PreprocessResponse
 
@@ -81,6 +81,11 @@ class PeriodResult(TimeSeriesResult):
     data: PeriodResponse
 
 
+class SummaryResult(TimeSeriesResult):
+    tool: Literal["summarize_series"] = "summarize_series"
+    data: SummaryResponse
+
+
 class PowerSpectrumResult(TimeSeriesResult):
     tool: Literal["power_spectrum"] = "power_spectrum"
     period_range: tuple[float, float] | None
@@ -128,7 +133,8 @@ class ResumePlotRequest(BaseModel):
 
 
 ToolResult = Annotated[
-    DatasetInspectionResult | PeriodResult | PlotResult | PowerSpectrumResult | WaveletResult | PreprocessingResult,
+    DatasetInspectionResult | PeriodResult | PlotResult | PowerSpectrumResult
+    | SummaryResult | WaveletResult | PreprocessingResult,
     Field(discriminator="tool"),
 ]
 

@@ -285,6 +285,7 @@ async def _stream_command(
 
 
 def _same_origin(websocket: WebSocket) -> bool:
+    """检查 WebSocket 请求的来源是否与当前主机一致。"""
     origin = websocket.headers.get("origin")
     if origin is None:
         return True

@@ -149,6 +149,12 @@ export interface PeriodRequest extends AnalysisRequest {
   seed?: number
 }
 
+export interface SummaryRequest {
+  selection: VariableDataRequest
+  quantiles?: number[]
+  bins?: number
+}
+
 export interface TimeSeriesAnalysisResponse {
   variable: string
   time_unit: string
@@ -157,6 +163,23 @@ export interface TimeSeriesAnalysisResponse {
   time_range?: [RangeBound, RangeBound]
   cache_hit: boolean
   cache_key: string
+}
+
+export interface SummaryResponse extends TimeSeriesAnalysisResponse {
+  unit: string | null
+  total_count: number
+  valid_count: number
+  missing_count: number
+  mean: number | null
+  std: number | null
+  variance: number | null
+  minimum: number | null
+  maximum: number | null
+  range: number | null
+  skewness: number | null
+  kurtosis: number | null
+  quantiles: Record<string, number | null>
+  histogram: { edges: number[]; counts: number[] }
 }
 
 export interface PowerSpectrumResponse extends TimeSeriesAnalysisResponse {
@@ -254,6 +277,7 @@ export type AgentToolResult = {
     input_result_id?: string | null
   } & (
     | { tool: 'identify_period'; data: PeriodResponse }
+    | { tool: 'summarize_series'; data: SummaryResponse }
     | { tool: 'power_spectrum'; period_range: [number, number] | null; data: PowerSpectrumResponse }
     | { tool: 'wavelet_analysis'; period_range: [number, number] | null; data: WaveletResponse }
   ))

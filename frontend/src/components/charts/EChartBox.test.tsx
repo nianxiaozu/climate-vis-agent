@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('echarts/core', () => ({ init: mocks.init, use: vi.fn() }))
 vi.mock('echarts/charts', () => ({
+  BarChart: {},
   CustomChart: {},
   LineChart: {},
   ScatterChart: {},

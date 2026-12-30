@@ -17,7 +17,7 @@ export type FeatureAction =
   | 'data.list'
   | 'data.refresh'
 
-export type TimeSeriesView = 'power-spectrum' | 'wavelet' | 'period'
+export type TimeSeriesView = 'summary' | 'power-spectrum' | 'wavelet' | 'period'
 export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess' | TimeSeriesView
 export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
 
@@ -124,8 +124,9 @@ const FEATURES: FeatureDefinition[] = [
     id: 'timeseries.summary',
     group: 'timeseries',
     label: '描述统计',
-    description: '查看样本数量、均值、分位数等统计量。',
-    status: 'planned',
+    description: '查看样本数量、均值、分位数与直方图。',
+    status: 'active',
+    route: '/workspace?view=summary',
   },
   {
     id: 'timeseries.powerSpectrum',

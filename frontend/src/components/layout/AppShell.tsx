@@ -66,6 +66,7 @@ export function AppShell() {
     'data.series': analysisAvailability,
     'data.field': analysisAvailability,
     'data.preprocess': analysisAvailability,
+    'timeseries.summary': analysisAvailability,
     'timeseries.powerSpectrum': analysisAvailability,
     'timeseries.wavelet': analysisAvailability,
     'timeseries.period': analysisAvailability,

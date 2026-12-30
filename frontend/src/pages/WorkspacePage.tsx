@@ -9,7 +9,7 @@ import styles from '../features/workspace/workspace.module.css'
 
 const VIEW_TITLES: Record<WorkspaceView, string> = {
   data: '数据视图', chart: '图表视图', map: '空间场', preprocess: '预处理',
-  'power-spectrum': '功率谱', wavelet: '小波分析', period: '周期识别',
+  summary: '描述统计', 'power-spectrum': '功率谱', wavelet: '小波分析', period: '周期识别',
 }
 
 function getView(value: string | null): WorkspaceView {

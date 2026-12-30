@@ -2,11 +2,11 @@
 
 from pydantic import JsonValue
 
-from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, WaveletResult
+from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, SummaryResult, WaveletResult
 
 
 def analysis_summary(
-    result: PowerSpectrumResult | WaveletResult | PreprocessingResult,
+    result: PowerSpectrumResult | PreprocessingResult | SummaryResult | WaveletResult,
 ) -> dict[str, JsonValue]:
     data = result.data
     summary: dict[str, JsonValue] = {"tool": result.tool, "variable": data.variable}
@@ -23,12 +23,17 @@ def analysis_summary(
 
     if result.input_result_id is not None:
         summary["input_result_id"] = result.input_result_id
+    summary["reduce_dims"] = result.selection.reduce_dims
+    if isinstance(result, SummaryResult):
+        summary.update(result.data.model_dump(mode="json", exclude={"cache_key", "cache_hit", "histogram"}))
+        summary["histogram_bins"] = len(result.data.histogram.counts)
+        return summary
+
     summary.update(
         sample_count=result.data.sample_count,
         time_unit=result.data.time_unit,
         time_range=list(result.data.time_range),
         sampling_interval=result.data.sampling_interval,
-        reduce_dims=result.selection.reduce_dims,
         requested_period_range=list(result.period_range) if result.period_range else None,
     )
     if isinstance(result, PowerSpectrumResult):

@@ -11,6 +11,7 @@ import {
   getPeriod,
   getPowerSpectrum,
   getRegionalMean,
+  getSummary,
   getVariableData,
   getWavelet,
   previewPreprocess,
@@ -53,6 +54,7 @@ describe('API client', () => {
     [getPowerSpectrum, 'power-spectrum'],
     [getWavelet, 'wavelet'],
     [getPeriod, 'period'],
+    [getSummary, 'summary'],
   ] as const)('posts the time-series selection to its analysis endpoint', async (request, tool) => {
     const body = {
       selection: { variable: 'tas', dimensions: { time: 'year' }, time_range: [2000, 2010] as [number, number], reduce_dims: ['lat', 'lon'] },

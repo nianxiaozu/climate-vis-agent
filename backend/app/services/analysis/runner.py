@@ -14,6 +14,7 @@ from app.processing.analysis.series import (
     Series,
     SeriesError,
     prepare_series,
+    raw_series,
     select_series,
 )
 from app.processing.selection import resolve_selection
@@ -40,6 +41,7 @@ class AnalysisSpec:
     min_samples: int = MIN_SAMPLES
     max_samples: int | None = None
     libraries: tuple[str, ...] = ("scipy",)
+    raw: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ def run_analysis(
             )
 
         try:
+            _check_size(selected.data.size, MAX_INPUT_VALUES)
             data = select_series(selected.data, time_dim, selected.reduce_dims)
             samples = data.sizes[time_dim]
             if spec.requires_1d and data.ndim != 1:
@@ -133,12 +136,16 @@ def run_analysis(
             )
             cached = cache.read_dataset(operation, validate=check_result)
             if cached is None:
-                _check_size(selected.data.size, MAX_INPUT_VALUES)
-                series = prepare_series(
-                    data.load(),
-                    missing=missing,
-                    regular=spec.requires_regular_sampling,
-                    min_samples=spec.min_samples,
+                loaded = data.load()
+                series = (
+                    raw_series(loaded)
+                    if spec.raw
+                    else prepare_series(
+                        loaded,
+                        missing=missing,
+                        regular=spec.requires_regular_sampling,
+                        min_samples=spec.min_samples,
+                    )
                 )
                 if spec.max_samples is not None:
                     _check_size(series.offsets.size, spec.max_samples)

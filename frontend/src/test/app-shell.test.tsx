@@ -212,11 +212,11 @@ describe('Application shell', () => {
     await user.click(
       screen.getByRole('button', { name: '时序分析功能菜单' }),
     )
-    const plannedItem = await screen.findByRole('menuitem', {
+    const summaryItem = await screen.findByRole('menuitem', {
       name: /描述统计/,
     })
-    expect(plannedItem).toHaveAttribute('aria-disabled', 'true')
-    expect(plannedItem).toHaveTextContent(/^描述统计$/)
+    expect(summaryItem).toHaveAttribute('aria-disabled', 'true')
+    expect(summaryItem).toHaveTextContent(/描述统计/)
   })
 
   it('switches toolbar menus on hover after a click and exits on dismissal', async () => {
@@ -1074,7 +1074,7 @@ describe('Application shell', () => {
     expect(screen.getByText('先读取时间坐标。')).toBeVisible()
   })
 
-  it('renders spectrum, wavelet and preprocessing results saved in chat history', async () => {
+  it('renders analysis and preprocessing results saved in chat history', async () => {
     const user = userEvent.setup()
     const dimensions = { time: 'year' }
     const selection = { variable: 'signal', dimensions }
@@ -1088,11 +1088,20 @@ describe('Application shell', () => {
       status: 'completed',
       answer: '已完成工作台分析。',
       tool_calls: [
+        { id: 'summary', name: 'summarize_series', arguments: {}, duration_ms: 10, error: null },
         { id: 'power', name: 'power_spectrum', arguments: {}, duration_ms: 12, error: null },
         { id: 'wavelet', name: 'wavelet_analysis', arguments: {}, duration_ms: 13, error: null },
         { id: 'preview', name: 'preview_preprocessing', arguments: {}, duration_ms: 14, error: null },
       ],
       results: [
+        {
+          tool: 'summarize_series', tool_call_id: 'summary', dataset_id: DATASET_ID, selection,
+          data: {
+            ...base, unit: 'K', total_count: 3, valid_count: 2, missing_count: 1,
+            mean: 2, std: 1.414214, variance: 2, minimum: 1, maximum: 3, range: 2, skewness: null, kurtosis: null,
+            quantiles: { '0.5': 2 }, histogram: { edges: [1, 2, 3], counts: [1, 1] },
+          },
+        },
         {
           tool: 'power_spectrum', tool_call_id: 'power', dataset_id: DATASET_ID, selection, period_range: null,
           data: {
@@ -1132,6 +1141,9 @@ describe('Application shell', () => {
 
     const calls = await screen.findByRole('region', { name: '执行过程' })
     expect(within(calls).getAllByText(/使用预处理结果/)).toHaveLength(1)
+    await user.click(within(calls).getByText('描述统计'))
+    expect(await screen.findByRole('img', { name: '样本分布直方图' })).toBeVisible()
+    expect(screen.getByRole('row', { name: '缺测样本数 1' })).toBeVisible()
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     const spectrum = within(calls).getByText('计算功率谱')
     await user.click(spectrum)

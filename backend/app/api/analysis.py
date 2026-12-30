@@ -10,6 +10,8 @@ from app.schemas.analysis import (
     PeriodResponse,
     PowerSpectrumRequest,
     PowerSpectrumResponse,
+    SummaryRequest,
+    SummaryResponse,
     WaveletRequest,
     WaveletResponse,
 )
@@ -65,3 +67,8 @@ def wavelet(dataset_id: str, request: WaveletRequest, store: Store) -> WaveletRe
 @router.post("/period", summary="从目标范围内的谱峰和自相关峰识别周期", responses=ANALYSIS_ERRORS)
 def period(dataset_id: str, request: PeriodRequest, store: Store) -> PeriodResponse:
     return analysis.get_period(store, dataset_id, request)
+
+
+@router.post("/summary", summary="计算描述统计与直方图", responses=ANALYSIS_ERRORS)
+def summary(dataset_id: str, request: SummaryRequest, store: Store) -> SummaryResponse:
+    return analysis.get_summary(store, dataset_id, request)
