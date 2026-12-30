@@ -15,7 +15,9 @@ from app.schemas.analysis import (
     WaveletRequest,
     WaveletResponse,
 )
+from app.schemas.spatial_statistics import SpatialStatisticsRequest, SpatialStatisticsResponse
 from app.services import analysis
+from app.services.spatial_statistics import get_spatial_statistics
 
 router = APIRouter(prefix="/api/v1/datasets/{dataset_id}/analysis", tags=["analysis"])
 ANALYSIS_ERRORS = {
@@ -72,3 +74,8 @@ def period(dataset_id: str, request: PeriodRequest, store: Store) -> PeriodRespo
 @router.post("/summary", summary="计算描述统计与直方图", responses=ANALYSIS_ERRORS)
 def summary(dataset_id: str, request: SummaryRequest, store: Store) -> SummaryResponse:
     return analysis.get_summary(store, dataset_id, request)
+
+
+@router.post("/spatial", summary="空间场统计、模态和双变量分析", responses=ANALYSIS_ERRORS)
+def spatial(dataset_id: str, request: SpatialStatisticsRequest, store: Store) -> SpatialStatisticsResponse:
+    return get_spatial_statistics(store, dataset_id, request)

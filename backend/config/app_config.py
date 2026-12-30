@@ -45,7 +45,7 @@ class AppConfig:
     logging: LoggingConfig
     max_result_values: int = 1_000_000
     # 预处理输入和中间网格的值数上限，允许先归约再返回较小的结果。
-    max_preprocess_values: int = 20_000_000
+    max_preprocess_values: int = 100_000_000
 
 
 project_root = Path(__file__).parents[2]

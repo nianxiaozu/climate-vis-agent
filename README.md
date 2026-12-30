@@ -344,6 +344,21 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 算法参考见 [SciPy 周期图](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.periodogram.html)、[Schulz 与 Mudelsee 的 REDFIT](https://doi.org/10.1016/S0098-3004(01)00044-9) 和 [Torrence 与 Compo 的小波分析指南](https://paos.colorado.edu/research/wavelets/)。
 
+## 空间分析 API
+
+工作台的「空间分析」菜单调用 `POST /api/v1/datasets/{dataset_id}/analysis/spatial`。请求包含 `method`、目标 `selection`，以及双变量分析所需的 `reference: { "dataset_id": "...", "selection": { ... } }`。响应的 `layers` 按 `[lat][lon]` 返回图层，缺测和无定义的统计量为 `null`。
+
+| `method` | 计算和输出 |
+|---|---|
+| `eof` | 对时间中心化的场分解，默认使用纬度面积权重。可指定 `modes` 和 `latitude_weighted`。每个有效模态携带空间载荷、时间系数、解释方差及比例。EOF 使用整个所选时段均有效的格点。 |
+| `trend` | 按实际时间坐标计算线性趋势，用原始 MK 趋势检验的逐点 p 值打点。顺序 MK 前后统计量在置信带内的交点给出候选突变时间步。 |
+| `linear-regression`、`theil-sen` | 用参考时间序列解释目标场，返回斜率和截距。线性回归另有相关系数和 p 值，Theil–Sen 另有斜率置信区间。 |
+| `correlation`、`lag-correlation` | 逐点 Pearson 相关。滞后相关在等间隔的公共时间轴上使用 `lags`，正滞后比较当前场与更早的参考序列值。 |
+| `pattern-correlation` | 对两个二维场或选定时段的平均场，在经纬度坐标重合的有效格点上计算非中心化型态相关。 |
+| `skewness`、`kurtosis` | 沿时间逐点计算偏度或 Pearson 峰度（正态分布为 3）。偏度结果附带正态性检验 p 值图层。 |
+
+回归和相关先按坐标取共同时间样本，再按格点去除缺测配对。显著性打点使用 `significance_level` 指定的逐点阈值，默认 0.05。MK 检验使用原始趋势检验的独立样本假设。Theil–Sen 的成对斜率计算受规模限制，可通过缩小时间或空间范围运行。
+
 ## Agent 聊天 API
 
 Agent 页面通过 `/api/v1/agent/ws` 流式接收模型正文、工具进度和分析结果。后端用 LangChain 的 `ChatOpenAI` 连接支持流式输出和函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。在 `backend/` 运行 `uv sync` 安装锁定依赖，将以下变量写入项目根目录的 `.env`，然后重启后端。`LLM_BASE_URL` 填接口前缀（例如 `https://api.openai.com/v1`）。环境变量可以覆盖 `.env` 中的值。

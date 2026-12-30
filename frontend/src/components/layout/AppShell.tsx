@@ -5,6 +5,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import type { DatasetItem } from '../../api/types'
 import { useChatData } from '../../features/chat/ChatDataContext'
 import {
+  getGroupFeatures,
   type FeatureAvailabilityMap,
   type FeatureDefinition,
 } from '../../features/registry'
@@ -70,6 +71,9 @@ export function AppShell() {
     'timeseries.powerSpectrum': analysisAvailability,
     'timeseries.wavelet': analysisAvailability,
     'timeseries.period': analysisAvailability,
+    ...Object.fromEntries(getGroupFeatures('spatial')
+      .filter(({ status }) => status === 'active')
+      .map(({ id }) => [id, analysisAvailability])),
   }
 
   function handleFeatureSelect(feature: FeatureDefinition): void {

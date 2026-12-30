@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getDimensionMapping: vi.fn(),
   getVariableData: vi.fn(),
   getSpatialField: vi.fn(),
+  getSpatialAnalysis: vi.fn(),
   getRegionalMean: vi.fn(),
   getPowerSpectrum: vi.fn(),
   getWavelet: vi.fn(),
@@ -151,6 +152,7 @@ beforeEach(() => {
   mocks.getDimensionMapping.mockReset().mockResolvedValue({ dimensions: null })
   mocks.getVariableData.mockReset()
   mocks.getSpatialField.mockReset()
+  mocks.getSpatialAnalysis.mockReset()
   mocks.getRegionalMean.mockReset()
   mocks.getPowerSpectrum.mockReset()
   mocks.getWavelet.mockReset()
@@ -166,6 +168,79 @@ beforeEach(() => {
   chartMocks.chart.resize.mockClear()
   chartMocks.chart.dispose.mockClear()
   chartMocks.chart.clear.mockClear()
+})
+
+describe('spatial analysis workspace', () => {
+  const time = [2000, 2001, 2002, 2003]
+  const response = {
+    variable: 'temperature', reference_variable: null, lat: [10, 20], lon: [100, 110], time,
+    time_unit: 'year', coefficient_units: 'K', significance_level: 0.05,
+    pattern_correlation: null, paired_cells: null, cache_hit: false, cache_key: 'spatial',
+  }
+  const field = {
+    values: [[1, 2], [3, 4]], units: null, significant: null,
+    coefficients: null, explained_variance: null, explained_variance_ratio: null,
+  }
+  const selection = {
+    variable: 'temperature', dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+  }
+
+  async function openAnalysis(user: ReturnType<typeof userEvent.setup>, name: string) {
+    await user.click(screen.getByRole('button', { name: '空间分析功能菜单' }))
+    await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name }))
+  }
+
+  it('plots the selected EOF and the corresponding time coefficients and variance', async () => {
+    const user = userEvent.setup()
+    mocks.getSpatialAnalysis.mockResolvedValue({
+      ...response, method: 'eof',
+      layers: [
+        { ...field, key: 'eof-1', label: 'EOF 1', coefficients: [1, -2, 1, 0], explained_variance: 4, explained_variance_ratio: 0.8 },
+        { ...field, key: 'eof-2', label: 'EOF 2', coefficients: [0, 2, -1, -1], explained_variance: 1, explained_variance_ratio: 0.2 },
+      ],
+    })
+    await openDataset(user, 'temperature')
+    await openAnalysis(user, 'EOF 分解')
+    await user.click(screen.getByRole('button', { name: /运行分析/ }))
+    expect(await screen.findByRole('img', { name: 'EOF 1等值图' })).toBeVisible()
+    await user.selectOptions(screen.getByRole('combobox', { name: '空间模态' }), '1')
+    expect(screen.getByRole('img', { name: 'EOF 2等值图' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'EOF 2 时间系数' })).toBeVisible()
+    expect(screen.getByText('解释方差 1（20%）')).toBeVisible()
+    expect(mocks.getSpatialAnalysis).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      method: 'eof', selection, modes: 3, latitude_weighted: true, significance_level: 0.05,
+    }, expect.any(AbortSignal))
+  })
+
+  it('keeps the reference series when the target is selected afterwards', async () => {
+    const user = userEvent.setup()
+    const predictor = { dataset_id: 'b'.repeat(32), filename: 'predictor.nc' }
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, predictor])
+    mocks.getDatasetMetadata.mockImplementation(async (id: string) => id === DATASET_ID ? BASE_METADATA : {
+      ...BASE_METADATA, filename: predictor.filename, dimensions: { age: time.length },
+      variables: [{ name: 'index', dimensions: ['age'], shape: [time.length], dtype: 'float64', attributes: {} }],
+    })
+    mocks.getSpatialAnalysis.mockResolvedValue({
+      ...response, method: 'lag-correlation', reference_variable: 'index',
+      layers: [{ ...field, key: 'lag-1', label: '滞后 +1 步', significant: [[true, false], [false, true]] }],
+    })
+    renderAtWorkspace()
+    await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
+    await openAnalysis(user, '空间相关与滞后相关')
+    await user.selectOptions(screen.getByLabelText('方法'), 'lag-correlation')
+    await user.selectOptions(screen.getByLabelText('参考数据集'), predictor.dataset_id)
+    await screen.findByRole('option', { name: 'index' })
+    await user.selectOptions(screen.getByLabelText('参考时间序列'), 'index')
+    expect(screen.getByRole('button', { name: /运行分析/ })).toBeDisabled()
+    await chooseVariable(user, 'temperature')
+    await user.click(screen.getByRole('button', { name: /运行分析/ }))
+    expect(await screen.findByRole('img', { name: '滞后 +1 步等值图' })).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: /显示显著格点/ })).toBeChecked()
+    expect(mocks.getSpatialAnalysis).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      method: 'lag-correlation', selection, lags: [-1, 0, 1], significance_level: 0.05,
+      reference: { dataset_id: predictor.dataset_id, selection: { variable: 'index', dimensions: { time: 'age', lat: null, lon: null } } },
+    }, expect.any(AbortSignal))
+  })
 })
 
 describe('time-series analysis workspace', () => {

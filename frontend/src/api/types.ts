@@ -109,6 +109,47 @@ export interface SpatialFieldResponse extends ClimatologyResponse {
   baseline_time_range: [RangeBound, RangeBound] | null
 }
 
+export type SpatialAnalysisMethod = 'eof' | 'trend' | 'linear-regression' | 'theil-sen'
+  | 'correlation' | 'lag-correlation' | 'pattern-correlation' | 'skewness' | 'kurtosis'
+
+export interface SpatialAnalysisRequest {
+  method: SpatialAnalysisMethod
+  selection: VariableDataRequest
+  reference?: { dataset_id: string; selection: VariableDataRequest }
+  modes?: number
+  latitude_weighted?: boolean
+  lags?: number[]
+  significance_level?: number
+}
+
+export interface SpatialAnalysisLayer {
+  key: string
+  label: string
+  units: string | null
+  values: (number | null)[][]
+  significant: boolean[][] | null
+  explained_variance: number | null
+  explained_variance_ratio: number | null
+  coefficients: (number | null)[] | null
+}
+
+export interface SpatialAnalysisResponse {
+  method: SpatialAnalysisMethod
+  variable: string
+  reference_variable: string | null
+  lat: number[]
+  lon: number[]
+  time: RangeBound[]
+  time_unit: string | null
+  coefficient_units: string | null
+  layers: SpatialAnalysisLayer[]
+  significance_level: number
+  pattern_correlation: number | null
+  paired_cells: number | null
+  cache_hit: boolean
+  cache_key: string
+}
+
 export interface RegionalMeanResponse {
   time: CoordinateValue[]
   values: (number | null)[]

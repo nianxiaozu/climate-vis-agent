@@ -18,7 +18,16 @@ export type FeatureAction =
   | 'data.refresh'
 
 export type TimeSeriesView = 'summary' | 'power-spectrum' | 'wavelet' | 'period'
-export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess' | TimeSeriesView
+export const SPATIAL_VIEW_TITLES = {
+  eof: 'EOF 分解',
+  'spatial-trend': '空间趋势与 MK 检验',
+  'spatial-regression': '空间回归',
+  'spatial-correlation': '空间相关与滞后相关',
+  'pattern-correlation': '型态相关',
+  'spatial-moments': '空间偏度与峰度',
+} as const
+export type SpatialAnalysisView = keyof typeof SPATIAL_VIEW_TITLES
+export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess' | TimeSeriesView | SpatialAnalysisView
 export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
 
 export interface FeatureDefinition {
@@ -46,6 +55,11 @@ export interface ToolbarGroupDefinition {
   label: string
   featureIds: readonly string[]
 }
+
+const SPATIAL_FEATURES: FeatureDefinition[] = Object.entries(SPATIAL_VIEW_TITLES).map(([view, label]) => ({
+  id: `spatial.${view.replace(/^spatial-/, '')}`, group: 'spatial', label, description: label, status: 'active',
+  route: `/workspace?view=${view as SpatialAnalysisView}`,
+}))
 
 const FEATURES: FeatureDefinition[] = [
   {
@@ -173,6 +187,7 @@ const FEATURES: FeatureDefinition[] = [
     description: '时间—空间热力图的参数与结果区域。',
     status: 'planned',
   },
+  ...SPATIAL_FEATURES,
   {
     id: 'advanced.abruptChange',
     group: 'advanced',
@@ -287,6 +302,7 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
       'spatial.selection',
       'spatial.aggregate',
       'spatial.hovmoller',
+      ...SPATIAL_FEATURES.map(({ id }) => id),
     ],
   },
   {

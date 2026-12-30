@@ -7,7 +7,7 @@ import { paintBands, pick, ticks, type Grid } from './field'
 import { FieldColorbar } from './FieldAppearance'
 import styles from './map.module.css'
 
-function FieldCanvas({ grid, scale }: { grid: Grid; scale: ColorScale }) {
+function FieldCanvas({ grid, scale, significant }: { grid: Grid; scale: ColorScale; significant?: boolean[][] }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     const canvas = ref.current!
@@ -20,16 +20,42 @@ function FieldCanvas({ grid, scale }: { grid: Grid; scale: ColorScale }) {
       const image = context.createImageData(canvas.width, canvas.height)
       paintBands(grid, image, scale)
       context.putImageData(image, 0, 0)
+      if (significant) {
+        // 每个屏幕小格只绘一点，密集网格缩小时仍保留零散的显著格点。
+        const occupied = new Set<number>()
+        const columns = Math.ceil(canvas.width / 8)
+        context.fillStyle = '#151820'
+        for (const row of grid.y.points) {
+          const y = (grid.y.max - row.coord) / grid.y.span * canvas.height
+          for (const col of grid.x.points) {
+            if (!significant[row.index]?.[col.index]) continue
+            const x = (col.coord - grid.x.min) / grid.x.span * canvas.width
+            if (x < 0 || x >= canvas.width || y < 0 || y >= canvas.height) continue
+            const key = Math.floor(y / 8) * columns + Math.floor(x / 8)
+            if (occupied.has(key)) continue
+            occupied.add(key)
+            context.fillRect(x - 1, y - 1, 3, 3)
+          }
+        }
+      }
     }
     const observer = new ResizeObserver(draw)
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [grid, scale])
+  }, [grid, scale, significant])
 
   return <canvas ref={ref} aria-hidden="true" />
 }
 
-function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?: string | null }) {
+interface MapOptions {
+  grid: Grid
+  scale: ColorScale
+  units?: string | null
+  significant?: boolean[][]
+  formatValue?: (value: number) => string
+}
+
+function MapPlot({ grid, scale, units, significant, formatValue }: MapOptions) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [cursor, setCursor] = useState<{ u: number; v: number } | null>(null)
@@ -58,7 +84,7 @@ function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?
     <div className={styles.figure}>
       <div className={styles.frame} ref={ref}
         style={{ aspectRatio: String(ratio), maxWidth: `calc(var(--contour-map-max-height, 660px) * ${ratio})` }}>
-        <FieldCanvas grid={grid} scale={scale} />
+        <FieldCanvas grid={grid} scale={scale} significant={significant} />
         <svg aria-hidden="true" viewBox={`${x.min} ${-y.max} ${x.span} ${y.span}`}>
           {[origin, origin + 360].map((shift) => (
             <path key={shift} transform={`translate(${shift} 0)`} d={coastline.path}
@@ -82,7 +108,8 @@ function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?
             transform: `translate(${dx}, ${dy})`,
           }}>
             <div>lon {sample.lon}° · lat {sample.lat}°</div>
-            <b>value {formatNumberValue(sample.value, 6)} {sample.value == null ? '' : units}</b>
+            <b>value {sample.value != null && formatValue ? formatValue(sample.value) : formatNumberValue(sample.value, 6)}
+              {sample.value != null && !formatValue && units ? ` ${units}` : ''}</b>
           </div>
         )}
       </div>
@@ -91,15 +118,10 @@ function MapPlot({ grid, scale, units }: { grid: Grid; scale: ColorScale; units?
   )
 }
 
-export function ContourMap({ grid, label, scale, units }: {
-  grid: Grid
-  label: string
-  scale: ColorScale
-  units?: string | null
-}) {
+export function ContourMap({ label, ...options }: MapOptions & { label: string }) {
   return (
     <div role="img" aria-label={label}>
-      <MapPlot grid={grid} scale={scale} units={units} />
+      <MapPlot {...options} />
     </div>
   )
 }
