@@ -24,8 +24,8 @@ PLOT_ROLES: dict[PlotTool, tuple[DimensionRole, ...]] = {
 }
 
 
-def _infer_dimensions(field: VariableMetadata) -> dict[str, str]:
-    normalized = {dim: re.sub(r"[\s-]+", "_", dim.strip().lower()) for dim in field.dimensions}
+def infer_dimensions(dimensions: list[str]) -> dict[str, str]:
+    normalized = {dim: re.sub(r"[\s-]+", "_", dim.strip().lower()) for dim in dimensions}
     mapping = {}
     for role, aliases in ROLE_ALIASES.items():
         candidates = [dim for dim, name in normalized.items() if name in aliases]
@@ -98,7 +98,7 @@ def _choose_variable(
             continue
         all_options = _dimension_options(field, coordinates)
         options = {role: all_options[role] for role in PLOT_ROLES[tool]}
-        dimensions = merge_dimension_mapping(_infer_dimensions(field), saved_mappings.get(field.name, {}))
+        dimensions = merge_dimension_mapping(infer_dimensions(field.dimensions), saved_mappings.get(field.name, {}))
         if len(_mapped_roles(dimensions, options)) == len(options):
             recognized.append(field.name)
         elif _can_map(options):
@@ -156,7 +156,7 @@ def plot_variable(
         raise AnalysisError("UNSUPPORTED_VARIABLE_TYPE", "仅支持绘制实数变量。", details={"variable": name})
 
     if selection is None:
-        selection = VariableDataRequest(variable=name, dimensions=_infer_dimensions(field))
+        selection = VariableDataRequest(variable=name, dimensions=infer_dimensions(field.dimensions))
     matrix_axes = _matrix_axes(field, tool_name)
     plot_roles = () if matrix_axes else PLOT_ROLES[tool_name]
     bounds = {"time": selection.time_range, **(selection.spatial_range or {})}

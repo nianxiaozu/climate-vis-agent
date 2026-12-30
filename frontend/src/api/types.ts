@@ -290,6 +290,7 @@ export interface AgentChatRequest {
   context: {
     dataset_id: string | null
     selection: VariableDataRequest | null
+    reference_datasets?: { dataset_id: string; selection: VariableDataRequest | null }[]
   }
 }
 
@@ -330,6 +331,12 @@ export type AgentToolResult = {
   } & (
     | { tool: 'identify_period'; data: PeriodResponse }
     | { tool: 'summarize_series'; data: SummaryResponse }
+    | {
+      tool: 'spatial_analysis'
+      reference: SpatialAnalysisRequest['reference'] | null
+      reference_filename: string | null
+      data: SpatialAnalysisResponse
+    }
     | { tool: 'power_spectrum'; period_range: [number, number] | null; data: PowerSpectrumResponse }
     | { tool: 'wavelet_analysis'; period_range: [number, number] | null; data: WaveletResponse }
   ))

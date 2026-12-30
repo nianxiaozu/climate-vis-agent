@@ -6,6 +6,7 @@ import remarkGfm from 'remark-gfm'
 import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult, ChatTimelineEntry } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
+import { SpatialAnalysisResult } from '../workspace/spatial/SpatialAnalysisResult'
 import { PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
 import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
 import workspaceStyles from '../workspace/workspace.module.css'
@@ -18,6 +19,7 @@ const TOOL_LABELS: Record<string, string> = {
   inspect_dataset: '数据集检查',
   identify_period: '周期识别',
   summarize_series: '描述统计',
+  spatial_analysis: '空间分析',
   power_spectrum: '计算功率谱',
   wavelet_analysis: '小波分析',
   preview_preprocessing: '预处理预览',
@@ -84,6 +86,10 @@ const ToolCallCard = memo(function ToolCallCard({ call, result, checkpoint, turn
         )}
         {chained && <p>输入结果编号 <code>{chained}</code></p>}
         {!!averaged?.length && <p>对 {averaged.join('、')} 等权平均</p>}
+        {result?.tool === 'spatial_analysis' && result.reference && (
+          <p>参考变量 {[result.reference_filename, result.reference.selection.variable,
+            result.reference.selection.time_range?.join(' – ')].filter(Boolean).join(' · ')}</p>
+        )}
         <p className={styles.muted}><code>{call.name}</code> · <code>{call.id}</code></p>
         {Object.keys(call.arguments).length > 0 && <pre>{JSON.stringify(call.arguments, null, 2)}</pre>}
       </div>
@@ -143,6 +149,8 @@ function ToolResultView({ result, turnId }: { result: AgentToolResult; turnId: n
       return <PeriodResult result={result.data} />
     case 'summarize_series':
       return <SummaryResult result={result.data} />
+    case 'spatial_analysis':
+      return <SpatialAnalysisResult result={result.data} />
     case 'power_spectrum':
       return <PowerSpectrumResult result={result.data} periodRange={result.period_range} />
     case 'wavelet_analysis':

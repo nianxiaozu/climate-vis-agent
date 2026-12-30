@@ -14,6 +14,8 @@ from app.services.analysis.errors import AnalysisError
 from app.services.analysis.runner import MAX_INPUT_VALUES
 from app.services.dataset_store import DatasetStore
 from app.services.derived_cache import DerivedCache
+from app.services.nodes import DatasetNodeReadError
+from app.services.preprocess_service import open_preprocessed_output
 from config.app_config import app_config
 
 SPATIAL_ANALYSIS_VERSION = 1
@@ -215,6 +217,7 @@ def _response(
 
 def get_spatial_statistics(
     store: DatasetStore, dataset_id: str, request: SpatialStatisticsRequest,
+    *, preprocess_key: str | None = None,
 ) -> SpatialStatisticsResponse:
     reference_id = request.reference.dataset_id if request.reference else dataset_id
     is_pattern = request.method == "pattern-correlation"
@@ -222,14 +225,26 @@ def get_spatial_statistics(
         # 同数据集只打开一次。跨文件按稳定顺序获取 DatasetStore 的锁。
         opened = {key: stack.enter_context(store.open_dataset(key)) for key in sorted({dataset_id, reference_id})}
         source = opened[dataset_id]
-        selected = resolve_selection(source.dataset, request.selection, spatial=not is_pattern)
+        target = source.dataset
+        if preprocess_key is not None:
+            try:
+                target = stack.enter_context(open_preprocessed_output(source.node_dir, preprocess_key))
+            except DatasetNodeReadError as exc:
+                raise AnalysisError("INPUT_RESULT_UNAVAILABLE", "预处理结果无法读取，请重新执行预处理。") from exc
+        selected = resolve_selection(target, request.selection, spatial=not is_pattern)
         other = None
         if request.reference:
             other = resolve_selection(opened[reference_id].dataset, request.reference.selection)
         options = request.model_dump(mode="json", exclude={"selection"})
+        if other is not None:
+            options["reference"] = {
+                "dataset_id": reference_id, "variable": other.variable, "dimensions": other.dimensions,
+                "ranges": other.ranges, "reduce_dims": sorted(other.reduce_dims),
+            }
         cache = DerivedCache(source.node_dir, selected, extra_parameters={
             "spatial_analysis": SPATIAL_ANALYSIS_VERSION, "options": options,
             "libraries": {name: version(name) for name in ("easyclimate", "xeofs", "scipy", "numba")},
+            **({"preprocess_key": preprocess_key} if preprocess_key is not None else {}),
         })
         operation = f"spatial_{request.method}"
         cached = cache.read_dataset(operation, validate=_check_result)

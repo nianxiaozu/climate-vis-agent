@@ -273,7 +273,11 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     schemas = {entry["function"]["name"]: entry["function"]["parameters"] for entry in first["tools"]}
     assert set(schemas) == {
         "inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field",
-        "summarize_series", "power_spectrum", "wavelet_analysis", "preview_preprocessing",
+        "summarize_series", "power_spectrum", "wavelet_analysis", "preview_preprocessing", "spatial_analysis",
+    }
+    assert set(schemas["spatial_analysis"]["properties"]["method"]["enum"]) == {
+        "eof", "trend", "linear-regression", "theil-sen", "correlation",
+        "lag-correlation", "pattern-correlation", "skewness", "kurtosis",
     }
     assert set(schemas["summarize_series"]["properties"]) == {"bins", "quantiles", "input_result_id", "reduce_dims"}
     assert schemas["inspect_dataset"]["properties"] == {}
@@ -345,6 +349,150 @@ def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id)
     followup = client.post(CHAT, json={**payload, "message": "有效样本有多少？"})
     assert followup.status_code == 200, followup.text
     assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
+
+
+@pytest.fixture
+def spatial_dataset(store):
+    time = np.arange(2000, 2020)
+    index = np.array([0., 2., 1., 4., -1.])
+    index = np.tile(index, 4)
+    field = np.stack([index, 2 * index, -index, index + 3], axis=1).reshape(-1, 2, 2)
+    dataset = xr.Dataset(
+        {
+            "temperature": (("year", "latitude", "longitude"), field, {"units": "K"}),
+            "index": ("year", index),
+            "pattern": (("latitude", "longitude"), [[1., 2.], [3., 4.]]),
+        },
+        coords={"year": time, "latitude": [10, 20], "longitude": [100, 110]},
+    )
+    return store.save_derived_dataset(dataset, "spatial.nc").dataset_id, time, index
+
+
+def test_spatial_analysis_streams_eof_and_preserves_history(agent_client, spatial_dataset):
+    client, replies, requests = agent_client
+    dataset_id, time, _ = spatial_dataset
+    conversation = str(uuid4())
+    selection = {
+        "variable": "temperature", "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+        "time_range": [2003, 2017],
+    }
+    payload = {
+        "message": "给出当前所选时段的第一个 EOF 模态", "conversation_id": conversation,
+        "context": {"dataset_id": dataset_id, "selection": selection},
+    }
+    options = {"method": "eof", "modes": 1}
+    replies.extend([
+        stream_reply([{"role": "assistant", "tool_calls": [{
+            "index": 0, **tool_call("eof", "spatial_analysis", json.dumps(options)),
+        }]}], finish="tool_calls"),
+        stream_reply([{"role": "assistant", "content": "已计算 EOF。"}]),
+        {"content": "第一模态解释了全部方差。"},
+    ])
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "chat", "request": {**payload, "create_conversation": True}})
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "tool_started"
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished"
+        assert finished["call"]["error"] is None
+        result = finished["result"]
+        assert result["data"]["time"] == time[3:18].tolist()
+        assert result["data"]["layers"][0]["coefficients"]
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "answer_delta"
+        assert socket.receive_json()["response"]["results"] == [result]
+
+    direct = client.post(f"/api/v1/datasets/{dataset_id}/analysis/spatial", json={**options, "selection": selection})
+    assert direct.status_code == 200, direct.text
+    assert direct.json() == {**result["data"], "cache_hit": True}
+    summary = json.loads(requests[1]["messages"][-1]["content"])
+    assert summary["layers"][0]["explained_variance_ratio"] == pytest.approx(1)
+    assert "coefficients" not in summary["layers"][0] and "values" not in summary["layers"][0]
+    assert client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]["response"]["results"] == [result]
+    followup = client.post(CHAT, json={**payload, "message": "第一模态解释的方差是多少？"})
+    assert followup.status_code == 200, followup.text
+    assert json.loads(requests[-1]["messages"][-2]["content"])["historical_results"] == [summary]
+
+
+def test_spatial_analysis_uses_cross_file_context_and_same_file_reference(agent_client, spatial_dataset, store):
+    client, replies, requests = agent_client
+    dataset_id, time, index = spatial_dataset
+    dataset = xr.Dataset({"predictor": ("age", index[::-1])}, coords={"age": time[::-1]})
+    reference_id = store.save_derived_dataset(dataset, "predictor.nc").dataset_id
+    reference_selection = {"variable": "predictor", "dimensions": {"time": "age"}, "time_range": [2002, 2017]}
+    payload = {
+        "message": "拿 predictor.nc 做滞后相关，同时用同文件 index 做回归。",
+        "context": {"dataset_id": dataset_id, "selection": {"variable": "temperature", "dimensions": {}}},
+    }
+    lagged = tool_call("lag", "spatial_analysis", json.dumps({
+        "method": "lag-correlation", "reference_dataset": "predictor.nc", "lags": [0, 1],
+    }))
+    regression = tool_call("regression", "spatial_analysis", json.dumps({
+        "method": "linear-regression", "reference": {"variable": "index", "time_range": [2005, 2010]},
+    }))
+    pattern = tool_call("pattern", "spatial_analysis", json.dumps({
+        "method": "pattern-correlation",
+        "target": {"variable": "temperature", "time_range": [2000, 2004]},
+        "reference": {"variable": "temperature", "time_range": [2010, 2014]},
+    }))
+    replies.extend([
+        {"tool_calls": [lagged]}, {"content": "请添加参考数据集。"},
+        {"tool_calls": [lagged, regression, pattern]}, {"content": "已完成。"},
+    ])
+    blocked = client.post(CHAT, json=payload)
+    assert blocked.status_code == 200, blocked.text
+    assert blocked.json()["tool_calls"][0]["error"]["code"] == "REFERENCE_DATASET_NOT_IN_CONTEXT"
+    payload["context"]["reference_datasets"] = [{"dataset_id": reference_id, "selection": reference_selection}]
+    response = client.post(CHAT, json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert all(call["error"] is None for call in body["tool_calls"])
+    cross_file, same_file, comparison = body["results"]
+    assert cross_file["reference"] == {
+        "dataset_id": reference_id, "selection": {**reference_selection, "spatial_range": None, "reduce_dims": None},
+    }
+    assert cross_file["reference_filename"] == "predictor.nc"
+    assert cross_file["data"]["time"] == time[2:18].tolist()
+    assert cross_file["data"]["layers"][0]["values"][0][0] == pytest.approx(1)
+    assert same_file["data"]["time"] == time[5:11].tolist()
+    assert same_file["reference"]["dataset_id"] == dataset_id
+    assert same_file["data"]["layers"][0]["values"][0][1] == pytest.approx(2)
+    assert comparison["data"]["pattern_correlation"] == pytest.approx(1)
+    assert comparison["selection"]["time_range"] == [2000, 2004]
+    assert comparison["reference"]["selection"]["time_range"] == [2010, 2014]
+    model_context = json.loads(requests[2]["messages"][-1]["content"])
+    assert model_context["reference_datasets"][0]["filename"] == "predictor.nc"
+    assert reference_id not in requests[2]["messages"][-1]["content"]
+
+
+def test_spatial_analysis_can_use_preprocessed_output(agent_client, spatial_dataset):
+    client, replies, _ = agent_client
+    dataset_id, _, _ = spatial_dataset
+    payload = {
+        "message": "标准化之后执行 EOF",
+        "context": {"dataset_id": dataset_id, "selection": {
+            "variable": "temperature", "dimensions": {"time": "year", "lat": "latitude", "lon": "longitude"},
+        }},
+    }
+
+    def use_preview(request):
+        preview = json.loads(request["messages"][-1]["content"])
+        return {"tool_calls": [tool_call("chain", "spatial_analysis", json.dumps({
+            "method": "eof", "input_result_id": preview["result_id"],
+        }))]}
+
+    replies.extend([
+        {"tool_calls": [tool_call("preview", "preview_preprocessing", '{"operations":[{"op":"standardize"}]}')]},
+        use_preview, {"content": "已完成。"},
+    ])
+    response = client.post(CHAT, json=payload)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert all(call["error"] is None for call in body["tool_calls"])
+    preview, eof = body["results"]
+    assert eof["input_result_id"] == preview["result_id"]
+    assert eof["data"]["coefficient_units"] == preview["data"]["units"]
+    assert eof["data"]["coefficient_units"] != "K"
 
 
 def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client, dataset_id):

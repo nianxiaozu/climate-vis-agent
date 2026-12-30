@@ -1,12 +1,62 @@
 """提供简短的计算摘要，将完整数组保留给前端和会话历史。"""
 
+import numpy as np
 from pydantic import JsonValue
 
-from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, SummaryResult, WaveletResult
+from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, SpatialResult, SummaryResult, WaveletResult
+
+
+def _spatial_summary(result: SpatialResult) -> dict[str, JsonValue]:
+    data = result.data
+    layers: list[JsonValue] = []
+    for layer in data.layers:
+        values = np.asarray(layer.values, dtype=float)
+        present = values[np.isfinite(values)]
+        item: dict[str, JsonValue] = {
+            "label": layer.label, "units": layer.units, "valid_cells": int(present.size),
+        }
+        if present.size and layer.key == "change":
+            item["candidate_time_range"] = [
+                data.time[int(present.min()) - 1], data.time[int(present.max()) - 1],
+            ]
+        elif present.size:
+            item.update(minimum=float(present.min()), maximum=float(present.max()))
+        if layer.significant is not None:
+            item["significant_cells"] = int(np.count_nonzero(layer.significant))
+        if layer.explained_variance_ratio is not None:
+            item.update(
+                explained_variance=layer.explained_variance,
+                explained_variance_ratio=layer.explained_variance_ratio,
+            )
+        layers.append(item)
+    summary: dict[str, JsonValue] = {
+        "method": data.method,
+        "sample_count": len(data.time),
+        "time_unit": data.time_unit,
+        "time_range": [data.time[0], data.time[-1]] if data.time else None,
+        "grid_shape": [len(data.lat), len(data.lon)],
+        "significance_level": data.significance_level,
+        "layers": layers,
+    }
+    if result.reference is not None:
+        summary.update(
+            reference_variable=data.reference_variable,
+            reference_filename=result.reference_filename,
+            reference_time_range=(
+                list(result.reference.selection.time_range) if result.reference.selection.time_range else None
+            ),
+        )
+    if data.method == "pattern-correlation":
+        summary.update(
+            pattern_correlation=data.pattern_correlation,
+            paired_cells=data.paired_cells,
+            target_time_range=list(result.selection.time_range) if result.selection.time_range else None,
+        )
+    return summary
 
 
 def analysis_summary(
-    result: PowerSpectrumResult | PreprocessingResult | SummaryResult | WaveletResult,
+    result: PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult,
 ) -> dict[str, JsonValue]:
     data = result.data
     summary: dict[str, JsonValue] = {"tool": result.tool, "variable": data.variable}
@@ -27,6 +77,9 @@ def analysis_summary(
     if isinstance(result, SummaryResult):
         summary.update(result.data.model_dump(mode="json", exclude={"cache_key", "cache_hit", "histogram"}))
         summary["histogram_bins"] = len(result.data.histogram.counts)
+        return summary
+    if isinstance(result, SpatialResult):
+        summary.update(_spatial_summary(result))
         return summary
 
     summary.update(

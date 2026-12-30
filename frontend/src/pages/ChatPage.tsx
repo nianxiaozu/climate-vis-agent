@@ -40,9 +40,17 @@ export function ChatPage() {
   }, [lastTurn])
 
   function sendMessage() {
+    const references = entries.flatMap(({ dataset: item }) => {
+      if (item.dataset_id === activeId) return []
+      return [{
+        dataset_id: item.dataset_id,
+        selection: controls[item.dataset_id]?.analysis.selectionResult.selection ?? null,
+      }]
+    })
     send({
       dataset_id: dataset?.dataset_id ?? null,
       selection,
+      ...(references.length > 0 && { reference_datasets: references }),
     }, dataset?.filename ?? null)
   }
 

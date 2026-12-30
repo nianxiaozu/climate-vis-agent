@@ -16,11 +16,12 @@ from langgraph.types import Command
 from app.agent.model import ModelError, invoke_chat_model, reasoning_summary, visible_answer
 from app.agent.plotting import plot_summary
 from app.agent.result_summaries import analysis_summary
+from app.agent.spatial import attached_datasets
 from app.agent.tools import TOOLS, ToolContext, publish_tool_result, record_tool_call, rejected_tool_call
 from app.schemas.agent import (
     ChatContext, ChatRequest, ChatResponse, ChatTimelineEntry, ChatTimelineReply, ChatTimelineTool,
     ConversationTurn, PeriodResult, PlotResult,
-    PowerSpectrumResult, PreprocessingResult, SummaryResult, WaveletResult,
+    PowerSpectrumResult, PreprocessingResult, SpatialResult, SummaryResult, WaveletResult,
 )
 from app.schemas.agent_stream import ModelStarted, PublishProgress
 from app.schemas.datasets import DimensionMapping
@@ -31,13 +32,16 @@ MAX_TOOL_CALLS = 10
 HISTORY_TURN_LIMIT = 6
 HISTORY_TOKEN_LIMIT = 4000
 SYSTEM_PROMPT = """你是气候数据分析助手。根据用户的消息和当前数据选择决定是否调用工具。
-只使用当前数据集。分析的时间轴、归约方式或周期单位不明确时，查看元数据或请用户澄清。
+使用当前数据集作为分析目标。空间双变量分析还可使用用户添加到当前聊天数据上下文的参考文件。分析的时间轴、归约方式或周期单位不明确时，查看元数据或请用户澄清。
 用户给出的时间和经纬度范围与数据坐标范围取交集，筛选边界无需对齐坐标点。直接使用用户给出的范围。
 用户要求绘制时间序列或空间场时，分别调用 plot_time_series 或 plot_spatial_field。绘图维度不明确时也调用工具，由前端提示用户选择映射。
 即使当前只选了数据集，也可以直接调用绘图工具自动匹配唯一变量。有多个候选时请用户指定变量。
 绘图工具成功后，图会显示在聊天中。说明使用的变量及实际平均的维度。
 用 power_spectrum 计算周期图或 REDFIT 功率谱，用 wavelet_analysis 计算小波谱。小波分析和 REDFIT 需要一维序列。
 用 summarize_series 计算一维序列的样本数、均值、离散度、分位数和直方图。根据工具结果说明缺测数量和变量单位。
+用 spatial_analysis 执行 EOF（eof）、空间趋势与 MK 检验（trend）、线性回归（linear-regression）、Theil–Sen（theil-sen）、空间相关（correlation）、滞后相关（lag-correlation）、型态相关（pattern-correlation）、偏度（skewness）和峰度（kurtosis）。
+空间分析默认沿用当前变量和范围。用户明确指定目标变量、时间或经纬度范围时可传 target。回归和相关需要参考时间序列，型态相关需要参考经纬度场。同文件比较传 reference；跨文件比较用 reference_dataset 指定已添加的文件名，省略 reference 时沿用该文件已选变量。两者都省略时仅在恰好有一个已选变量的参考文件时使用它。参考文件和维度不明确时询问用户。
+滞后相关的正滞后表示用更早的参考序列值与目标场配对。MK 突变交点是候选时点，显著格点为逐点检验。型态相关是非中心化型态相似度。
 用户要求先平均再做时序分析时，直接将对应的实际维度名传给分析工具的 reduce_dims。沿纬度平均只归约 lat 角色映射的维度，沿经纬度平均使用 lat 和 lon 对应的维度。需要核对实际维度时调用 inspect_dataset。
 用 preview_preprocessing 预览去趋势、标准化、滑动平均和去季节循环。按用户要求排列步骤，省略维度时使用已映射的时间维度。
 根据用户指定的输入区分独立执行和链式执行。用户说「分别」或明确指定分析原数据时，即使指定了先后顺序，分析工具也省略 input_result_id，读取当前选择。
@@ -147,7 +151,7 @@ def _history_messages(
                 })
             elif isinstance(result, PlotResult):
                 evidence.append(plot_summary(result))
-            elif isinstance(result, (PowerSpectrumResult, WaveletResult, PreprocessingResult, SummaryResult)):
+            elif isinstance(result, (PowerSpectrumResult, WaveletResult, PreprocessingResult, SpatialResult, SummaryResult)):
                 summary = analysis_summary(result)
                 if result.dataset_id != current.dataset_id:
                     summary.pop("result_id", None)
@@ -193,6 +197,7 @@ class ClimateAgent:
         *, saved_plot_mappings: dict[str, DimensionMapping] | None = None, publish: PublishProgress | None = None,
     ) -> ChatResponse:
         context = request.context
+        references = attached_datasets(store, context.reference_datasets, context.dataset_id)
         previous_preprocessing = {
             result.result_id: result
             for turn in history[-HISTORY_TURN_LIMIT:] if turn.response is not None
@@ -205,6 +210,11 @@ class ClimateAgent:
             "dataset_selected": context.dataset_id is not None,
             "selection": context.selection.model_dump(mode="json") if context.selection else None,
         }
+        if references:
+            user_input["reference_datasets"] = [
+                {"filename": item.filename, "selection": item.selection.model_dump(mode="json") if item.selection else None}
+                for item in references
+            ]
         state: ChatState = {
             "messages": [
                 SystemMessage(content=SYSTEM_PROMPT),
@@ -214,11 +224,12 @@ class ClimateAgent:
             "limit_reached": False,
         }
         previous_message_count = len(state["messages"])
-        # 同一轮只访问一个数据集。保留工具执行顺序，避免并行占用计算资源。
+        # 保留工具执行顺序，避免并行占用计算资源。
         config = {"max_concurrency": 1, "recursion_limit": 3 * MAX_TOOL_CALLS + 2}
         tool_context = ToolContext(
             store=store, selection=context.selection, dataset_id=context.dataset_id,
             saved_plot_mappings=saved_plot_mappings or {}, previous_preprocessing=previous_preprocessing,
+            reference_datasets=references,
             streaming=publish is not None,
         )
         if publish is None:

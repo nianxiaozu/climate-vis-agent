@@ -17,12 +17,10 @@ class SpatialReference(BaseModel):
     selection: VariableDataRequest
 
 
-class SpatialStatisticsRequest(BaseModel):
+class SpatialStatisticsOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     method: SpatialMethod
-    selection: VariableDataRequest
-    reference: SpatialReference | None = None
     modes: int = Field(default=3, strict=True, ge=1, le=10)
     latitude_weighted: bool = True
     lags: list[Annotated[int, Field(strict=True, ge=-120, le=120)]] = Field(
@@ -31,14 +29,26 @@ class SpatialStatisticsRequest(BaseModel):
     significance_level: Literal[0.01, 0.05, 0.1] = 0.05
 
     @model_validator(mode="after")
-    def check_reference(self) -> "SpatialStatisticsRequest":
-        needs_reference = self.method in {
-            "linear-regression", "theil-sen", "correlation", "lag-correlation", "pattern-correlation",
-        }
-        if needs_reference != (self.reference is not None):
-            raise ValueError("请为双变量分析选择参考变量。")
+    def check_lags(self) -> "SpatialStatisticsOptions":
         if self.method == "lag-correlation" and len(set(self.lags)) != len(self.lags):
             raise ValueError("滞后步数不能重复。")
+        return self
+
+    @property
+    def needs_reference(self) -> bool:
+        return self.method in {
+            "linear-regression", "theil-sen", "correlation", "lag-correlation", "pattern-correlation",
+        }
+
+
+class SpatialStatisticsRequest(SpatialStatisticsOptions):
+    selection: VariableDataRequest
+    reference: SpatialReference | None = None
+
+    @model_validator(mode="after")
+    def check_reference(self) -> "SpatialStatisticsRequest":
+        if self.needs_reference != (self.reference is not None):
+            raise ValueError("请为双变量分析选择参考变量。")
         return self
 
 

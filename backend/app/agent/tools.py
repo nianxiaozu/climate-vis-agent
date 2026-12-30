@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveInt, Valid
 
 from app.agent.plotting import plot_summary, plot_variable
 from app.agent.result_summaries import analysis_summary
+from app.agent.spatial import AttachedDataset, combine_selection, prepare_selection, select_reference_dataset, variable_axes
 from app.core.errors import ApiError, ErrorDetail
 from app.processing.preprocess.time_series import DeseasonalizeParams, DetrendParams, SmoothParams, StandardizeParams
 from app.schemas.agent import (
@@ -28,6 +29,7 @@ from app.schemas.agent import (
     PlotTool,
     PowerSpectrumResult,
     PreprocessingResult,
+    SpatialResult,
     SummaryResult,
     ToolCallRecord,
     ToolResult,
@@ -45,11 +47,13 @@ from app.schemas.analysis import (
 from app.schemas.agent_stream import PublishProgress, ToolFinished, ToolStarted
 from app.schemas.datasets import DimensionMapping, Selection, VariableDataRequest, VariableMetadata
 from app.schemas.preprocess import OperationSpec, PreprocessRequest
+from app.schemas.spatial_statistics import SpatialReference, SpatialStatisticsOptions, SpatialStatisticsRequest
 from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_summary, get_wavelet
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
 from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
 from app.services.preprocess_service import get_preprocess
+from app.services.spatial_statistics import get_spatial_statistics
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,7 @@ class ToolContext:
     dataset_id: str | None
     saved_plot_mappings: dict[str, DimensionMapping] = field(default_factory=dict)
     previous_preprocessing: dict[str, PreprocessingResult] = field(default_factory=dict)
+    reference_datasets: tuple[AttachedDataset, ...] = ()
     streaming: bool = False
 
     def require_dataset(self) -> str:
@@ -108,6 +113,18 @@ class SummaryArguments(AnalysisArguments):
         max_length=9, description="要计算的分位数，取 0 到 1。空列表表示不计算分位数。",
     )
     bins: int = Field(default=20, ge=2, le=200, description="直方图的分箱数。")
+
+
+class SpatialArguments(AnalysisArguments, SpatialStatisticsOptions):
+    target: VariableDataRequest | None = Field(
+        default=None, description="用户明确指定的目标变量、维度或范围。省略时使用当前选择。",
+    )
+    reference: VariableDataRequest | None = Field(
+        default=None, description="参考变量及其维度或范围。回归和相关使用一维序列，型态相关使用经纬度场。",
+    )
+    reference_dataset: str | None = Field(
+        default=None, min_length=1, description="跨文件时填写已添加到聊天上下文的参考文件名。同文件比较时省略。",
+    )
 
 
 class PlotArguments(ToolArguments):
@@ -225,6 +242,25 @@ def inspect_dataset(
     )
 
 
+def _preprocessing_result(
+    runtime: ToolRuntime[ToolContext, MessagesState], input_result_id: str,
+) -> PreprocessingResult:
+    context = runtime.context
+    upstream = context.previous_preprocessing.get(input_result_id)
+    for message in reversed(runtime.state["messages"]):
+        if not isinstance(message, ToolMessage) or not isinstance(message.artifact, ToolExecution):
+            continue
+        result = message.artifact.result
+        if isinstance(result, PreprocessingResult) and result.result_id == input_result_id:
+            upstream = result
+            break
+    if upstream is None or upstream.dataset_id != context.dataset_id:
+        raise AnalysisError(
+            "INPUT_RESULT_NOT_FOUND", "找不到当前数据集的预处理结果。请先成功执行预处理，再引用返回的结果编号。"
+        )
+    return upstream
+
+
 def _analysis_input(
     runtime: ToolRuntime[ToolContext, MessagesState],
     input_result_id: str | None,
@@ -239,20 +275,7 @@ def _analysis_input(
             selection = selection.model_copy(update={"reduce_dims": reduce_dims})
         return selection, None
 
-    upstream = context.previous_preprocessing.get(input_result_id)
-    for message in reversed(runtime.state["messages"]):
-        if not isinstance(message, ToolMessage) or not isinstance(message.artifact, ToolExecution):
-            continue
-        result = message.artifact.result
-        if isinstance(result, PreprocessingResult) and result.result_id == input_result_id:
-            upstream = result
-            break
-    if upstream is None or upstream.dataset_id != context.dataset_id:
-        raise AnalysisError(
-            "INPUT_RESULT_NOT_FOUND", "找不到当前数据集的预处理结果。请先成功执行预处理，再引用返回的结果编号。"
-        )
-
-    source = upstream.data
+    source = _preprocessing_result(runtime, input_result_id).data
     if reduce_dims is None and context.selection and context.selection.variable == source.variable:
         reduce_dims = context.selection.reduce_dims
     if reduce_dims is None and requires_1d:
@@ -308,6 +331,74 @@ def summarize_series(
         tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
         input_result_id=input_result_id,
         data=get_summary(context.store, dataset_id, request, preprocess_key=preprocess_key),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
+def _spatial_reference(
+    context: ToolContext, dataset_id: str, options: SpatialStatisticsOptions,
+    reference: VariableDataRequest | None, filename: str | None,
+) -> tuple[SpatialReference | None, str | None]:
+    if not options.needs_reference:
+        if reference is not None or filename is not None:
+            raise AnalysisError("INVALID_TOOL_ARGUMENTS", "该空间分析方法无需参考变量。")
+        return None, None
+    configured = context.selection
+    current = dataset_id
+    if filename is not None:
+        attached = select_reference_dataset(context.reference_datasets, filename)
+        dataset_id, configured, filename = attached.dataset_id, attached.selection, attached.filename
+    elif reference is None:
+        attached = [item for item in context.reference_datasets if item.selection is not None]
+        if len(attached) != 1:
+            raise AnalysisError("MISSING_REFERENCE_SELECTION", "请指定同文件的参考变量，或选择侧栏中的参考数据集和变量。")
+        dataset_id, configured, filename = attached[0].dataset_id, attached[0].selection, attached[0].filename
+    selection = combine_selection(configured, reference)
+    roles = ("lat", "lon") if options.method == "pattern-correlation" else ("time",)
+    saved = context.saved_plot_mappings.get(selection.variable) if dataset_id == current else None
+    selection = prepare_selection(selection, variable_axes(context.store, dataset_id, selection.variable), roles, saved=saved)
+    return SpatialReference(dataset_id=dataset_id, selection=selection), filename
+
+
+@tool(args_schema=SpatialArguments, response_format="content_and_artifact")
+def spatial_analysis(
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    target: VariableDataRequest | None = None,
+    reference: VariableDataRequest | None = None,
+    reference_dataset: str | None = None,
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
+) -> tuple[str, SpatialResult]:
+    """计算 EOF、空间趋势及 MK 检验、线性回归、Theil–Sen、相关或滞后相关、型态相关、偏度与峰度。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    parsed = SpatialStatisticsOptions(**options)
+    roles = ("lat", "lon") if parsed.method == "pattern-correlation" else ("time", "lat", "lon")
+    preprocess_key = None
+    if input_result_id is not None:
+        source = _preprocessing_result(runtime, input_result_id).data
+        if target is not None and target.variable != source.variable:
+            raise AnalysisError("VARIABLE_SELECTION_CONFLICT", "指定变量与引用的预处理结果不一致。")
+        base = VariableDataRequest(variable=source.variable, dimensions=source.dimensions)
+        if context.selection and context.selection.variable == source.variable:
+            base = base.model_copy(update={"reduce_dims": context.selection.reduce_dims})
+        selection = combine_selection(base, target)
+        axes = dict(zip(source.dims, source.shape))
+        saved = None
+        preprocess_key = source.cache_key
+    else:
+        selection = combine_selection(context.selection, target)
+        axes = variable_axes(context.store, dataset_id, selection.variable)
+        saved = context.saved_plot_mappings.get(selection.variable)
+    selection = prepare_selection(selection, axes, roles, saved=saved, reduce_dims=reduce_dims)
+    other, filename = _spatial_reference(context, dataset_id, parsed, reference, reference_dataset)
+    request = SpatialStatisticsRequest(selection=selection, reference=other, **parsed.model_dump())
+    result = SpatialResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=selection,
+        input_result_id=input_result_id, reference=other, reference_filename=filename,
+        data=get_spatial_statistics(context.store, dataset_id, request, preprocess_key=preprocess_key),
     )
     return json.dumps(analysis_summary(result), ensure_ascii=False), result
 
@@ -416,7 +507,7 @@ def plot_spatial_field(
 
 TOOLS = (
     inspect_dataset, identify_period, plot_time_series, plot_spatial_field,
-    summarize_series, power_spectrum, wavelet_analysis, preview_preprocessing,
+    summarize_series, power_spectrum, wavelet_analysis, preview_preprocessing, spatial_analysis,
 )
 
 

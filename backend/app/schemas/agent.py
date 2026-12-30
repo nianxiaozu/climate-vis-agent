@@ -10,9 +10,17 @@ from app.core.errors import ErrorDetail
 from app.schemas.analysis import PeriodResponse, PowerSpectrumResponse, SummaryResponse, WaveletResponse
 from app.schemas.datasets import DimensionMapping, DimensionRole, Selection, VariableDataRequest, VariableDataResponse
 from app.schemas.preprocess import PreprocessResponse
+from app.schemas.spatial_statistics import SpatialReference, SpatialStatisticsResponse
 
 
 PlotTool = Literal["plot_time_series", "plot_spatial_field"]
+
+
+class ChatReferenceDataset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    selection: VariableDataRequest | None = None
 
 
 class ChatContext(BaseModel):
@@ -20,6 +28,7 @@ class ChatContext(BaseModel):
 
     dataset_id: str | None = Field(default=None, pattern="^[0-9a-f]{32}$")
     selection: VariableDataRequest | None = None
+    reference_datasets: list[ChatReferenceDataset] = Field(default_factory=list)
 
 
 class ChatRequest(BaseModel):
@@ -69,33 +78,40 @@ class DatasetInspectionResult(BaseModel):
     data: DatasetInspection
 
 
-class TimeSeriesResult(BaseModel):
+class AnalysisResult(BaseModel):
     tool_call_id: str
     dataset_id: str
     selection: VariableDataRequest
     input_result_id: str | None = None
 
 
-class PeriodResult(TimeSeriesResult):
+class PeriodResult(AnalysisResult):
     tool: Literal["identify_period"] = "identify_period"
     data: PeriodResponse
 
 
-class SummaryResult(TimeSeriesResult):
+class SummaryResult(AnalysisResult):
     tool: Literal["summarize_series"] = "summarize_series"
     data: SummaryResponse
 
 
-class PowerSpectrumResult(TimeSeriesResult):
+class PowerSpectrumResult(AnalysisResult):
     tool: Literal["power_spectrum"] = "power_spectrum"
     period_range: tuple[float, float] | None
     data: PowerSpectrumResponse
 
 
-class WaveletResult(TimeSeriesResult):
+class WaveletResult(AnalysisResult):
     tool: Literal["wavelet_analysis"] = "wavelet_analysis"
     period_range: tuple[int, int] | None
     data: WaveletResponse
+
+
+class SpatialResult(AnalysisResult):
+    tool: Literal["spatial_analysis"] = "spatial_analysis"
+    reference: SpatialReference | None = None
+    reference_filename: str | None = None
+    data: SpatialStatisticsResponse
 
 
 class PreprocessingResult(BaseModel):
@@ -134,7 +150,7 @@ class ResumePlotRequest(BaseModel):
 
 ToolResult = Annotated[
     DatasetInspectionResult | PeriodResult | PlotResult | PowerSpectrumResult
-    | SummaryResult | WaveletResult | PreprocessingResult,
+    | SpatialResult | SummaryResult | WaveletResult | PreprocessingResult,
     Field(discriminator="tool"),
 ]
 

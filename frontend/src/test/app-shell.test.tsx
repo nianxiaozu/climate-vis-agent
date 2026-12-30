@@ -844,6 +844,10 @@ describe('Application shell', () => {
       context: {
         dataset_id: DATASET_ID,
         selection: { variable: 'temperature', dimensions: { time: 'time', lat: 'lat', lon: null }, time_range: [1900, 2000] },
+        reference_datasets: [{
+          dataset_id: other.dataset_id,
+          selection: { variable: 'precipitation', dimensions: { time: 'time', lat: 'lat', lon: null } },
+        }],
       },
     }), expect.any(AbortSignal), expect.any(Function))
 
@@ -1089,6 +1093,7 @@ describe('Application shell', () => {
       answer: '已完成工作台分析。',
       tool_calls: [
         { id: 'summary', name: 'summarize_series', arguments: {}, duration_ms: 10, error: null },
+        { id: 'eof', name: 'spatial_analysis', arguments: { method: 'eof' }, duration_ms: 11, error: null },
         { id: 'power', name: 'power_spectrum', arguments: {}, duration_ms: 12, error: null },
         { id: 'wavelet', name: 'wavelet_analysis', arguments: {}, duration_ms: 13, error: null },
         { id: 'preview', name: 'preview_preprocessing', arguments: {}, duration_ms: 14, error: null },
@@ -1100,6 +1105,18 @@ describe('Application shell', () => {
             ...base, unit: 'K', total_count: 3, valid_count: 2, missing_count: 1,
             mean: 2, std: 1.414214, variance: 2, minimum: 1, maximum: 3, range: 2, skewness: null, kurtosis: null,
             quantiles: { '0.5': 2 }, histogram: { edges: [1, 2, 3], counts: [1, 1] },
+          },
+        },
+        {
+          tool: 'spatial_analysis', tool_call_id: 'eof', dataset_id: DATASET_ID, selection,
+          reference: null, reference_filename: null,
+          data: {
+            ...base, method: 'eof', reference_variable: null, lat: [10, 20], lon: [100, 110],
+            time, coefficient_units: 'K', significance_level: 0.05, pattern_correlation: null, paired_cells: null,
+            layers: [{
+              key: 'eof-1', label: 'EOF 1', units: null, values: [[1, 2], [3, 4]], significant: null,
+              explained_variance: 3, explained_variance_ratio: 0.75, coefficients: [-1, 0, 1],
+            }],
           },
         },
         {
@@ -1144,6 +1161,11 @@ describe('Application shell', () => {
     await user.click(within(calls).getByText('描述统计'))
     expect(await screen.findByRole('img', { name: '样本分布直方图' })).toBeVisible()
     expect(screen.getByRole('row', { name: '缺测样本数 1' })).toBeVisible()
+    await user.click(within(calls).getByText('空间分析'))
+    const modes = within(await screen.findByRole('region', { name: 'EOF 空间模态' }))
+    expect(modes.getByRole('img', { name: 'EOF 1等值图' })).toBeVisible()
+    expect(modes.getByRole('img', { name: 'EOF 1 时间系数' })).toBeVisible()
+    expect(modes.getByText('解释方差 3（75%）')).toBeVisible()
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     const spectrum = within(calls).getByText('计算功率谱')
     await user.click(spectrum)
