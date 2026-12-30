@@ -98,6 +98,17 @@ export interface ClimatologyResponse {
   cache_key?: string
 }
 
+export type SpatialFieldMethod = 'climatology' | 'std' | 'difference'
+
+export type SpatialFieldRequest = VariableDataRequest & (
+  | { method: 'climatology' | 'std' }
+  | { method: 'difference'; baseline_time_range: [RangeBound, RangeBound] }
+)
+
+export interface SpatialFieldResponse extends ClimatologyResponse {
+  baseline_time_range: [RangeBound, RangeBound] | null
+}
+
 export interface RegionalMeanResponse {
   time: CoordinateValue[]
   values: (number | null)[]

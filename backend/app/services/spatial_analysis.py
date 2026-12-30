@@ -1,6 +1,7 @@
 """编排数据选择、派生结果复用与 API 响应构建。"""
 
 from math import prod
+from typing import Any
 
 import xarray as xr
 
@@ -10,12 +11,16 @@ from app.processing.serialization import coordinate_values, text_attribute, to_j
 from app.processing.preprocess.spatial_field import (
     compute_climatology,
     compute_regional_mean,
+    compute_spatial_difference,
+    compute_spatial_std,
 )
 from app.schemas.datasets import (
     ClimatologyResponse,
     DimensionMapping,
     RegionalMeanResponse,
     Selection,
+    SpatialFieldRequest,
+    SpatialFieldResponse,
     VariableDataRequest,
     VariableDataResponse,
     VariablePreviewResponse,
@@ -135,8 +140,25 @@ def _get_climatology(
     return field, False
 
 
+def _field_payload(
+    result: xr.DataArray, selected: ResolvedSelection, cache: DerivedCache, hit: bool,
+) -> dict[str, Any]:
+    lat, lon = selected.dimensions["lat"], selected.dimensions["lon"]
+    field = result.transpose(lat, lon)
+    return {
+        "lat": coordinate_values(field, lat),
+        "lon": coordinate_values(field, lon),
+        "values": to_json_safe(field.values),
+        "time_count": selected.data.sizes[selected.dimensions["time"]],
+        "units": text_attribute(field, "units"),
+        "long_name": text_attribute(field, "long_name"),
+        "cache_hit": hit,
+        "cache_key": cache.key,
+    }
+
+
 def get_climatology(
-    store: DatasetStore, dataset_id: str, selection: Selection
+    store: DatasetStore, dataset_id: str, selection: Selection,
 ) -> ClimatologyResponse:
     with store.open_dataset(dataset_id) as opened:
         selected = resolve_selection(opened.dataset, selection, spatial=True)
@@ -144,16 +166,49 @@ def get_climatology(
         _check_output(selected.data, [lat, lon])
         cache = DerivedCache(opened.node_dir, selected)
         result, hit = _get_climatology(selected, cache)
-        field = result.transpose(lat, lon)
-        return ClimatologyResponse(
-            lat=coordinate_values(field, lat),
-            lon=coordinate_values(field, lon),
-            values=to_json_safe(field.values),
-            time_count=selected.data.sizes[selected.dimensions["time"]],
-            units=text_attribute(field, "units"),
-            long_name=text_attribute(field, "long_name"),
-            cache_hit=hit,
-            cache_key=cache.key,
+        return ClimatologyResponse(**_field_payload(result, selected, cache, hit))
+
+
+def _resolve_baseline(dataset: xr.Dataset, request: SpatialFieldRequest) -> ResolvedSelection:
+    baseline_request = request.model_copy(update={"time_range": request.baseline_time_range})
+    try:
+        return resolve_selection(dataset, baseline_request, spatial=True)
+    except ApiError as exc:
+        if exc.details.get("field") != "time_range":
+            raise
+        raise ApiError(
+            status_code=exc.status_code, code=exc.code, message="基准时段范围无效。",
+            details={**exc.details, "field": "baseline_time_range"},
+        ) from exc
+
+
+def get_spatial_field(
+    store: DatasetStore, dataset_id: str, request: SpatialFieldRequest,
+) -> SpatialFieldResponse:
+    with store.open_dataset(dataset_id) as opened:
+        selected = resolve_selection(opened.dataset, request, spatial=True)
+        _check_output(selected.data, [selected.dimensions["lat"], selected.dimensions["lon"]])
+        if request.method == "climatology":
+            cache = DerivedCache(opened.node_dir, selected)
+            result, hit = _get_climatology(selected, cache)
+            return SpatialFieldResponse(**_field_payload(result, selected, cache, hit))
+
+        baseline = _resolve_baseline(opened.dataset, request) if request.method == "difference" else None
+        baseline_range = baseline.ranges["time"] if baseline is not None else None
+        cache = DerivedCache(
+            opened.node_dir, selected,
+            extra_parameters={"method": request.method, "baseline_time_range": baseline_range},
+        )
+        operation = f"spatial_field_{request.method}"
+        cached = cache.read(operation)
+        if cached is None:
+            field = compute_spatial_difference(selected, baseline) if baseline else compute_spatial_std(selected)
+            result = cache.write(operation, field)
+        else:
+            result, _ = cached
+        return SpatialFieldResponse(
+            **_field_payload(result, selected, cache, cached is not None),
+            baseline_time_range=baseline_range,
         )
 
 

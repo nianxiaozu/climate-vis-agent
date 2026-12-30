@@ -1,17 +1,20 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 
-import { getClimatology, getRegionalMean, getVariableData } from '../../api/client'
-import type { RoleKey, SelectionRequest, VariableDataResponse } from '../../api/types'
+import { getRegionalMean, getSpatialField, getVariableData } from '../../api/client'
+import type {
+  RangeBound, RoleKey, SelectionRequest, SpatialFieldMethod, SpatialFieldRequest, VariableDataRequest, VariableDataResponse,
+} from '../../api/types'
 import { EChartBox } from '../../components/charts/EChartBox'
 import { EmptyState } from '../../components/common/EmptyState'
 import { buildLineOption, buildMatrixFieldOption, formatNumberValue } from './chartOptions'
 import { useDatasetSession } from './DatasetSessionContext'
-import { planVariableResult, type ResultView, type VariableResultPlan } from './dimensionMapping'
+import { planVariableResult, type ResultView } from './dimensionMapping'
 import type { ColorRange, ColorScale } from './map/colorScale'
 import { ContourMap } from './map/ContourMap'
 import { prepareField, type SpatialField } from './map/field'
 import { DenseMatrixPlot } from './map/DenseMatrixPlot'
 import { FieldAppearance, FieldColorbar } from './map/FieldAppearance'
+import { FIELD_LABELS, SpatialFieldControls } from './map/SpatialFieldControls'
 import { useAbortableQuery } from './useAbortableQuery'
 import {
   asNumericMatrix,
@@ -22,36 +25,30 @@ import {
   squeezeVariableData,
   transposeMatrix,
 } from './variableData'
-import { useWorkspaceAnalysis } from './WorkspaceAnalysisContext'
+import { useWorkspaceAnalysis, type DatasetAnalysisValue } from './WorkspaceAnalysisContext'
 import { RequestError, RequestLoading, ResultHeader } from './WorkspaceRequestFeedback'
 import styles from './workspace.module.css'
 
-type ResultRequest = {
-  plan: Exclude<VariableResultPlan, { kind: 'unavailable' }>
-  selection: SelectionRequest
-}
-
-const LOADING_LABEL = {
-  climatology: '正在计算气候态空间场…',
-  'regional-mean': '正在计算区域平均序列…',
-  variable: '正在加载结果…',
-}
+type ResultRequest =
+  | { kind: 'spatial-field'; body: SpatialFieldRequest }
+  | { kind: 'regional-mean'; body: SelectionRequest }
+  | { kind: 'variable'; body: VariableDataRequest; reduceDims: string[]; singletonDims: string[] }
 
 async function loadResult(
   datasetId: string,
-  { plan, selection }: ResultRequest,
+  request: ResultRequest,
   signal: AbortSignal,
 ) {
-  switch (plan.kind) {
-    case 'climatology':
-      return { kind: plan.kind, data: await getClimatology(datasetId, selection, signal) }
+  const { kind, body } = request
+  switch (kind) {
+    case 'spatial-field':
+      return { kind, method: body.method, data: await getSpatialField(datasetId, body, signal) }
     case 'regional-mean':
-      return { kind: plan.kind, data: await getRegionalMean(datasetId, selection, signal) }
+      return { kind, data: await getRegionalMean(datasetId, body, signal) }
     case 'variable': {
-      const { reduceDims, singletonDims } = plan
-      const request = reduceDims.length ? { ...selection, reduce_dims: reduceDims } : selection
-      const data = await getVariableData(datasetId, request, signal)
-      return { kind: plan.kind, data: squeezeVariableData(data, singletonDims), reduceDims }
+      const { reduceDims, singletonDims } = request
+      const data = await getVariableData(datasetId, body, signal)
+      return { kind, data: squeezeVariableData(data, singletonDims), reduceDims }
     }
   }
 }
@@ -76,8 +73,9 @@ function prepareSpatialPlot(
   result: LoadedResult,
   mapping: Record<RoleKey, string | null>,
 ): SpatialPlot | null {
-  if (result.kind === 'climatology') {
-    return prepareMap(result.data, '气候态空间场等值图')
+  if (result.kind === 'spatial-field') {
+    const label = result.method === 'climatology' ? '气候态空间场' : FIELD_LABELS[result.method]
+    return prepareMap(result.data, `${label}等值图`)
   }
   if (result.kind !== 'variable') return null
 
@@ -146,13 +144,19 @@ function ResultPlot({
   const unit = result.data.units ? ` · 单位 ${result.data.units}` : ''
 
   switch (result.kind) {
-    case 'climatology':
+    case 'spatial-field': {
+      const baseline = result.data.baseline_time_range
       return (
         <>
-          <ResultHeader title={title} meta={`气候态 · 时间步 ${result.data.time_count}${unit}`} />
+          <ResultHeader title={title} meta={[
+            FIELD_LABELS[result.method],
+            `时间步 ${result.data.time_count}`,
+            baseline && `当前时段均值减去基准时段均值（${baseline.join(' – ')}）`,
+          ].filter(Boolean).join(' · ') + unit} />
           {spatialPlot}
         </>
       )
+    }
     case 'regional-mean': {
       const data = result.data
       const valueUnit = data.units ? ` ${data.units}` : ''
@@ -231,17 +235,34 @@ export function VariablePreviewPlot({ data, mapping, reduceDims, plotLabel }: {
 
 export function WorkspaceResultView({ view }: { view: ResultView }) {
   const { dataset } = useDatasetSession()
-  const { selectedVariable, roleMapping, mappingLoading, selectionResult } = useWorkspaceAnalysis()
+  const analysis = useWorkspaceAnalysis()
+  const datasetId = dataset?.dataset_id
+  const key = JSON.stringify([view, datasetId, analysis.selectedVariable?.name, analysis.roleMapping.time])
+  return <WorkspaceVariableResult key={key} view={view} datasetId={datasetId} analysis={analysis} />
+}
+
+function WorkspaceVariableResult({ view, datasetId, analysis }: {
+  view: ResultView; datasetId: string | undefined; analysis: DatasetAnalysisValue
+}) {
+  const { selectedVariable, roleMapping, mappingLoading, selectionResult } = analysis
   const { selection, errors } = selectionResult
+  const [method, setMethod] = useState<SpatialFieldMethod>('climatology')
+  const [baseline, setBaseline] = useState<[RangeBound, RangeBound] | null>(null)
   const plan = useMemo(
     () => selectedVariable && planVariableResult(view, selectedVariable, roleMapping),
     [view, selectedVariable, roleMapping],
   )
-  const request = useMemo(
-    () => selection && plan && plan.kind !== 'unavailable' ? { selection, plan } : null,
-    [selection, plan],
-  )
-  const query = useAbortableQuery(dataset?.dataset_id, request, loadResult)
+  const request = useMemo<ResultRequest | null>(() => {
+    if (!selection || !plan || plan.kind === 'unavailable') return null
+    if (plan.kind === 'regional-mean') return { kind: plan.kind, body: selection }
+    const body = plan.reduceDims.length ? { ...selection, reduce_dims: plan.reduceDims } : selection
+    if (plan.kind === 'variable') return { ...plan, body }
+    if (method === 'difference') {
+      return baseline && { kind: plan.kind, body: { ...body, method, baseline_time_range: baseline } }
+    }
+    return { kind: plan.kind, body: { ...body, method } }
+  }, [selection, plan, method, baseline])
+  const query = useAbortableQuery(datasetId, request, loadResult)
   const spatialPlot = useMemo(
     () => view === 'map' && query.data ? prepareSpatialPlot(query.data, roleMapping) : null,
     [view, query.data, roleMapping],
@@ -249,13 +270,15 @@ export function WorkspaceResultView({ view }: { view: ResultView }) {
 
   if (mappingLoading) return <RequestLoading label="正在读取维度映射…" />
 
-  if (!dataset || !selectedVariable || !plan || plan.kind === 'unavailable') {
-    const title = !dataset ? '请先选择数据集' : '请先选择数据变量'
+  if (!datasetId || !selectedVariable || !plan || plan.kind === 'unavailable') {
+    const title = !datasetId ? '请先选择数据集' : '请先选择数据变量'
     const empty = plan?.kind === 'unavailable' ? plan : { title }
     return <div className={styles.reservedView}><EmptyState {...empty} /></div>
   }
   const variable = selectedVariable.name
-  const loadingLabel = LOADING_LABEL[plan.kind]
+  const loadingLabel = plan.kind === 'spatial-field'
+    ? `正在计算${method === 'climatology' ? '气候态空间场' : FIELD_LABELS[method]}…`
+    : plan.kind === 'regional-mean' ? '正在计算区域平均序列…' : '正在加载结果…'
 
   function renderResult(scale?: ColorScale | null) {
     if (!selection) return <RequestError message={errors[0]} />
@@ -272,7 +295,12 @@ export function WorkspaceResultView({ view }: { view: ResultView }) {
   return (
     <div className={styles.chartPanel}>
       {view === 'map' ? (
-        <FieldAppearance key={JSON.stringify([dataset.dataset_id, variable])} range={spatialPlot?.range ?? null}>
+        <FieldAppearance
+          range={spatialPlot?.range ?? null}
+          controls={plan.kind === 'spatial-field' && (
+            <SpatialFieldControls method={method} onMethod={setMethod} onBaseline={setBaseline} />
+          )}
+        >
           {renderResult}
         </FieldAppearance>
       ) : renderResult()}

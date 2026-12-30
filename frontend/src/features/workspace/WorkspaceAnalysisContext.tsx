@@ -79,6 +79,13 @@ function sameMapping(a: RoleMapping, b: RoleMapping) {
   return ROLE_KEYS.every((role) => a[role] === b[role])
 }
 
+function inferVariableDimensions(variable: VariableMetadata) {
+  return inferDimensionMapping(
+    varyingDimensions(variable),
+    variable.dimensions.filter((_, index) => variable.shape[index] === 1),
+  )
+}
+
 function applySavedMapping(inferred: RoleMapping, saved: SavedDimensionMapping['dimensions']): RoleMapping {
   if (!saved) return inferred
   const used = new Set(Object.values(saved))
@@ -121,7 +128,7 @@ export function useDatasetAnalysis(
       ? metadata?.variables.find((item) => item.name === selectedVariableName) ?? null
       : null
   const inference = useMemo(
-    () => selectedVariable ? inferDimensionMapping(varyingDimensions(selectedVariable)) : null,
+    () => selectedVariable ? inferVariableDimensions(selectedVariable) : null,
     [selectedVariable],
   )
   const variableName = selectedVariable?.name
@@ -185,7 +192,7 @@ export function useDatasetAnalysis(
       setSelectedVariableName(variable?.name ?? null)
       setSelectionDatasetId(datasetId)
       setFields(variable
-        ? initialFields(JSON.stringify([datasetId, variable.name]), inferDimensionMapping(varyingDimensions(variable)).mapping)
+        ? initialFields(JSON.stringify([datasetId, variable.name]), inferVariableDimensions(variable).mapping)
         : initialFields(null))
       setSaveError(null)
     },

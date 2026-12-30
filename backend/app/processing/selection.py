@@ -202,7 +202,7 @@ def _validate_mapping(
 def resolve_selection(
     dataset: xr.Dataset, request: Selection, *, spatial: bool = False
 ) -> ResolvedSelection:
-    """空间统计要求三维角色完整覆盖，普通切片仅要求筛选用到的角色。"""
+    """空间统计要求归约后的三维角色完整覆盖，普通切片仅要求筛选用到的角色。"""
     variable = request.variable
     if variable not in dataset.data_vars:
         raise _error(
@@ -225,21 +225,14 @@ def resolve_selection(
     filters = {role: pair for role, pair in bounds.items() if pair is not None}
     required = list(ROLE_KEYS) if spatial else list(filters)
     mapping = _validate_mapping(request, dims, required)
-    if spatial and set(dims) != set(mapping.values()):
-        raise _error(
-            "INVALID_DIMENSION_MAPPING",
-            "变量维度必须恰好由三个角色覆盖。",
-            "dimensions",
-            unmapped_dimensions=sorted(set(dims) - set(mapping.values())),
-            available_dimensions=dims,
-        )
-
     reduce_dims = ()
     if isinstance(request, VariableDataRequest) and request.reduce_dims:
         reduce_dims = tuple(request.reduce_dims)
         duplicates = [dim for dim, count in Counter(reduce_dims).items() if count > 1]
         unknown = sorted(set(reduce_dims) - set(dims))
-        if duplicates or unknown or spatial:
+        if spatial:
+            unknown = sorted(set(unknown) | (set(reduce_dims) & set(mapping.values())))
+        if duplicates or unknown:
             raise _error(
                 "INVALID_REDUCE_DIMS",
                 "平均维度无效或重复。",
@@ -248,6 +241,15 @@ def resolve_selection(
                 invalid_dimensions=unknown,
                 available_dimensions=dims,
             )
+
+    if spatial and (unmapped := set(dims) - set(mapping.values()) - set(reduce_dims)):
+        raise _error(
+            "INVALID_DIMENSION_MAPPING",
+            "变量归约后的维度必须恰好由三个角色覆盖。",
+            "dimensions",
+            unmapped_dimensions=sorted(unmapped),
+            available_dimensions=dims,
+        )
 
     if (spatial or reduce_dims) and data.dtype.kind not in "iuf":
         raise _error(

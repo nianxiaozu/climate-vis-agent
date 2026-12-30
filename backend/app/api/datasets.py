@@ -16,6 +16,8 @@ from app.schemas.datasets import (
     SavedDimensionMapping,
     SaveDimensionMapping,
     Selection,
+    SpatialFieldRequest,
+    SpatialFieldResponse,
     VariableDataRequest,
     VariableDataResponse,
     VariablePreviewResponse,
@@ -173,6 +175,13 @@ def variable_data(
 )
 def climatology(dataset_id: str, selection: Selection, store: Store) -> ClimatologyResponse:
     return spatial_analysis.get_climatology(store, dataset_id, selection)
+
+
+@router.post(
+    "/{dataset_id}/spatial-field", summary="计算气候态、标准差场或基准时段差值场", responses=DATA_ERRORS,
+)
+def spatial_field(dataset_id: str, request: SpatialFieldRequest, store: Store) -> SpatialFieldResponse:
+    return spatial_analysis.get_spatial_field(store, dataset_id, request)
 
 
 @router.post(

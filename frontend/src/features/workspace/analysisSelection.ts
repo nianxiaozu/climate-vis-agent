@@ -49,7 +49,7 @@ export function parseBoundText(text: string): RangeBound | null {
   return trimmed
 }
 
-function parseRangePair(
+export function parseRangePair(
   startText: string,
   endText: string,
   label: string,

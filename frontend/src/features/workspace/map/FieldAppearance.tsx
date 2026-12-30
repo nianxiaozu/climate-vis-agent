@@ -16,9 +16,11 @@ type Appearance = { palette: ColorMap; levels: number; min: number | null; max: 
 export function FieldAppearance({
   range,
   children,
+  controls,
 }: {
   range: ColorRange | null
   children: (scale: ColorScale | null) => ReactNode
+  controls?: ReactNode
 }) {
   const [draft, setDraft] = useState(DEFAULT_DRAFT)
   const [applied, setApplied] = useState<Appearance>(DEFAULT_APPLIED)
@@ -68,37 +70,40 @@ export function FieldAppearance({
   return (
     <>
       {plot}
-      <form className={styles.appearance} aria-label="空间场绘图设置" onSubmit={apply} noValidate>
-        <label>
-          <span>色标配色</span>
-          <select
-            value={draft.palette}
-            onChange={(event) => setDraft({ ...draft, palette: event.target.value as ColorMap })}
-          >
-            {Object.keys(COLOR_MAPS).map((name) => <option key={name}>{name}</option>)}
-          </select>
-        </label>
-        <label className={styles.levelInput}>
-          <span>色阶数</span>
-          <Input type="number" size="small" min={2} max={64} step={1} value={draft.levels}
-            onChange={(event) => setDraft({ ...draft, levels: event.target.value })} />
-        </label>
-        <label>
-          <span>色标下限</span>
-          <Input size="small" value={draft.min} placeholder={visibleRange ? `自动 (${formatNumberValue(visibleRange.min)})` : '自动'}
-            onChange={(event) => setDraft({ ...draft, min: event.target.value })} />
-        </label>
-        <label>
-          <span>色标上限</span>
-          <Input size="small" value={draft.max} placeholder={visibleRange ? `自动 (${formatNumberValue(visibleRange.max)})` : '自动'}
-            onChange={(event) => setDraft({ ...draft, max: event.target.value })} />
-        </label>
-        <div className={styles.appearanceActions}>
-          <AppButton size="small" variant="primary" htmlType="submit" autoInsertSpace={false}>应用</AppButton>
-          <AppButton size="small" onClick={reset} autoInsertSpace={false}>重置</AppButton>
-        </div>
-        {error && <p role="alert" className={styles.appearanceError}>{error}</p>}
-      </form>
+      <div className={styles.appearancePanel}>
+        <form className={styles.appearance} aria-label="空间场绘图设置" onSubmit={apply} noValidate>
+          <label>
+            <span>色标配色</span>
+            <select
+              value={draft.palette}
+              onChange={(event) => setDraft({ ...draft, palette: event.target.value as ColorMap })}
+            >
+              {Object.keys(COLOR_MAPS).map((name) => <option key={name}>{name}</option>)}
+            </select>
+          </label>
+          <label className={styles.levelInput}>
+            <span>色阶数</span>
+            <Input type="number" size="small" min={2} max={64} step={1} value={draft.levels}
+              onChange={(event) => setDraft({ ...draft, levels: event.target.value })} />
+          </label>
+          <label>
+            <span>色标下限</span>
+            <Input size="small" value={draft.min} placeholder={visibleRange ? `自动 (${formatNumberValue(visibleRange.min)})` : '自动'}
+              onChange={(event) => setDraft({ ...draft, min: event.target.value })} />
+          </label>
+          <label>
+            <span>色标上限</span>
+            <Input size="small" value={draft.max} placeholder={visibleRange ? `自动 (${formatNumberValue(visibleRange.max)})` : '自动'}
+              onChange={(event) => setDraft({ ...draft, max: event.target.value })} />
+          </label>
+          <div className={styles.appearanceActions}>
+            <AppButton size="small" variant="primary" htmlType="submit" autoInsertSpace={false}>应用</AppButton>
+            <AppButton size="small" onClick={reset} autoInsertSpace={false}>重置</AppButton>
+          </div>
+          {error && <p role="alert" className={styles.appearanceError}>{error}</p>}
+        </form>
+        {controls}
+      </div>
     </>
   )
 }

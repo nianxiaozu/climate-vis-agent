@@ -200,9 +200,28 @@ def mask(data: xr.DataArray, args: MaskParams) -> xr.DataArray:
 # ---------------------------------------------------------------------------
 
 
+def _spatial_time_series(selection: ResolvedSelection) -> xr.DataArray:
+    data = selection.data
+    if selection.reduce_dims:
+        return data.mean(dim=selection.reduce_dims, keep_attrs=True)
+    return data
+
+
 def compute_climatology(selection: ResolvedSelection) -> xr.DataArray:
     """对已选取数据沿 time 维求无权重平均（气候态），保留原变量属性。"""
-    return selection.data.mean(dim=selection.dimensions["time"], keep_attrs=True)
+    return _spatial_time_series(selection).mean(dim=selection.dimensions["time"], keep_attrs=True)
+
+
+def compute_spatial_std(selection: ResolvedSelection) -> xr.DataArray:
+    """沿时间轴计算每个格点的总体标准差。"""
+    return std_field(_spatial_time_series(selection), DimParams(dim=selection.dimensions["time"]))
+
+
+def compute_spatial_difference(
+    target: ResolvedSelection, baseline: ResolvedSelection,
+) -> xr.DataArray:
+    climate = compute_climatology(target)
+    return finish(climate - compute_climatology(baseline), climate)
 
 
 def compute_regional_mean(

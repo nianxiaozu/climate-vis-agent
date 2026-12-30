@@ -1,6 +1,6 @@
 from typing import Literal, TypeAlias
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictFloat, StrictInt, model_validator
 
 Number: TypeAlias = StrictInt | StrictFloat
 RangeBound: TypeAlias = Number | str
@@ -69,6 +69,17 @@ class VariableDataRequest(Selection):
     reduce_dims: list[str] | None = None
 
 
+class SpatialFieldRequest(VariableDataRequest):
+    method: Literal["climatology", "std", "difference"] = "climatology"
+    baseline_time_range: tuple[RangeBound, RangeBound] | None = None
+
+    @model_validator(mode="after")
+    def check_baseline(self) -> "SpatialFieldRequest":
+        if (self.method == "difference") != (self.baseline_time_range is not None):
+            raise ValueError("差值场需要指定基准时段，其他方法无需基准时段。")
+        return self
+
+
 class VariableDataResponse(BaseModel):
     """变量数据切片结果；各输出维度坐标同时写入顶层字段和 coordinates。"""
 
@@ -96,6 +107,10 @@ class ClimatologyResponse(BaseModel):
     long_name: str | None = None
     cache_hit: bool
     cache_key: str
+
+
+class SpatialFieldResponse(ClimatologyResponse):
+    baseline_time_range: list[RangeBound] | None = None
 
 
 class RegionalMeanResponse(BaseModel):

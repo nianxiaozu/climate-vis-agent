@@ -129,20 +129,27 @@ describe('variable result planning', () => {
 
   it('uses the dedicated climate and regional mean endpoints for time, latitude and longitude', () => {
     const axes = Object.values(mapping)
-    expect(plan('map', axes, mapping).kind).toBe('climatology')
+    expect(plan('map', axes, mapping).kind).toBe('spatial-field')
     expect(plan('chart', axes, mapping).kind).toBe('regional-mean')
   })
 
   it('reduces extra dimensions while keeping the relevant spatial or time axes', () => {
     const axes = ['level', ...Object.values(mapping)]
     expect(plan('map', axes, mapping)).toMatchObject({
-      kind: 'variable',
-      reduceDims: ['level', 'year'],
+      kind: 'spatial-field',
+      reduceDims: ['level'],
     })
     expect(plan('chart', axes, mapping)).toMatchObject({
       kind: 'variable',
       reduceDims: ['level', 'latitude', 'longitude'],
     })
+  })
+
+  it('keeps temporal field choices for a one-sample time axis', () => {
+    const variable = { dimensions: ['year', 'latitude', 'longitude'], shape: [1, 2, 2] }
+    const inferred = inferDimensionMapping(['latitude', 'longitude'], ['year'])
+    expect(inferred.mapping).toEqual(mapping)
+    expect(planVariableResult('map', variable, inferred.mapping)).toEqual({ kind: 'spatial-field', reduceDims: [] })
   })
 
   it('prompts for missing axes and reports scalar variables', () => {

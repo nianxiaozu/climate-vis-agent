@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   getDatasetMetadata: vi.fn(),
   getDimensionMapping: vi.fn(),
   getVariableData: vi.fn(),
-  getClimatology: vi.fn(),
+  getSpatialField: vi.fn(),
   getRegionalMean: vi.fn(),
   getPowerSpectrum: vi.fn(),
   getWavelet: vi.fn(),
@@ -90,6 +90,7 @@ const CLIMATOLOGY = {
   long_name: 'Temperature',
   cache_hit: false,
   cache_key: 'abcdef0123456789abcdef0123456789',
+  baseline_time_range: null as [number, number] | null,
 }
 
 const REGIONAL = {
@@ -149,7 +150,7 @@ beforeEach(() => {
   mocks.getDatasetMetadata.mockReset().mockResolvedValue(BASE_METADATA)
   mocks.getDimensionMapping.mockReset().mockResolvedValue({ dimensions: null })
   mocks.getVariableData.mockReset()
-  mocks.getClimatology.mockReset()
+  mocks.getSpatialField.mockReset()
   mocks.getRegionalMean.mockReset()
   mocks.getPowerSpectrum.mockReset()
   mocks.getWavelet.mockReset()
@@ -677,13 +678,13 @@ describe('workspace ECharts views with real API requests', () => {
   it('ignores a late response after a map request is superseded', async () => {
     const user = userEvent.setup()
     let finishOld!: (data: typeof CLIMATOLOGY) => void
-    mocks.getClimatology
+    mocks.getSpatialField
       .mockReturnValueOnce(new Promise<typeof CLIMATOLOGY>((resolve) => { finishOld = resolve }))
       .mockResolvedValue(CLIMATOLOGY)
     await openDataset(user, 'temperature')
     await selectDataFeature(user, '查看空间场')
     await screen.findByText('正在计算气候态空间场…')
-    const signal = mocks.getClimatology.mock.calls[0][2] as AbortSignal
+    const signal = mocks.getSpatialField.mock.calls[0][2] as AbortSignal
     await user.type(screen.getByLabelText('时间范围起始'), '2000')
     await user.type(screen.getByLabelText('时间范围结束'), '2001')
     expect(signal.aborted).toBe(true)
@@ -745,7 +746,7 @@ describe('workspace ECharts views with real API requests', () => {
       },
       expect.any(AbortSignal),
     )
-    expect(mocks.getClimatology).not.toHaveBeenCalled()
+    expect(mocks.getSpatialField).not.toHaveBeenCalled()
     expect(mocks.getRegionalMean).not.toHaveBeenCalled()
     const option = chartMocks.chart.setOption.mock.calls.at(-1)?.[0] as {
       series: Array<{ type: string; data: unknown }>
@@ -762,12 +763,12 @@ describe('workspace ECharts views with real API requests', () => {
     expect(screen.getByText('一维数据无法查看空间场')).toBeVisible()
     expect(screen.queryByRole('img', { name: '变量序列 ECharts 图' })).not.toBeInTheDocument()
     expect(mocks.getVariableData).toHaveBeenCalledTimes(1)
-    expect(mocks.getClimatology).not.toHaveBeenCalled()
+    expect(mocks.getSpatialField).not.toHaveBeenCalled()
   })
 
   it('auto-maps 3D custom dimensions, draws climatology and regional mean, and refetches when parameters change', async () => {
     const user = userEvent.setup()
-    mocks.getClimatology.mockResolvedValue(CLIMATOLOGY)
+    mocks.getSpatialField.mockResolvedValue(CLIMATOLOGY)
     mocks.getRegionalMean.mockResolvedValue(REGIONAL)
 
     await openDataset(user, 'temperature')
@@ -778,11 +779,12 @@ describe('workspace ECharts views with real API requests', () => {
     ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '空间场', level: 1 })).toBeVisible()
     expect(screen.getByText(/时间步 2/)).toBeInTheDocument()
-    expect(mocks.getClimatology).toHaveBeenCalledTimes(1)
-    expect(mocks.getClimatology).toHaveBeenCalledWith(
+    expect(mocks.getSpatialField).toHaveBeenCalledTimes(1)
+    expect(mocks.getSpatialField).toHaveBeenCalledWith(
       DATASET_ID,
       {
         variable: 'temperature',
+        method: 'climatology',
         dimensions: {
           time: 'year',
           lat: 'latitude',
@@ -794,11 +796,11 @@ describe('workspace ECharts views with real API requests', () => {
     const map = screen.getByRole('img', { name: '气候态空间场等值图' })
     expect(map.querySelector('canvas')).toBeInTheDocument()
     expect(map.querySelector('svg path')).toBeInTheDocument()
-    expect(within(map).getByLabelText('色标')).toHaveTextContent('1')
-    expect(within(map).getByLabelText('色标')).toHaveTextContent('4')
+    const colorbar = screen.getByLabelText('色标')
+    expect(colorbar).toHaveTextContent('1')
+    expect(colorbar).toHaveTextContent('4')
 
     const settings = within(screen.getByRole('form', { name: '空间场绘图设置' }))
-    const colorbar = within(map).getByLabelText('色标')
     const lower = settings.getByRole('textbox', { name: '色标下限' })
     const upper = settings.getByRole('textbox', { name: '色标上限' })
     const levels = settings.getByRole('spinbutton', { name: '色阶数' })
@@ -811,7 +813,7 @@ describe('workspace ECharts views with real API requests', () => {
     expect(colorbar).toHaveTextContent('1e-8')
     expect(colorbar.firstElementChild?.children).toHaveLength(3)
     expect(colorbar.firstElementChild?.firstElementChild).toHaveStyle('background-color: #0d0887')
-    expect(mocks.getClimatology).toHaveBeenCalledTimes(1)
+    expect(mocks.getSpatialField).toHaveBeenCalledTimes(1)
 
     await user.clear(lower)
     await user.type(lower, '3')
@@ -827,8 +829,8 @@ describe('workspace ECharts views with real API requests', () => {
     await user.type(startInput, '2000')
     await user.type(endInput, '2001')
 
-    await waitFor(() => expect(mocks.getClimatology).toHaveBeenCalledTimes(2))
-    expect(mocks.getClimatology).toHaveBeenLastCalledWith(
+    await waitFor(() => expect(mocks.getSpatialField).toHaveBeenCalledTimes(2))
+    expect(mocks.getSpatialField).toHaveBeenLastCalledWith(
       DATASET_ID,
       expect.objectContaining({
         variable: 'temperature',
@@ -864,9 +866,65 @@ describe('workspace ECharts views with real API requests', () => {
     ])
   })
 
+  it('switches field types beside the colorbar settings and uses a separate baseline for differences', async () => {
+    const user = userEvent.setup()
+    let finishStd!: (data: typeof CLIMATOLOGY) => void
+    mocks.getSpatialField.mockResolvedValueOnce(CLIMATOLOGY)
+      .mockReturnValueOnce(new Promise<typeof CLIMATOLOGY>((resolve) => { finishStd = resolve }))
+      .mockResolvedValue({ ...CLIMATOLOGY, values: [[-2, -1], [1, 2]], baseline_time_range: [1990, 1999] })
+    await openDataset(user, 'temperature')
+    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    await user.type(screen.getByLabelText('时间范围结束'), '2001')
+    await user.type(screen.getByLabelText('经度范围最小值'), '100')
+    await user.type(screen.getByLabelText('经度范围最大值'), '110')
+    await selectDataFeature(user, '查看空间场')
+
+    const map = await screen.findByRole('img', { name: '气候态空间场等值图' })
+    const method = screen.getByRole('combobox', { name: '空间场类型' })
+    expect(method).toHaveValue('climatology')
+    expect(within(map).getByLabelText('色标')).toBeVisible()
+    const appearance = screen.getByRole('form', { name: '空间场绘图设置' })
+    expect(appearance.nextElementSibling).toContainElement(method)
+    await user.selectOptions(method, 'std')
+    const selection = {
+      variable: 'temperature',
+      dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' },
+      time_range: [2000, 2001],
+      spatial_range: { lon: [100, 110] },
+    }
+    expect(mocks.getSpatialField).toHaveBeenNthCalledWith(
+      2, DATASET_ID, { ...selection, method: 'std' }, expect.any(AbortSignal),
+    )
+    const stdSignal = mocks.getSpatialField.mock.calls[1][2] as AbortSignal
+    await user.selectOptions(method, 'difference')
+    expect(stdSignal.aborted).toBe(true)
+    const form = within(screen.getByRole('form', { name: '差值场基准时段' }))
+    expect(method.closest('label')?.nextElementSibling).toBe(screen.getByRole('form', { name: '差值场基准时段' }))
+    const apply = form.getByRole('button', { name: /应用基准/ })
+    await user.type(form.getByLabelText('基准时段起始'), '1990')
+    await user.click(apply)
+    expect(form.getByRole('alert')).toHaveTextContent('基准时段需要同时填写起始与结束值')
+    await user.type(form.getByLabelText('基准时段结束'), '1999')
+    expect(mocks.getSpatialField).toHaveBeenCalledTimes(2)
+    await user.click(apply)
+    expect(await screen.findByRole('img', { name: '差值场等值图' })).toBeVisible()
+    expect(screen.getByText(/基准时段均值（1990 – 1999）/)).toBeVisible()
+    expect(screen.getByLabelText('色标')).toHaveTextContent('-2')
+    expect(mocks.getSpatialField).toHaveBeenNthCalledWith(
+      3, DATASET_ID, { ...selection, method: 'difference', baseline_time_range: [1990, 1999] }, expect.any(AbortSignal),
+    )
+    await act(async () => finishStd(CLIMATOLOGY))
+    expect(screen.queryByRole('img', { name: '标准差场等值图' })).not.toBeInTheDocument()
+
+    mocks.getSpatialField.mockResolvedValueOnce({ ...CLIMATOLOGY, values: [[0, 1], [2, 3]] })
+    await user.selectOptions(method, 'std')
+    expect(await screen.findByRole('img', { name: '标准差场等值图' })).toBeVisible()
+    expect(screen.queryByRole('form', { name: '差值场基准时段' })).not.toBeInTheDocument()
+  })
+
   it('preserves applied appearance and pending inputs while the map range is reloaded', async () => {
     const user = userEvent.setup()
-    mocks.getClimatology.mockResolvedValue(CLIMATOLOGY)
+    mocks.getSpatialField.mockResolvedValue(CLIMATOLOGY)
     await openDataset(user, 'temperature')
     await selectDataFeature(user, '查看空间场')
     await screen.findByRole('img', { name: '气候态空间场等值图' })
@@ -892,7 +950,7 @@ describe('workspace ECharts views with real API requests', () => {
     ]
     for (const { start, end, min, max, timeCount } of ranges) {
       let finish!: (data: typeof CLIMATOLOGY) => void
-      mocks.getClimatology.mockReturnValueOnce(
+      mocks.getSpatialField.mockReturnValueOnce(
         new Promise<typeof CLIMATOLOGY>((resolve) => { finish = resolve }),
       )
       await user.type(screen.getByLabelText(start), min)
@@ -908,15 +966,15 @@ describe('workspace ECharts views with real API requests', () => {
       expect(palette).toHaveValue('Plasma')
       expect(levels).toHaveValue(3)
       expect(upper).toHaveValue('6')
-      const field = screen.getByRole('img', { name: '气候态空间场等值图' })
-      const legend = within(field).getByLabelText('色标')
+      expect(screen.getByRole('img', { name: '气候态空间场等值图' })).toBeVisible()
+      const legend = screen.getByLabelText('色标')
       expect(within(legend).getByText('5', { exact: true })).toBeVisible()
       expect(within(legend).queryByText('6', { exact: true })).not.toBeInTheDocument()
       expect(legend.firstElementChild?.children).toHaveLength(3)
       expect(legend.firstElementChild?.firstElementChild).toHaveStyle('background-color: #0d0887')
     }
 
-    expect(mocks.getClimatology).toHaveBeenLastCalledWith(
+    expect(mocks.getSpatialField).toHaveBeenLastCalledWith(
       DATASET_ID,
       expect.objectContaining({ time_range: [2000, 2001], spatial_range: { lat: [10, 20] } }),
       expect.any(AbortSignal),
@@ -925,7 +983,7 @@ describe('workspace ECharts views with real API requests', () => {
 
   it('shows backend error and retries the failed chart request', async () => {
     const user = userEvent.setup()
-    mocks.getClimatology
+    mocks.getSpatialField
       .mockRejectedValueOnce(
         new ApiError('范围参数无效。', {
           status: 422,
@@ -948,7 +1006,7 @@ describe('workspace ECharts views with real API requests', () => {
     expect(
       await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
-    expect(mocks.getClimatology).toHaveBeenCalledTimes(2)
+    expect(mocks.getSpatialField).toHaveBeenCalledTimes(2)
   })
 
   it('shows the original 2D field and automatically reduces latitude for the series', async () => {
@@ -1002,6 +1060,7 @@ describe('workspace ECharts views with real API requests', () => {
     expect(
       await screen.findByRole('img', { name: '二维空间场等值图' }),
     ).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: '空间场类型' })).not.toBeInTheDocument()
     expect(mocks.getVariableData).toHaveBeenCalledWith(
       DATASET_ID,
       {
@@ -1039,7 +1098,7 @@ describe('workspace ECharts views with real API requests', () => {
     ])
   })
 
-  it('reduces extra dimensions through the existing variable-data endpoint', async () => {
+  it('averages extra dimensions before calculating temporal fields', async () => {
     const user = userEvent.setup()
     const variable = BASE_METADATA.variables[0]
     mocks.getDatasetMetadata.mockResolvedValue({
@@ -1052,15 +1111,8 @@ describe('workspace ECharts views with real API requests', () => {
       }],
     })
     const dimensions = { time: 'year', lat: 'latitude', lon: 'longitude' }
+    mocks.getSpatialField.mockResolvedValueOnce(CLIMATOLOGY)
     mocks.getVariableData.mockResolvedValueOnce({
-      variable: variable.name,
-      dimensions,
-      dims: ['latitude', 'longitude'],
-      coordinates: { latitude: CLIMATOLOGY.lat, longitude: CLIMATOLOGY.lon },
-      values: CLIMATOLOGY.values,
-      units: 'K',
-      shape: [2, 2],
-    }).mockResolvedValueOnce({
       variable: variable.name,
       dimensions,
       dims: ['year'],
@@ -1072,10 +1124,10 @@ describe('workspace ECharts views with real API requests', () => {
 
     await openDataset(user, variable.name)
     await selectDataFeature(user, '查看空间场')
-    expect(await screen.findByRole('img', { name: '二维空间场等值图' })).toBeVisible()
-    expect(mocks.getVariableData).toHaveBeenLastCalledWith(
+    expect(await screen.findByRole('img', { name: '气候态空间场等值图' })).toBeVisible()
+    expect(mocks.getSpatialField).toHaveBeenLastCalledWith(
       DATASET_ID,
-      { variable: variable.name, dimensions, reduce_dims: ['level', 'year'] },
+      { variable: variable.name, dimensions, method: 'climatology', reduce_dims: ['level'] },
       expect.any(AbortSignal),
     )
     await selectDataFeature(user, '查看序列')
@@ -1085,8 +1137,26 @@ describe('workspace ECharts views with real API requests', () => {
       { variable: variable.name, dimensions, reduce_dims: ['level', 'latitude', 'longitude'] },
       expect.any(AbortSignal),
     )
-    expect(mocks.getClimatology).not.toHaveBeenCalled()
     expect(mocks.getRegionalMean).not.toHaveBeenCalled()
+  })
+
+  it('offers field types when the original time axis has one sample', async () => {
+    const user = userEvent.setup()
+    const variable = BASE_METADATA.variables[0]
+    mocks.getDatasetMetadata.mockResolvedValue({
+      ...BASE_METADATA,
+      dimensions: { ...BASE_METADATA.dimensions, year: 1 },
+      variables: [{ ...variable, shape: [1, ...variable.shape.slice(1)] }],
+    })
+    mocks.getSpatialField.mockResolvedValue({ ...CLIMATOLOGY, time_count: 1 })
+
+    await openDataset(user, variable.name)
+    await selectDataFeature(user, '查看空间场')
+    expect(await screen.findByRole('img', { name: '气候态空间场等值图' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: '空间场类型' })).toHaveValue('climatology')
+    expect(mocks.getSpatialField).toHaveBeenCalledWith(DATASET_ID, {
+      variable: variable.name, dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' }, method: 'climatology',
+    }, expect.any(AbortSignal))
   })
 
   it('shows manual mapping controls for unknown 3D dimensions and requests after mapping', async () => {
@@ -1104,14 +1174,14 @@ describe('workspace ECharts views with real API requests', () => {
         },
       ],
     })
-    mocks.getClimatology.mockResolvedValue(CLIMATOLOGY)
+    mocks.getSpatialField.mockResolvedValue(CLIMATOLOGY)
 
     await openDataset(user, 'mystery')
     await selectDataFeature(user, '查看空间场')
 
     const mapView = screen.getByRole('region', { name: '空间场' })
     expect(within(mapView).getByText('请完成维度角色映射')).toBeVisible()
-    expect(mocks.getClimatology).not.toHaveBeenCalled()
+    expect(mocks.getSpatialField).not.toHaveBeenCalled()
 
     const chooseRole = async (role: 'time' | 'lat' | 'lon', dimension: string) => {
       const combobox = screen.getByRole('combobox', {
@@ -1130,11 +1200,12 @@ describe('workspace ECharts views with real API requests', () => {
     expect(
       await screen.findByRole('img', { name: '气候态空间场等值图' }),
     ).toBeInTheDocument()
-    expect(mocks.getClimatology).toHaveBeenCalledWith(
+    expect(mocks.getSpatialField).toHaveBeenCalledWith(
       DATASET_ID,
       {
         variable: 'mystery',
         dimensions: { time: 'a', lat: 'b', lon: 'c' },
+        method: 'climatology',
       },
       expect.any(AbortSignal),
     )

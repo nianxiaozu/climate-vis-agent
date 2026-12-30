@@ -18,6 +18,8 @@ import type {
   ResumePlotRequest,
   SavedDimensionMapping,
   SelectionRequest,
+  SpatialFieldRequest,
+  SpatialFieldResponse,
   SummaryRequest,
   SummaryResponse,
   VariableDataRequest,
@@ -221,9 +223,9 @@ export async function deleteDataset(
 
 function postDatasetJson<T>(
   datasetId: string,
-  action: 'variable-data?include_aliases=false' | 'climatology' | 'regional-mean' | 'preprocess' | 'preprocess/save'
+  action: 'variable-data?include_aliases=false' | 'climatology' | 'spatial-field' | 'regional-mean' | 'preprocess' | 'preprocess/save'
     | 'analysis/power-spectrum' | 'analysis/wavelet' | 'analysis/period' | 'analysis/summary',
-  body: SelectionRequest | VariableDataRequest | PreprocessRequest
+  body: SelectionRequest | VariableDataRequest | SpatialFieldRequest | PreprocessRequest
     | PowerSpectrumRequest | WaveletRequest | PeriodRequest | SummaryRequest,
   signal?: AbortSignal,
 ): Promise<T> {
@@ -283,6 +285,10 @@ export function getRegionalMean(
     body,
     signal,
   )
+}
+
+export function getSpatialField(datasetId: string, body: SpatialFieldRequest, signal?: AbortSignal) {
+  return postDatasetJson<SpatialFieldResponse>(datasetId, 'spatial-field', body, signal)
 }
 
 export function getPowerSpectrum(datasetId: string, body: PowerSpectrumRequest, signal?: AbortSignal) {

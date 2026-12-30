@@ -146,6 +146,79 @@ def _assert_error(response, *, code: str, field: str | None = None) -> None:
         assert body["error"]["details"]["field"] == field
 
 
+def test_spatial_field_methods_use_pointwise_statistics(client, store):
+    data = xr.DataArray(
+        [
+            [[2.0, np.nan], [10.0, np.nan]],
+            [[4.0, 30.0], [14.0, np.nan]],
+            [[8.0, 34.0], [6.0, np.nan]],
+        ],
+        dims=("year", "latitude", "longitude"),
+        coords={"year": [2000, 2001, 2002], "latitude": [10, 20], "longitude": [100, 110]},
+        attrs={"units": "K", "long_name": "Temperature"},
+    ).transpose("longitude", "year", "latitude")
+    dataset_id = store.save_derived_dataset(data.to_dataset(name="temperature"), "fields.nc").dataset_id
+    url = f"/api/v1/datasets/{dataset_id}/spatial-field"
+    selection = _selection(time_range=[2001, 2002])
+    std = client.post(url, json={**selection, "method": "std"})
+    assert std.status_code == 200, std.text
+    assert std.json()["values"] == [[2.0, 2.0], [4.0, None]]
+    assert std.json()["units"] == "K"
+    assert std.json()["time_count"] == 2
+
+    difference = {**selection, "method": "difference", "baseline_time_range": [2000, 2000]}
+    first = client.post(url, json=difference)
+    assert first.status_code == 200, first.text
+    assert first.json()["values"] == [[4.0, None], [0.0, None]]
+    assert first.json()["lat"] == [10, 20]
+    assert first.json()["lon"] == [100, 110]
+    assert first.json()["baseline_time_range"] == [2000, 2000]
+    assert first.json()["cache_hit"] is False
+    assert client.post(url, json=difference).json() == {**first.json(), "cache_hit": True}
+
+    second = client.post(url, json={**difference, "baseline_time_range": [2001, 2001]})
+    assert second.status_code == 200, second.text
+    assert second.json()["values"] == [[2.0, 2.0], [-4.0, None]]
+    assert second.json()["cache_key"] != first.json()["cache_key"]
+    _assert_error(
+        client.post(url, json={**difference, "baseline_time_range": [1990, 1999]}),
+        code="INVALID_RANGE", field="baseline_time_range",
+    )
+    _assert_error(client.post(url, json={**selection, "method": "difference"}), code="VALIDATION_ERROR")
+    _assert_error(
+        client.post(url, json={**selection, "method": "std", "reduce_dims": ["year"]}),
+        code="INVALID_REDUCE_DIMS", field="reduce_dims",
+    )
+
+
+def test_spatial_field_supports_iso_baseline_and_reduces_extra_axes_before_time(client, store, uploaded):
+    original_id, dataset = uploaded
+    selection = _selection(
+        variable="datetime_temperature", dimensions={"time": "when", "lat": "y", "lon": "x"},
+        time_range=["2000-07-01", "2001-01-01"],
+    )
+    original_url = f"/api/v1/datasets/{original_id}"
+    legacy = client.post(f"{original_url}/climatology", json=selection)
+    assert legacy.status_code == 200, legacy.text
+    shared = client.post(f"{original_url}/spatial-field", json=selection)
+    assert shared.json() == {**legacy.json(), "cache_hit": True, "baseline_time_range": None}
+
+    data = dataset["datetime_temperature"]
+    data = xr.concat([data, 3 * data], dim="member").assign_coords(member=[1, 2])
+    dataset_id = store.save_derived_dataset(data.to_dataset(), "ensemble.nc").dataset_id
+    url = f"/api/v1/datasets/{dataset_id}/spatial-field"
+    payload = {**selection, "reduce_dims": ["member"]}
+    std = client.post(url, json={**payload, "method": "std"})
+    assert std.status_code == 200, std.text
+    np.testing.assert_allclose(std.json()["values"], np.full((2, 2), 4))
+
+    difference = client.post(url, json={
+        **payload, "method": "difference", "baseline_time_range": ["2000-01-01", "2000-01-01"],
+    })
+    assert difference.status_code == 200, difference.text
+    np.testing.assert_allclose(difference.json()["values"], np.full((2, 2), 12))
+
+
 def _read_derived(
     store: DatasetStore,
     dataset_id: str,

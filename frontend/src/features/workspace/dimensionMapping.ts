@@ -61,6 +61,7 @@ export interface DimensionInferenceResult {
  */
 export function inferDimensionMapping(
   dimensions: readonly string[],
+  fallbackDimensions: readonly string[] = [],
 ): DimensionInferenceResult {
   const mapping = emptyRoleMapping()
   const details = {} as Record<RoleKey, RoleInferenceDetail>
@@ -68,7 +69,10 @@ export function inferDimensionMapping(
 
   for (const role of ROLE_KEYS) {
     const aliases = new Set(ROLE_ALIASES[role])
-    const candidates = dimensions.filter((dimension) =>
+    const matched = dimensions.filter((dimension) =>
+      aliases.has(normalizeDimensionName(dimension)),
+    )
+    const candidates = matched.length ? matched : fallbackDimensions.filter((dimension) =>
       aliases.has(normalizeDimensionName(dimension)),
     )
     const canonical = normalizeDimensionName(role)
@@ -145,7 +149,7 @@ export function varyingDimensions({ dimensions, shape }: VariableShape) {
 }
 
 export type VariableResultPlan =
-  | { kind: 'climatology' }
+  | { kind: 'spatial-field'; reduceDims: string[] }
   | { kind: 'regional-mean' }
   | { kind: 'variable'; reduceDims: string[]; singletonDims: string[] }
   | { kind: 'unavailable'; title: string; description?: string }
@@ -157,6 +161,15 @@ export function planVariableResult(
 ): VariableResultPlan {
   const dimensions = varyingDimensions(variable)
   const singletonDims = variable.dimensions.filter((_, index) => variable.shape[index] === 1)
+  const fieldAxes = ROLE_KEYS.map((role) => mapping[role])
+  if (view === 'map' && fieldAxes.every((dim) => dim && variable.dimensions.includes(dim))
+    && new Set(fieldAxes).size === 3) {
+    return { kind: 'spatial-field', reduceDims: variable.dimensions.filter((dim) => !fieldAxes.includes(dim)) }
+  }
+  if (view === 'map' && variable.dimensions.length === 2 && mapping.lat && mapping.lon
+    && variable.dimensions.includes(mapping.lat) && variable.dimensions.includes(mapping.lon)) {
+    return { kind: 'variable', reduceDims: [], singletonDims: [] }
+  }
   if (dimensions.length === 0) {
     return { kind: 'unavailable', title: '变量没有可绘制的维度' }
   }
@@ -176,8 +189,8 @@ export function planVariableResult(
   const time = availableAxis('time')
   const lat = availableAxis('lat')
   const lon = availableAxis('lon')
-  if (dimensions.length === 3 && singletonDims.length === 0 && time && lat && lon) {
-    return { kind: view === 'map' ? 'climatology' : 'regional-mean' }
+  if (view === 'chart' && dimensions.length === 3 && singletonDims.length === 0 && time && lat && lon) {
+    return { kind: 'regional-mean' }
   }
   if (view === 'map' && (!lat || !lon)) {
     return {
