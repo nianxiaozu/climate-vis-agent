@@ -429,6 +429,7 @@ describe('Application shell', () => {
     })
     expect(summaryItem).toHaveAttribute('aria-disabled', 'true')
     expect(summaryItem).toHaveTextContent(/描述统计/)
+    expect(screen.getByRole('menuitem', { name: 'EMD 分解' })).toHaveAttribute('aria-disabled', 'true')
   })
 
   it('switches toolbar menus on hover after a click and exits on dismissal', async () => {

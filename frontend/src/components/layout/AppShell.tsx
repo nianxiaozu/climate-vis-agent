@@ -61,11 +61,7 @@ export function AppShell() {
     'data.series': analysisAvailability,
     'data.field': analysisAvailability,
     'data.preprocess': analysisAvailability,
-    'timeseries.summary': analysisAvailability,
-    'timeseries.powerSpectrum': analysisAvailability,
-    'timeseries.wavelet': analysisAvailability,
-    'timeseries.period': analysisAvailability,
-    ...Object.fromEntries(getGroupFeatures('spatial')
+    ...Object.fromEntries([...getGroupFeatures('timeseries'), ...getGroupFeatures('spatial')]
       .filter(({ status }) => status === 'active')
       .map(({ id }) => [id, analysisAvailability])),
   }
