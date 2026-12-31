@@ -240,8 +240,3 @@
 .avatar:hover {
   border-color: var(--color-primary);
 }
-
-.avatar img {
-  display: block;
-  border-radius: inherit;
-}

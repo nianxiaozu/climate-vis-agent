@@ -363,7 +363,9 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 
 ## Agent 聊天 API
 
-Agent 页面通过 `/api/v1/agent/ws` 流式接收模型正文、工具进度和分析结果。后端用 LangChain 的 `ChatOpenAI` 连接支持流式输出和函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。点击主页右上角的用户头像进入「用户设置 → LLM 配置」。保存后，当前工作台的下一条 Agent 消息即使用新配置。设置保存在后端本机的 `backend/data/agent/llm-settings.json`，密钥仅在后端保存。更换接口地址时，请重新输入密钥，或为免认证服务勾选清除密钥。
+Agent 页面通过 `/api/v1/agent/ws` 流式接收模型正文、工具进度和分析结果。后端用 LangChain 的 `ChatOpenAI` 连接支持流式输出和函数调用的 OpenAI 兼容模型，并用 LangGraph 执行工具流程。点击主页右上角的用户头像进入「用户设置 → LLM 配置」。保存后，当前工作台的下一条 Agent 消息即使用新配置。设置保存在后端本机的 `backend/data/agent/llm-settings.json`，密钥仅在后端保存。更换接口地址时，请重新输入密钥，或为免认证服务勾选清除密钥。点击「测试连接」会用表单当前的模型、地址、密钥和 API 模式发送一条简短请求。测试结果显示在表单下方，点击「保存配置」才会更新 Agent。
+
+同一页的「用户头像」提供七个预设。初始头像为 `user-icon1.svg`，点击「恢复默认头像」可切回该预设。也可以上传 PNG、JPEG、WebP 或 SVG 图片，文件最大 5 MB，宽度和高度各不超过 1024 像素。浏览器会先将 SVG 转为 PNG。上传的头像统一裁成 256 × 256 像素的 PNG，保存在后端本机的 `backend/data/agent/user-avatar`，主页与聊天消息会同步显示。
 
 首次在设置页保存之前，Agent 使用以下环境配置。在 `backend/` 运行 `uv sync` 安装锁定依赖，将以下变量写入项目根目录的 `.env`，然后重启后端。`LLM_BASE_URL` 填接口前缀（例如 `https://api.openai.com/v1`）。环境变量可以覆盖 `.env` 中的值。
 

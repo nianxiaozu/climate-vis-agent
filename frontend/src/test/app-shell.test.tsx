@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
   getLlmSettings: vi.fn(),
   saveLlmSettings: vi.fn(),
   testLlmConnection: vi.fn(),
+  getUserAvatarSelection: vi.fn(),
   uploadUserAvatar: vi.fn(),
+  selectUserAvatar: vi.fn(),
+  resetUserAvatar: vi.fn(),
   getDatasetList: vi.fn(),
   uploadDataset: vi.fn(),
   getDatasetMetadata: vi.fn(),
@@ -125,6 +128,10 @@ beforeEach(() => {
   sessionStorage.removeItem('agent-active-conversation')
   localStorage.removeItem('workspace-sidebar-panel-height-ratio')
   mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
+  mocks.getUserAvatarSelection.mockReset().mockResolvedValue({ preset: 1 })
+  mocks.uploadUserAvatar.mockReset()
+  mocks.selectUserAvatar.mockReset()
+  mocks.resetUserAvatar.mockReset()
   mocks.getDatasetList.mockReset().mockResolvedValue([])
   mocks.uploadDataset.mockReset()
   mocks.getDatasetMetadata.mockReset()
@@ -170,7 +177,7 @@ describe('Application shell', () => {
     const avatar = screen.getByRole('link', { name: '用户设置' })
     expect(avatar.querySelector('img')).toHaveAttribute('src', '/api/v1/settings/avatar')
     fireEvent.error(avatar.querySelector('img')!)
-    expect(avatar.querySelector('img')).toHaveAttribute('src', '/user-icon.svg')
+    expect(avatar.querySelector('img')).toHaveAttribute('src', '/user-icon1.svg')
     await user.click(avatar)
     const model = await screen.findByLabelText('模型名称')
     expect(model).toHaveValue('first')
@@ -212,19 +219,138 @@ describe('Application shell', () => {
   it('refreshes the avatar after upload and retains it if a replacement fails', async () => {
     const user = userEvent.setup()
     mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+    mocks.getUserAvatarSelection.mockResolvedValueOnce({ preset: 3 }).mockResolvedValue({ preset: null })
     mocks.uploadUserAvatar.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('无法读取图片。'))
     renderAt('/settings')
+    expect(await screen.findByRole('button', { name: '预设头像 3', pressed: true })).toBeVisible()
     const file = new File(['image data'], 'avatar.png', { type: 'image/png' })
     const input = screen.getByLabelText('选择头像图片')
     await user.upload(input, file)
     expect(mocks.uploadUserAvatar).toHaveBeenCalledWith(file)
     expect(await screen.findByText('头像已更新。')).toBeVisible()
+    expect(within(screen.getByRole('group', { name: '预设头像' })).queryByRole('button', { pressed: true })).toBeNull()
     const preview = screen.getByRole('img', { name: '当前头像' })
     const updated = preview.getAttribute('src')
     expect(updated).toMatch(/^\/api\/v1\/settings\/avatar\?v=/)
     await user.upload(input, file)
     expect(await screen.findByText('无法读取图片。')).toBeVisible()
     expect(preview).toHaveAttribute('src', updated)
+  })
+
+  it('marks the active preset and restores the mark from the saved selection on page load', async () => {
+    const user = userEvent.setup()
+    mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+    let savedPreset = 1
+    mocks.getUserAvatarSelection.mockImplementation(async () => ({ preset: savedPreset }))
+    mocks.selectUserAvatar.mockImplementation(async (preset: number) => { savedPreset = preset })
+    const { unmount } = renderAt('/settings')
+
+    const presets = within(screen.getByRole('group', { name: '预设头像' })).getAllByRole('button')
+    expect(presets.map(button => button.querySelector('img')?.getAttribute('src'))).toEqual([
+      '/user-icon1.svg', '/user-icon2.svg', '/user-icon3.svg',
+      '/user-icon4.svg', '/user-icon5.svg', '/user-icon6.svg', '/user-icon7.svg',
+    ])
+    expect(await screen.findByRole('button', { name: '预设头像 1（默认）', pressed: true })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '预设头像 7' }))
+    expect(mocks.selectUserAvatar).toHaveBeenCalledWith(7)
+    expect(await screen.findByText('头像已更新。')).toBeVisible()
+    const selected = screen.getByRole('button', { name: '预设头像 7', pressed: true })
+    expect(selected.querySelector('svg')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { pressed: true })).toEqual([selected])
+
+    const updated = screen.getByRole('img', { name: '当前头像' }).getAttribute('src')
+    expect(updated).toMatch(/^\/api\/v1\/settings\/avatar\?v=/)
+    await user.click(screen.getByRole('link', { name: '返回主页' }))
+    expect(screen.getByRole('link', { name: '用户设置' }).querySelector('img')).toHaveAttribute('src', updated)
+
+    unmount()
+    renderAt('/settings')
+    expect(await screen.findByRole('button', { name: '预设头像 7', pressed: true })).toBeVisible()
+  })
+
+  it('converts an SVG to PNG for upload and rejects an oversized SVG', async () => {
+    const user = userEvent.setup()
+    const png = new Blob(['converted PNG'], { type: 'image/png' })
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D)
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(callback => callback(png))
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:avatar-test')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    let width = 1024
+    vi.stubGlobal('Image', class {
+      naturalWidth = width
+      naturalHeight = 64
+      async decode() {}
+    })
+    try {
+      mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+      mocks.uploadUserAvatar.mockResolvedValue(undefined)
+      renderAt('/settings')
+      const input = screen.getByLabelText('选择头像图片')
+      const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 64"/>'], 'avatar.svg')
+      await user.upload(input, file)
+      expect(await screen.findByText('头像已更新。')).toBeVisible()
+      expect(createUrl).toHaveBeenCalledWith(expect.objectContaining({ type: 'image/svg+xml' }))
+      expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 1024, 64)
+      expect(encode).toHaveBeenCalledWith(expect.any(Function), 'image/png')
+      expect(mocks.uploadUserAvatar).toHaveBeenCalledExactlyOnceWith(png)
+
+      width = 1025
+      await user.upload(input, file)
+      expect(await screen.findByRole('alert')).toHaveTextContent('图片宽度和高度均不能超过 1024 像素。')
+      expect(mocks.uploadUserAvatar).toHaveBeenCalledOnce()
+      expect(revokeUrl).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('rejects an over-limit image before uploading it', async () => {
+    const user = userEvent.setup()
+    const close = vi.fn()
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 1024, height: 1025, close }))
+    try {
+      mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+      renderAt('/settings')
+      const file = new File(['image data'], 'avatar.png', { type: 'image/png' })
+      await user.upload(screen.getByLabelText('选择头像图片'), file)
+      expect(await screen.findByRole('alert')).toHaveTextContent('图片宽度和高度均不能超过 1024 像素。')
+      expect(mocks.uploadUserAvatar).not.toHaveBeenCalled()
+      expect(close).toHaveBeenCalledOnce()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the avatar on reset failure and refreshes it on the homepage and historical chat turns after reset', async () => {
+    const user = userEvent.setup()
+    mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+    mocks.getUserAvatarSelection.mockResolvedValueOnce({ preset: 5 }).mockResolvedValue({ preset: 1 })
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION])
+    mocks.getAgentConversationHistory.mockResolvedValue({
+      turns: [{ id: 1, message: '此前的消息', context: {}, response: null, error: { code: 'MODEL_TIMEOUT', message: '超时' } }],
+      next_before: null,
+    })
+    mocks.resetUserAvatar.mockRejectedValueOnce(new Error('无法恢复默认头像。')).mockResolvedValueOnce(undefined)
+    renderAt('/settings')
+    expect(await screen.findByRole('button', { name: '预设头像 5', pressed: true })).toBeVisible()
+    const reset = screen.getByRole('button', { name: '恢复默认头像' })
+    const preview = screen.getByRole('img', { name: '当前头像' })
+    const original = preview.getAttribute('src')
+    await user.click(reset)
+    expect(await screen.findByRole('alert')).toHaveTextContent('无法恢复默认头像。')
+    expect(preview).toHaveAttribute('src', original)
+    expect(screen.getByRole('button', { name: '预设头像 5', pressed: true })).toBeVisible()
+    await user.click(reset)
+    expect(await screen.findByText('已恢复默认头像。')).toBeVisible()
+    expect(screen.getByRole('button', { name: '预设头像 1（默认）', pressed: true })).toBeVisible()
+    const refreshed = preview.getAttribute('src')
+    expect(refreshed).not.toBe(original)
+    await user.click(screen.getByRole('link', { name: '返回主页' }))
+    expect(screen.getByRole('link', { name: '用户设置' }).querySelector('img')).toHaveAttribute('src', refreshed)
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    const message = await screen.findByText('此前的消息')
+    expect(message.closest('li')?.querySelector('img')).toHaveAttribute('src', refreshed)
   })
 
   it('renders the toolbar, workspace sidebar and current view name', async () => {

@@ -395,7 +395,21 @@ export function testLlmConnection(body: LlmSettingsUpdate): Promise<{ message: s
 
 export const userAvatarUrl = `${API_BASE}/settings/avatar`
 
-export async function uploadUserAvatar(file: File): Promise<void> {
-  const response = await fetchOrNetworkError(userAvatarUrl, { method: 'PUT', body: file })
+export function getUserAvatarSelection(signal?: AbortSignal): Promise<{ preset: number | null }> {
+  return requestJson('/settings/avatar/selection', { signal })
+}
+
+export async function uploadUserAvatar(image: Blob): Promise<void> {
+  const response = await fetchOrNetworkError(userAvatarUrl, { method: 'PUT', body: image })
+  if (!response.ok) throw await readApiError(response)
+}
+
+export async function selectUserAvatar(preset: number): Promise<void> {
+  const response = await fetchOrNetworkError(`${userAvatarUrl}/preset/${preset}`, { method: 'PUT' })
+  if (!response.ok) throw await readApiError(response)
+}
+
+export async function resetUserAvatar(): Promise<void> {
+  const response = await fetchOrNetworkError(userAvatarUrl, { method: 'DELETE' })
   if (!response.ok) throw await readApiError(response)
 }

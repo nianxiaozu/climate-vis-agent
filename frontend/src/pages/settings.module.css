@@ -100,16 +100,62 @@
   margin-top: var(--space-4);
 }
 
+.avatarActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .avatarPreview {
   flex: none;
   border: 1px solid var(--color-border);
-  border-radius: 50%;
 }
 
 .avatarRow small {
   display: block;
   margin-top: var(--space-2);
   color: var(--color-text-secondary);
+}
+
+.avatarPresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.avatarPreset {
+  position: relative;
+  display: grid;
+  padding: 0;
+  border: 2px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-background);
+  cursor: pointer;
+}
+
+.avatarPreset[aria-pressed="true"],
+.avatarPreset:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+
+.avatarPreset:disabled {
+  cursor: default;
+}
+
+.avatarCheck {
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  display: grid;
+  width: 17px;
+  height: 17px;
+  place-items: center;
+  border: 1px solid var(--color-background);
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-background);
+  font-size: 10px;
 }
 
 .avatarError, .avatarSuccess {

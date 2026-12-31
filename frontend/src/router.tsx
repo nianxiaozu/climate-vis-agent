@@ -1,5 +1,6 @@
 import { Navigate, Outlet, createBrowserRouter, type RouteObject } from 'react-router-dom'
 
+import { UserAvatarProvider } from './components/common/UserAvatar'
 import { AppShell } from './components/layout/AppShell'
 import { ChatDataProvider } from './features/chat/ChatDataContext'
 import { ChatLayout } from './features/chat/ChatLayout'
@@ -19,7 +20,7 @@ export const appRoutes: RouteObject[] = [
         <WorkspaceAnalysisProvider>
           <ChatSessionProvider>
             <ChatDataProvider>
-              <Outlet />
+              <UserAvatarProvider><Outlet /></UserAvatarProvider>
             </ChatDataProvider>
           </ChatSessionProvider>
         </WorkspaceAnalysisProvider>

@@ -1,7 +1,7 @@
 import { ArrowRightOutlined, LineChartOutlined, MessageOutlined } from '@ant-design/icons'
 import { Link } from 'react-router-dom'
 
-import { UserAvatar } from '../components/common/UserAvatar'
+import { AvatarCircle, UserAvatar } from '../components/common/UserAvatar'
 import { ApiStatusBadge } from '../components/layout/ApiStatusBadge'
 import { HomePointerTrail } from './HomePointerTrail'
 import styles from './home.module.css'
@@ -22,7 +22,7 @@ export function HomePage() {
           <div className={styles.headerActions}>
             <ApiStatusBadge />
             <Link to="/settings" className={styles.avatar} aria-label="用户设置" title="用户设置" viewTransition>
-              <UserAvatar width={32} height={32} />
+              <AvatarCircle><UserAvatar width={34} height={34} /></AvatarCircle>
             </Link>
           </div>
         </div>

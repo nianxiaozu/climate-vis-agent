@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<title>Happy idea avatar</title>
+<desc>A cheerful golden face with dark round glasses and a raised index finger on a soft blue rounded-square background.</desc>
+<defs>
+  <clipPath id="tile"><rect x="16" y="16" width="480" height="480" rx="103"/></clipPath>
+  <linearGradient id="bg" x1="0" y1="0" x2=".8" y2="1" gradientUnits="objectBoundingBox">
+    <stop stop-color="#A4D4F2"/><stop offset=".48" stop-color="#79B6E8"/><stop offset="1" stop-color="#548CCB"/>
+  </linearGradient>
+  <radialGradient id="light" cx=".28" cy=".13" r=".92">
+    <stop stop-color="#D3E8F8" stop-opacity=".46"/><stop offset="1" stop-color="#B4D5F4" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="face" x1=".28" y1="0" x2=".72" y2="1">
+    <stop stop-color="#FFE69A"/><stop offset=".42" stop-color="#FFDA63"/><stop offset="1" stop-color="#F8B83C"/>
+  </linearGradient>
+  <linearGradient id="rim" x1=".12" y1="0" x2=".82" y2="1">
+    <stop stop-color="#F8BB45"/><stop offset="1" stop-color="#EBA027"/>
+  </linearGradient>
+  <linearGradient id="hand" x1=".14" y1="0" x2=".8" y2="1">
+    <stop stop-color="#FFE49B"/><stop offset=".52" stop-color="#FFD36B"/><stop offset="1" stop-color="#F5AD37"/>
+  </linearGradient>
+  <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+    <stop stop-color="#313143"/><stop offset=".65" stop-color="#222638"/><stop offset="1" stop-color="#202236"/>
+  </linearGradient>
+  <radialGradient id="cheek">
+    <stop stop-color="#EF9862" stop-opacity=".66"/><stop offset="1" stop-color="#EF9862" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="mouth" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#592B35"/><stop offset="1" stop-color="#361F2B"/></linearGradient>
+  <linearGradient id="tongue" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#F99080"/><stop offset="1" stop-color="#E86E69"/></linearGradient>
+  <clipPath id="mouthclip"><path d="M166 333 Q211 348 267 333 Q278 331 275 344 C268 377 245 399 218 399 C191 399 169 376 161 345 Q158 332 166 333Z"/></clipPath>
+</defs>
+<g clip-path="url(#tile)">
+  <rect x="16" y="16" width="480" height="480" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" fill="url(#light)"/>
+  <!-- Soft three-dimensional edge and warm golden face -->
+  <path d="M219 82 C315 82 383 157 383 251 C383 353 311 436 218 437 C124 438 47 362 47 262 C47 166 121 83 219 82Z" fill="#4C84BC" opacity=".20" transform="translate(3 5)"/>
+  <path d="M218 82 C312 82 383 158 383 255 C383 355 309 434 217 434 C123 434 47 357 47 260 C47 163 123 82 218 82Z" fill="url(#rim)"/>
+  <path d="M217 91 C307 91 374 161 374 254 C374 349 305 422 216 422 C126 422 56 351 56 259 C56 166 126 91 217 91Z" fill="url(#face)"/>
+  <path d="M59 274 C63 348 129 412 211 414 C286 416 343 370 370 310 C347 385 290 423 216 423 C125 423 56 352 56 260 C56 264 58 269 59 274Z" fill="#F4AB35" opacity=".48"/>
+  <path d="M74 190 C99 132 149 101 202 94 C147 94 86 128 66 191 C61 207 61 219 60 231 C63 219 66 205 74 190Z" fill="#FFF0BA" opacity=".55"/>
+  <path d="M127 149 C124 141 140 126 158 121 C176 116 187 119 184 128 C181 139 161 153 143 156 C135 158 129 155 127 149Z" fill="#FFF3C8" opacity=".91"/>
+  <ellipse cx="110" cy="321" rx="40" ry="24" fill="url(#cheek)"/>
+  <ellipse cx="321" cy="321" rx="38" ry="24" fill="url(#cheek)"/>
+  <!-- Eyebrows -->
+  <path d="M118 185 C129 171 153 165 171 175 C176 178 177 183 173 187 C170 190 166 189 161 187 C150 181 135 184 126 190 C119 194 114 190 118 185Z" fill="#2C2936"/>
+  <path d="M260 175 C277 165 299 170 312 183 C317 188 313 194 307 192 C295 184 281 181 270 187 C263 190 256 185 260 175Z" fill="#2C2936"/>
+  <!-- Eyes behind transparent warm lenses -->
+  <ellipse cx="156" cy="264" rx="27" ry="30" fill="#242432"/>
+  <ellipse cx="280" cy="264" rx="27" ry="30" fill="#242432"/>
+  <ellipse cx="165" cy="252" rx="9" ry="10" fill="#FFFDF5"/>
+  <ellipse cx="289" cy="252" rx="9" ry="10" fill="#FFFDF5"/>
+  <ellipse cx="147" cy="279" rx="4.1" ry="4.5" fill="#514455" opacity=".58"/>
+  <ellipse cx="271" cy="279" rx="4.1" ry="4.5" fill="#514455" opacity=".58"/>
+  <!-- Glasses: thick ink rims, subtle reflected highlights -->
+  <path d="M69 251 L88 251 M342 251 L363 251" fill="none" stroke="#262738" stroke-width="21" stroke-linecap="round"/>
+  <path d="M202 253 C210 243 223 243 232 253" fill="none" stroke="#29293A" stroke-width="13" stroke-linecap="round"/>
+  <circle cx="143" cy="260" r="60" fill="none" stroke="url(#frame)" stroke-width="13.5"/>
+  <circle cx="289" cy="260" r="60" fill="none" stroke="url(#frame)" stroke-width="13.5"/>
+  <path d="M93 233 C102 215 124 205 141 205 M240 233 C249 216 268 205 287 205" fill="none" stroke="#68667C" stroke-width="2.8" stroke-linecap="round" opacity=".6"/>
+  <!-- Open smile and teeth -->
+  <path d="M166 333 Q211 348 267 333 Q278 331 275 344 C268 377 245 399 218 399 C191 399 169 376 161 345 Q158 332 166 333Z" fill="url(#mouth)"/>
+  <g clip-path="url(#mouthclip)">
+    <path d="M193 339 L216 341 L216 355 Q215 363 207 363 Q195 363 193 352Z" fill="#FFF8EC"/>
+    <path d="M219 341 L242 338 L241 352 Q239 363 228 363 Q219 363 219 355Z" fill="#FFF8EC"/>
+    <path d="M176 384 C189 368 205 365 219 366 C235 366 249 372 260 385 L249 405 L187 406Z" fill="url(#tongue)"/>
+    <path d="M190 377 Q219 363 247 378" fill="none" stroke="#FFAB99" stroke-width="2" opacity=".5"/>
+  </g>
+  <!-- Raised index finger: silhouette, sculpted finger folds, lighter palm -->
+  <path d="M382 326 C389 301 399 272 411 256 C419 245 433 245 439 254 C446 263 441 277 436 292 L427 315 C439 314 446 320 449 330 C462 331 469 341 468 353 C468 369 456 382 449 395 C441 412 428 421 405 422 C380 423 357 410 350 388 C342 363 355 337 382 326Z" fill="#4A83BA" opacity=".18" transform="translate(3 4)"/>
+  <path d="M382 326 C389 301 399 272 411 256 C419 245 433 245 439 254 C446 263 441 277 436 292 L427 315 C439 314 446 320 449 330 C462 331 469 341 468 353 C468 369 456 382 449 395 C441 412 428 421 405 422 C380 423 357 410 350 388 C342 363 355 337 382 326Z" fill="#D99429"/>
+  <path d="M389 331 C395 305 405 277 417 261 C422 254 429 253 433 259 C437 266 431 283 426 296 L418 319 C431 318 441 322 443 337 C455 335 462 342 461 354 C460 368 450 378 443 391 C435 407 425 414 405 414 C382 414 364 403 358 385 C351 362 364 341 389 331Z" fill="url(#hand)"/>
+  <path d="M397 329 C403 306 412 280 420 268 C424 262 428 261 430 265 C430 270 425 282 422 289 L407 330Z" fill="#FFE9AD" opacity=".7"/>
+  <path d="M417 320 C405 325 398 338 398 350 C398 363 406 370 416 366 C426 362 438 342 440 334 C441 327 434 320 428 320Z" fill="#F6B746" stroke="#D99429" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M421 325 C412 331 407 343 407 350 C407 357 411 360 416 357 C423 352 431 339 432 333 C432 328 427 324 421 325Z" fill="#FFDC79"/>
+  <path d="M445 336 C438 337 429 352 425 363 C421 373 425 380 434 380 C445 378 457 363 458 352 C459 344 452 337 445 336Z" fill="#F7BD4C" stroke="#D99429" stroke-width="4.5"/>
+  <path d="M444 342 C438 346 431 358 430 366 C429 372 434 373 439 369 C446 363 451 354 451 348 C451 344 448 341 444 342Z" fill="#FFDB79"/>
+  <path d="M365 343 C375 330 388 327 400 332 C413 337 418 348 412 357 C407 365 398 365 391 361 C399 370 402 381 400 389" fill="url(#hand)" stroke="#D99429" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M368 347 C375 338 387 335 395 339 C399 341 400 345 396 347 C386 345 379 347 372 352" fill="#FFE9AA" opacity=".74"/>
+  <path d="M361 382 C368 401 386 410 405 410 C422 410 431 404 438 395 C428 400 415 402 405 400 C386 403 371 395 361 382Z" fill="#EEA83B" opacity=".5"/>
+  <!-- Idea rays, the same cream as the other avatars' highlights -->
+  <g fill="none" stroke="#FFF7DF" stroke-width="13" stroke-linecap="round">
+    <path d="M388 148 L400 119"/><path d="M411 172 L438 152"/><path d="M425 202 L453 197"/>
+  </g>
+</g>
+</svg>

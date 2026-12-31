@@ -11,6 +11,7 @@ from app.agent import model
 
 SETTINGS = "/api/v1/settings/llm"
 AVATAR = "/api/v1/settings/avatar"
+AVATAR_SELECTION = AVATAR + "/selection"
 
 
 @pytest.mark.parametrize("upstream_status, reason", [(200, "连接成功"), (401, "密钥"), (429, "配额")])
@@ -63,16 +64,71 @@ def test_probe_uses_responses_mode_and_protects_saved_key(client, monkeypatch):
 
 
 def test_avatar_replacement_and_invalid_upload_preserve_previous_image(client):
-    assert client.get(AVATAR, follow_redirects=False).headers["location"] == "/user-icon.svg"
-    for color in ("red", "blue"):
+    assert client.get(AVATAR, follow_redirects=False).headers["location"] == "/user-icon1.svg"
+    selection = client.get(AVATAR_SELECTION)
+    assert selection.json() == {"preset": 1}
+    assert selection.headers["cache-control"] == "no-store"
+    for format_name, color in (("PNG", "red"), ("JPEG", "green"), ("WEBP", "blue")):
         source = BytesIO()
-        Image.new("RGB", (40, 20), color).save(source, "PNG")
+        Image.new("RGB", (40, 20), color).save(source, format_name)
+        with Image.open(BytesIO(source.getvalue())) as original:
+            expected_pixel = original.convert("RGB").getpixel((20, 10))
         assert client.put(AVATAR, content=source.getvalue()).status_code == 204
         response = client.get(AVATAR)
         assert response.headers["content-type"] == "image/png"
         with Image.open(BytesIO(response.content)) as avatar:
             assert avatar.size == (256, 256)
-            assert avatar.convert("RGB").getpixel((0, 0)) == Image.new("RGB", (1, 1), color).getpixel((0, 0))
+            assert avatar.convert("RGB").getpixel((128, 128)) == expected_pixel
     assert client.put(AVATAR, content=b"invalid image").status_code == 422
     assert client.put(AVATAR, content=b"x" * (5 * 1024 * 1024 + 1)).status_code == 413
     assert client.get(AVATAR).content == response.content
+    assert client.get(AVATAR_SELECTION).json() == {"preset": None}
+    assert client.app.state.settings_path.with_name("user-avatar").read_bytes() == response.content
+
+
+def test_reset_avatar_restores_default_and_allows_another_upload(client):
+    source = BytesIO()
+    Image.new("RGB", (32, 32), "blue").save(source, "PNG")
+    assert client.put(AVATAR, content=source.getvalue()).status_code == 204
+    for _ in range(2):
+        assert client.delete(AVATAR).status_code == 204
+        response = client.get(AVATAR, follow_redirects=False)
+        assert response.is_redirect
+        assert response.headers["location"] == "/user-icon1.svg"
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(AVATAR_SELECTION).json() == {"preset": 1}
+    assert client.put(AVATAR, content=source.getvalue()).status_code == 204
+    assert client.get(AVATAR).headers["content-type"] == "image/png"
+
+
+def test_switches_from_legacy_upload_to_each_preset_and_back_to_upload(client):
+    legacy_path = client.app.state.settings_path.with_name("user-avatar.png")
+    Image.new("RGB", (256, 256), "blue").save(legacy_path)
+    assert client.get(AVATAR).content == legacy_path.read_bytes()
+    assert client.get(AVATAR_SELECTION).json() == {"preset": None}
+
+    for preset in range(1, 8):
+        assert client.put(f"{AVATAR}/preset/{preset}").status_code == 204
+        response = client.get(AVATAR, follow_redirects=False)
+        assert response.headers["location"] == f"/user-icon{preset}.svg"
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(AVATAR_SELECTION).json() == {"preset": preset}
+
+    assert client.put(f"{AVATAR}/preset/8").status_code == 422
+    assert client.get(AVATAR, follow_redirects=False).headers["location"] == "/user-icon7.svg"
+
+    source = BytesIO()
+    Image.new("RGB", (1024, 1024), "red").save(source, "PNG")
+    assert client.put(AVATAR, content=source.getvalue()).status_code == 204
+    assert client.get(AVATAR).headers["content-type"] == "image/png"
+
+
+@pytest.mark.parametrize("size", [(1025, 32), (32, 1025)])
+def test_avatar_rejects_an_over_limit_edge_and_preserves_the_preset(client, size):
+    assert client.put(f"{AVATAR}/preset/2").status_code == 204
+    source = BytesIO()
+    Image.new("RGB", size).save(source, "PNG")
+    response = client.put(AVATAR, content=source.getvalue())
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "AVATAR_DIMENSIONS"
+    assert client.get(AVATAR, follow_redirects=False).headers["location"] == "/user-icon2.svg"
