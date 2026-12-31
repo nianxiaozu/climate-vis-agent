@@ -30,7 +30,20 @@ CHAT_DB_PATH = DATA_DIR / "agent" / "history.sqlite3"
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
-    """初始化 Agent 并记录应用启动和关闭。"""
+    """
+    初始化应用级 Agent 与会话存储并记录启动和关闭日志。
+
+    进入上下文时调用 create_chat_model 创建模型，仅在模型可用时构造 ClimateAgent 并
+    挂到 application.state.climate_agent；随后创建 ConversationStore 并初始化数据库，
+    再记录带应用标题与版本的启动日志。yield 处把控制权交给请求处理阶段，退出时
+    记录关闭日志；模型不可用时 Agent 保持为 None，由聊天端点报告未配置。
+
+    Args:
+        application (FastAPI): 正在启动的 FastAPI 应用，用于挂载状态和读取标题、版本。
+
+    Returns:
+        AsyncGenerator[None, None]: 供 asynccontextmanager 使用的异步生成器，仅在 yield 处交出控制权，无产出值。
+    """
     model = create_chat_model()
     application.state.climate_agent = ClimateAgent(model) if model else None
     application.state.conversation_store = ConversationStore(CHAT_DB_PATH)
@@ -65,7 +78,20 @@ async def log_http_request(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """为每次 HTTP 请求生成 request_id，并记录方法、路径、状态码和耗时。"""
+    """
+    为每次 HTTP 请求生成 request_id，并记录方法、路径、状态码和耗时。
+
+    生成 12 位十六进制标识并绑定到日志上下文，先记录请求开始；调用后续处理链时若
+    抛出异常，会记录带异常栈与耗时的日志后原样抛出。正常响应会写入 X-Request-ID
+    响应头，并按状态码选择 ERROR（5xx）、WARNING（4xx）或 INFO 级别记录完成日志。
+
+    Args:
+        request (Request): 当前 HTTP 请求，提供方法、路径与日志上下文。
+        call_next (Callable[[Request], Awaitable[Response]]): 调用后续中间件与路由处理的回调。
+
+    Returns:
+        Response: 下游处理链返回的响应，附加 X-Request-ID 头后原样返回。
+    """
     request_id = uuid4().hex[:12]
     started_at = time.perf_counter()
     with logger.contextualize(request_id=request_id):

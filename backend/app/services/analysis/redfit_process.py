@@ -19,6 +19,23 @@ from app.services.analysis.errors import AnalysisError
 
 
 def run_redfit(series: Series, request: PowerSpectrumRequest) -> xr.Dataset:
+    """
+    在隔离子进程中运行 EasyClimate REDFIT 并校验、裁剪输出频带。
+
+    先按序列长度与请求参数估算平均采样间隔、有效 hifac、分段长度和频点数，在分段
+    过短、频带内没有频点或计算规模超过模拟上限时抛出对应 AnalysisError。随后把序列
+    写入临时目录，以该目录为 cwd 启动 _redfit_worker.py 子进程并限定超时；子进程
+    失败、超时或结果文件异常统一转换为 ANALYSIS_TIMEOUT 或 REDFIT_FAILED。最后校验
+    频率严格递增、功率与阈值在目标频带内有限且形状一致，按频带裁剪后组装带 freq
+    坐标与 hifac 属性的数据集，临时目录随上下文退出而清理。
+
+    Args:
+        series (Series): 已准备好、以时间偏移表示的一维序列，提供 values 与 offsets。
+        request (PowerSpectrumRequest): REDFIT 的模拟次数、蒙特卡洛检验、ofac、n50、iwin 及周期范围等参数。
+
+    Returns:
+        xr.Dataset: 目标频带内的 power 与各级 threshold 曲线，含 freq 坐标和 hifac 属性。
+    """
     samples = series.offsets.size
     mean_dt = float((series.offsets[-1] - series.offsets[0]) / (samples - 1))
     hifac = effective_hifac(request, mean_dt)

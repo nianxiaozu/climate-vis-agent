@@ -56,7 +56,34 @@ def _operator[P: Params](
     *,
     estimate: Callable[[xr.DataArray, P], tuple[int, int]] | None = None,
 ) -> Callable[[OperationSpec], PreparedOperation]:
+    """
+    为单个预处理算子构造参数校验与计算函数的绑定器。
+
+    使用 params_model 校验 OperationSpec 的原始参数，将补齐默认值后的参数序列化回
+    spec，以保证缓存键与实际计算使用同一组参数；返回的绑定器把计算函数和可选的规模
+    估算函数都闭包绑定为该组参数。校验失败时由调用方处理 ValidationError。
+
+    Args:
+        params_model (type[P]): 用于校验算子参数的 Pydantic 模型类。
+        compute (Callable[[xr.DataArray, P], xr.DataArray]): 执行该算子的计算函数。
+        estimate (Callable[[xr.DataArray, P], tuple[int, int]] | None): 可选的规模估算函数，返回输出值数与计算规模；为 None 时不预估。
+
+    Returns:
+        Callable[[OperationSpec], PreparedOperation]: 接收操作规格并产出已准备操作的绑定器函数。
+    """
     def prepare(spec: OperationSpec) -> PreparedOperation:
+        """
+        校验单个操作规格，并生成携带实际参数的计算与估算闭包。
+
+        params 由模型校验后生成，spec 的 params 被替换为序列化且排除 None 的结果，
+        使缓存键反映补齐的默认值；estimate 为空时 PreparedOperation 的估算函数为 None。
+
+        Args:
+            spec (OperationSpec): 待准备的操作规格，含算子名与原始参数。
+
+        Returns:
+            PreparedOperation: 已校验规格、计算函数及可选估算函数的组合。
+        """
         params = params_model.model_validate(spec.params)
         return PreparedOperation(
             spec=OperationSpec(op=spec.op, params=params.model_dump(mode="json", exclude_none=True)),
@@ -85,6 +112,20 @@ OPERATORS = {
 
 
 def _step_error(exc: ApiError, index: int, op: str) -> ApiError:
+    """
+    把预处理步骤的位置信息补充到已有 API 错误中。
+
+    复制原错误的状态码、错误码与消息，并在 details 中写入 field、operation_index 和
+    op，便于定位管线中出错的步骤；原 details 的其他字段会保留，但同名字段被覆盖。
+
+    Args:
+        exc (ApiError): 步骤内抛出的原始 API 错误。
+        index (int): 出错操作在管线中的序号。
+        op (str): 出错操作的名称。
+
+    Returns:
+        ApiError: 带有操作步骤定位信息的新错误对象。
+    """
     return ApiError(
         status_code=exc.status_code,
         code=exc.code,
@@ -94,7 +135,19 @@ def _step_error(exc: ApiError, index: int, op: str) -> ApiError:
 
 
 def prepare_operations(operations: list[OperationSpec]) -> list[PreparedOperation]:
-    """先校验整条管线，将补齐默认值后的参数用于缓存键和计算。"""
+    """
+    先校验整条管线，将补齐默认值后的参数用于缓存键和计算。
+
+    依次在 OPERATORS 中查找每个规格对应的绑定器并执行参数校验，未知算子直接抛出
+    UNKNOWN_OPERATION 错误；模型校验失败时转换为参数无效错误，再附带操作序号与名称
+    后重新抛出，以便调用方定位出错步骤。
+
+    Args:
+        operations (list[OperationSpec]): 待校验并准备的操作规格列表，按执行顺序排列。
+
+    Returns:
+        list[PreparedOperation]: 与输入顺序一致的已准备操作列表。
+    """
     prepared = []
     for index, spec in enumerate(operations):
         prepare = OPERATORS.get(spec.op)
@@ -122,6 +175,19 @@ def prepare_operations(operations: list[OperationSpec]) -> list[PreparedOperatio
 
 
 def check_output_size(count: int, limit: int) -> None:
+    """
+    检查最终结果的数据值数是否超过上限。
+
+    用于管线结束前的输出规模限制，超出时抛出 RESULT_TOO_LARGE 的 422 错误，
+    并在 details 中带上实际数量与上限。
+
+    Args:
+        count (int): 结果的数据值总数。
+        limit (int): 允许的最大数据值数。
+
+    Returns:
+        None: 无返回值。
+    """
     if count > limit:
         raise ApiError(
             status_code=422,
@@ -132,6 +198,19 @@ def check_output_size(count: int, limit: int) -> None:
 
 
 def _check_work_size(count: int, limit: int) -> None:
+    """
+    检查预处理中间结果的计算规模是否超过上限。
+
+    供每一步执行前后及规模估算时复用，超出时抛出 PREPROCESS_TOO_LARGE 的 422 错误，
+    details 中记录实际规模与上限。
+
+    Args:
+        count (int): 当前待检查的数据值数或估算规模。
+        limit (int): 允许的最大计算规模。
+
+    Returns:
+        None: 无返回值。
+    """
     if count > limit:
         raise ApiError(
             status_code=422,
@@ -148,6 +227,23 @@ def apply_operations(
     work_limit: int,
     output_limit: int,
 ) -> xr.DataArray:
+    """
+    按给定顺序在输入数据上执行已准备的预处理操作。
+
+    先检查输入规模，再逐步校验数值类型、对可预估规模的操作提前检查工作规模与最终
+    输出规模，并在首个操作前加载数据以保证依赖完整轴的归约能正确执行；每步结束后
+    重新检查规模，最后检查输出规模。任何 ApiError 都会被补充操作序号与名称后重新抛出，
+    非数值数据仅允许 mask 操作。
+
+    Args:
+        data (xr.DataArray): 待预处理的输入数据。
+        operations (list[PreparedOperation]): 已校验并按顺序排列的操作列表。
+        work_limit (int): 中间计算规模上限。
+        output_limit (int): 最终结果数据值数上限。
+
+    Returns:
+        xr.DataArray: 依次执行全部操作后的结果数据。
+    """
     _check_work_size(prod(data.sizes.values()), work_limit)
     result = data
     for index, operation in enumerate(operations):

@@ -52,6 +52,21 @@ class AnalysisRun:
 
 
 def _check_size(count: int, limit: int, code: str = "ANALYSIS_TOO_LARGE") -> None:
+    """
+    在数值规模超过上限时抛出带明细的分析错误。
+
+    供输入元素数、结果变量数、样本数和预估结果规模等处共用；超限错误携带 count 与
+    limit 明细，便于调用方给出可操作的提示。code 可替换以区分输入、结果或模拟
+    规模超限，未超限时不做任何处理。
+
+    Args:
+        count (int): 待检查的元素或数值个数。
+        limit (int): 允许的最大个数。
+        code (str): 超限时使用的稳定错误码，默认 ANALYSIS_TOO_LARGE。
+
+    Returns:
+        None: 无返回值。
+    """
     if count > limit:
         raise AnalysisError(
             code,
@@ -71,13 +86,47 @@ def run_analysis(
     calculate: Callable[[Series], xr.Dataset],
     preprocess_key: str | None = None,
 ) -> Generator[AnalysisRun, None, None]:
-    """在数据集打开期间运行工具，调用方可用源坐标构建结果。"""
+    """
+    为一次分析准备数据、执行计算并复用派生缓存，产出统一的分析运行结果。
+
+    以 spec.tool 命名操作并收集请求选项、依赖库版本和输出上限；在数据集打开期间按需
+    切换到预处理输出，解析选择并要求存在时间维。随后依次检查输入规模、一维要求、
+    缺测策略与最小样本数，构造 DerivedCache 尝试读缓存；未命中时加载数据，按 raw
+    标记选择 raw_series 或 prepare_series，再检查最大样本数与预估结果规模，调用
+    calculate 得到结果并补上时间单位、采样间隔、样本数、时间范围等属性，校验后
+    写入缓存。SeriesError 转换为 AnalysisError，最终在数据集仍打开的上下文中产出
+    AnalysisRun，调用方可据此使用源坐标和元数据构造响应。
+
+    Args:
+        store (DatasetStore): 数据集存储，提供带锁的 open_dataset 上下文。
+        dataset_id (str): 待分析的数据集 ID。
+        request (AnalysisRequest): 含数据选择及具体工具参数的请求体。
+        spec (AnalysisSpec): 工具名、维度与采样要求、样本数限制及依赖库等执行约束。
+        missing (MissingPolicy): 缺测值处理策略，如 error、linear 或 drop。
+        calculate (Callable[[Series], xr.Dataset]): 基于准备好的序列执行具体工具的计算回调。
+        preprocess_key (str | None): 预处理结果缓存键，非空时从该结果读取数据源。
+
+    Returns:
+        Generator[AnalysisRun, None, None]: 产出含源数据、结果与公共元数据的 AnalysisRun，供 with 语句使用。
+    """
     operation = f"analysis_{spec.tool}"
     options = request.model_dump(mode="json", exclude={"selection"})
     libraries = {name: version(name) for name in spec.libraries}
     output_limit = app_config.max_result_values
 
     def check_result(result: xr.Dataset) -> None:
+        """
+        检查结果数据集的变量总元素数是否超过输出上限。
+
+        作为缓存回读校验与计算后校验的共用回调，把各变量 size 求和后交给
+        _check_size，并以 ANALYSIS_RESULT_TOO_LARGE 区分结果规模超限。
+
+        Args:
+            result (xr.Dataset): 待校验的分析结果数据集。
+
+        Returns:
+            None: 无返回值。
+        """
         _check_size(
             sum(variable.size for variable in result.variables.values()),
             output_limit,

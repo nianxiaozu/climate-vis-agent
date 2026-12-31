@@ -39,13 +39,45 @@ def save_dimension_mapping(
     variable: str,
     dimensions: DimensionMapping,
 ) -> None:
+    """
+    校验变量与维度角色映射，校验通过后保存到会话存储。
+
+    在 store.open_dataset 的上下文中先调用 resolve_selection，验证变量和
+    dimensions 能用于数据选择，避免把无效映射写入数据库；通过后再由
+    mappings.save_variable_mapping 按数据集 ID 与变量名持久化映射。写库是本
+    函数唯一的外部副作用，校验失败时不会写入。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开数据集做校验。
+        mappings (ConversationStore): 维度映射的持久化存储。
+        dataset_id (str): 目标数据集 ID。
+        variable (str): 要保存映射的变量名。
+        dimensions (DimensionMapping): 角色到维度名的映射。
+
+    Returns:
+        None: 无返回值。
+    """
     with store.open_dataset(dataset_id) as opened:
         resolve_selection(opened.dataset, Selection(variable=variable, dimensions=dimensions))
         mappings.save_variable_mapping(dataset_id, variable, dimensions)
 
 
 def _check_output(data: xr.DataArray, dims: list[str]) -> None:
-    """按切片和降维后的输出形状判断，避免为过大的 JSON 响应加载数据。"""
+    """
+    在加载数据前检查输出维度的坐标与数值规模。
+
+    逐个确认 dims 中的维度在 data 中存在坐标，否则抛出 MISSING_COORDINATE；
+    再按这些维度尺寸的乘积与 app_config.max_result_values 比较，超过上限时
+    抛出 RESULT_TOO_LARGE 并附带数量与上限，提示缩小范围或增加平均维度。
+    只读取 coords 与 sizes，不触发实际数组计算，用于避免生成过大的 JSON 响应。
+
+    Args:
+        data (xr.DataArray): 已完成切片与可选降维的数据数组。
+        dims (list[str]): 最终响应保留的维度名列表。
+
+    Returns:
+        None: 无返回值。
+    """
     for dim in dims:
         if dim not in data.coords:
             raise ApiError(
@@ -68,6 +100,23 @@ def _check_output(data: xr.DataArray, dims: list[str]) -> None:
 def get_variable_data(
     store: DatasetStore, dataset_id: str, request: VariableDataRequest
 ) -> VariableDataResponse:
+    """
+    返回变量切片（可选平均降维）后的数据、坐标与属性。
+
+    在 store.open_dataset 的上下文中解析请求，输出维度为结果维度中去掉
+    reduce_dims 的部分，先由 _check_output 校验坐标与规模；存在归约维度时通过
+    DerivedCache 复用 "variable_data" 结果，未命中则对归约维度求保留属性的
+    均值并写入缓存。最后把坐标、JSON 安全的值、单位、long_name、形状和缓存
+    命中标志组装为 VariableDataResponse。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开原始 DataNode。
+        dataset_id (str): 数据集 ID。
+        request (VariableDataRequest): 变量选择、范围与可选的平均维度。
+
+    Returns:
+        VariableDataResponse: 切片（或降维）结果及其坐标、属性和缓存状态。
+    """
     with store.open_dataset(dataset_id) as opened:
         selected = resolve_selection(opened.dataset, request)
         result = selected.data
@@ -100,6 +149,23 @@ def get_variable_data(
 def get_variable_preview(
     store: DatasetStore, dataset_id: str, variable: str
 ) -> VariablePreviewResponse:
+    """
+    返回原始变量形状及有界的边缘样本值供前端预览。
+
+    从选择结果中取出变量的底层数组并读取形状；空数组直接返回空 values。
+    非空时按维度从高到低构造索引器：剩余维度多于 3 时只取首片，否则仅在长度
+    足够时取首尾各若干个元素（最后两维为 3 个，其余为 1 个），因此最多读取
+    2 × 6 × 6 个原始值，再经 to_json_safe 转成 JSON。保留各维度，不做平均或
+    重采样。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开原始 DataNode。
+        dataset_id (str): 数据集 ID。
+        variable (str): 要预览的数据变量名。
+
+    Returns:
+        VariablePreviewResponse: 变量的完整形状与采样得到的数值。
+    """
     with store.open_dataset(dataset_id) as opened:
         data = resolve_selection(opened.dataset, Selection(variable=variable)).data.variable
         shape = list(data.shape)
@@ -125,6 +191,20 @@ def get_variable_preview(
 def _get_climatology(
     selected: ResolvedSelection, cache: DerivedCache
 ) -> tuple[xr.DataArray, bool]:
+    """
+    读取气候态派生缓存，未命中时按时间维计算并写入。
+
+    先以 "climatology" 操作名查缓存，命中时直接返回结果并标记 True；未命中时
+    调用 compute_climatology 对所选数据求时间平均，再由 cache.write 写入缓存，
+    附带计算方法、时间步数及等权/无空间权重等元信息，返回时标记 False。
+
+    Args:
+        selected (ResolvedSelection): 已完成解析与切片的空间数据选择。
+        cache (DerivedCache): 绑定该选择的派生缓存。
+
+    Returns:
+        tuple[xr.DataArray, bool]: 气候态空间场，以及是否命中已有缓存。
+    """
     cached = cache.read("climatology")
     if cached is not None:
         return cached[0], True
@@ -143,6 +223,23 @@ def _get_climatology(
 def _field_payload(
     result: xr.DataArray, selected: ResolvedSelection, cache: DerivedCache, hit: bool,
 ) -> dict[str, Any]:
+    """
+    把空间场结果整理为气候态/空间场响应共用的字段字典。
+
+    按选择中的 lat、lon 角色转置结果，导出两维坐标、JSON 安全的值、原始时间
+    步数、单位与 long_name，并附上缓存命中标志和缓存键；返回的字典可直接
+    展开传给 ClimatologyResponse 或其子类 SpatialFieldResponse，后者再补充
+    baseline_time_range。
+
+    Args:
+        result (xr.DataArray): 已计算或回读的二维空间场。
+        selected (ResolvedSelection): 已完成解析的数据选择，提供维度角色与原始时间步数。
+        cache (DerivedCache): 派生缓存，提供缓存键。
+        hit (bool): 本次结果是否来自已有缓存。
+
+    Returns:
+        dict[str, Any]: 空间场响应的公共字段字典。
+    """
     lat, lon = selected.dimensions["lat"], selected.dimensions["lon"]
     field = result.transpose(lat, lon)
     return {
@@ -160,6 +257,22 @@ def _field_payload(
 def get_climatology(
     store: DatasetStore, dataset_id: str, selection: Selection,
 ) -> ClimatologyResponse:
+    """
+    计算或复用气候态时间平均场并返回气候态响应。
+
+    在 store.open_dataset 的上下文中按 spatial=True 解析选择，先用 lat、lon
+    两维检查坐标和输出规模，再基于该选择创建 DerivedCache 并交给
+    _get_climatology 计算或回读，最后用 _field_payload 组装
+    ClimatologyResponse。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开原始 DataNode。
+        dataset_id (str): 数据集 ID。
+        selection (Selection): 变量、维度角色及范围选择。
+
+    Returns:
+        ClimatologyResponse: 气候态场坐标、数值、时间步数与缓存信息。
+    """
     with store.open_dataset(dataset_id) as opened:
         selected = resolve_selection(opened.dataset, selection, spatial=True)
         lat, lon = selected.dimensions["lat"], selected.dimensions["lon"]
@@ -170,6 +283,21 @@ def get_climatology(
 
 
 def _resolve_baseline(dataset: xr.Dataset, request: SpatialFieldRequest) -> ResolvedSelection:
+    """
+    用请求中的基准时段解析基准期数据选择，并改写时间范围错误字段。
+
+    复制请求并把 time_range 替换为 baseline_time_range，再按 spatial=True 调用
+    resolve_selection；仅当 ApiError 的 details 中 field 为 "time_range" 时，
+    以相同状态码和错误码重新抛出并把提示与 field 改为
+    "baseline_time_range"，其他错误原样传播，便于前端定位基准时段参数。
+
+    Args:
+        dataset (xr.Dataset): 已打开的数据集。
+        request (SpatialFieldRequest): 含方法、基准时段与选择信息的空间场请求。
+
+    Returns:
+        ResolvedSelection: 基准时段对应的已切片数据选择。
+    """
     baseline_request = request.model_copy(update={"time_range": request.baseline_time_range})
     try:
         return resolve_selection(dataset, baseline_request, spatial=True)
@@ -185,6 +313,23 @@ def _resolve_baseline(dataset: xr.Dataset, request: SpatialFieldRequest) -> Reso
 def get_spatial_field(
     store: DatasetStore, dataset_id: str, request: SpatialFieldRequest,
 ) -> SpatialFieldResponse:
+    """
+    按请求方法生成气候态、时间标准差或差值空间场响应。
+
+    在 store.open_dataset 上下文中按 spatial=True 解析选择并检查二维输出规模。
+    climatology 直接使用绑定选择的缓存调用 _get_climatology；其余方法在
+    difference 时先用 _resolve_baseline 解析基准期，再把方法与基准时段范围
+    写入缓存的额外参数，按 spatial_field_<method> 复用结果，未命中时分别
+    计算差值场或标准差场并落盘。响应由 _field_payload 组装，并补上基准时段范围。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开原始 DataNode。
+        dataset_id (str): 数据集 ID。
+        request (SpatialFieldRequest): 数据选择、方法与可选基准时段。
+
+    Returns:
+        SpatialFieldResponse: 空间场坐标、数值、时间步数、基准时段与缓存信息。
+    """
     with store.open_dataset(dataset_id) as opened:
         selected = resolve_selection(opened.dataset, request, spatial=True)
         _check_output(selected.data, [selected.dimensions["lat"], selected.dimensions["lon"]])
@@ -215,6 +360,24 @@ def get_spatial_field(
 def get_regional_mean(
     store: DatasetStore, dataset_id: str, selection: Selection
 ) -> RegionalMeanResponse:
+    """
+    计算或复用区域平均时间序列及其全时段平均值。
+
+    在 store.open_dataset 上下文中按 spatial=True 解析选择，以 time 维检查输出
+    规模并创建 DerivedCache。命中 "regional_mean" 缓存时同时检查元数据中的
+    overall_mean，缺失即视为结构损坏并抛出 DatasetNodeReadError，气候态缓存
+    状态仅通过文件是否存在判断；未命中时先取得气候态场，再由
+    compute_regional_mean 求逐时间步空间平均与全场平均，并连同元信息写入缓存。
+    响应包含时间坐标、序列值、总平均、单位、long_name 及两种缓存命中状态。
+
+    Args:
+        store (DatasetStore): 数据集存储，用于打开原始 DataNode。
+        dataset_id (str): 数据集 ID。
+        selection (Selection): 变量、维度角色及范围选择。
+
+    Returns:
+        RegionalMeanResponse: 区域平均序列、全时段平均值与缓存状态。
+    """
     with store.open_dataset(dataset_id) as opened:
         selected = resolve_selection(opened.dataset, selection, spatial=True)
         time = selected.dimensions["time"]

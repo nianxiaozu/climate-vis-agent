@@ -12,6 +12,18 @@ DJ = 0.25
 
 
 def wavelet_octaves(samples: int) -> int:
+    """
+    计算覆盖整段序列所需的小波倍频程层数。
+
+    以 log2(samples / 2) 向下取整且至少为 0，用于未指定周期范围时提供 j1_n_div_dj
+    的旧默认尺度层数；样本数很小时返回 0。
+
+    Args:
+        samples (int): 时间序列的样本数。
+
+    Returns:
+        int: 非负的倍频程层数。
+    """
     return max(0, int(np.floor(np.log2(samples / 2))))
 
 
@@ -20,7 +32,23 @@ def wavelet_period_params(
     period_max: float,
     mother: Literal["morlet", "paul", "dog"] = "morlet",
 ) -> tuple[float, int]:
-    """将目标周期范围转换为指定母小波的尺度参数。"""
+    """
+    将目标周期范围转换为指定母小波的尺度参数。
+
+    先校验周期均为有限值且满足 0 < min < max，否则抛 ValueError。按母小波取 Fourier
+    因子：morlet（k0=6）为 4π / (k0 + sqrt(2 + k0²))，paul（m=4）为 4π / (2m + 1)，
+    dog（m=2）为 2π * sqrt(2 / (2m + 1))；不支持的类型抛 ValueError。初始尺度
+    s0 = period_min / fourier_factor，层数取 ceil(log2(period_max / period_min))，
+    与请求中的 dj 无关。
+
+    Args:
+        period_min (float): 目标最小周期。
+        period_max (float): 目标最大周期。
+        mother (Literal["morlet", "paul", "dog"]): 母小波类型，默认 "morlet"。
+
+    Returns:
+        tuple[float, int]: 初始尺度 s0 与倍频程层数 j1_n_div_dj。
+    """
     if not (
         math.isfinite(period_min)
         and math.isfinite(period_max)
@@ -52,6 +80,25 @@ def wavelet_period_params(
 
 
 def morlet_wavelet(series: Series, request: WaveletRequest) -> xr.Dataset:
+    """
+    调用 EasyClimate 完成连续小波变换并整理结果与元数据。
+
+    要求 series.dt 非空，把序列值与时间坐标包装为一维 DataArray，并用 ar1_lag 估计
+    滞后 1 相关。未指定 period_range 时沿用 s0 = 2 * dt、层数由 wavelet_octaves 给出的
+    旧默认；指定时经 wavelet_period_params 换算。以请求中的 dj、pad、母小波和显著性
+    检验设置调用 calc_timeseries_wavelet_transform，保留 power、sig（重命名为
+    significance）、coi、global_ws、global_signif；若任一变量或 period 含非有限值，
+    抛 SeriesError("INVALID_ANALYSIS_RESULT")，最后把请求参数与 lag1 写入 attrs。
+    easyclimate.filter 在函数内延迟导入，避免模块加载时引入该依赖。
+
+    Args:
+        series (Series): 已去均值、等间隔采样的一维序列。
+        request (WaveletRequest): 小波分析请求，含母小波、尺度间距、填充、周期范围与
+            显著性检验设置。
+
+    Returns:
+        xr.Dataset: 小波功率、显著性、影响锥、全局谱与全局显著性，并附分析参数属性。
+    """
     from easyclimate.filter import calc_timeseries_wavelet_transform
 
     assert series.dt is not None

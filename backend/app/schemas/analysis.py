@@ -11,6 +11,18 @@ PeriodMethod = Literal["spectral_peak", "autocorrelation"]
 
 
 def _ordered_period_range(value: tuple[float, float]) -> tuple[float, float]:
+    """
+    校验周期范围的下限严格小于上限。
+
+    用作 PeriodRange 的 AfterValidator，保证注解中两个正浮点数构成有效区间；
+    顺序不满足时抛出 ValueError 交由 Pydantic 转成校验错误，否则原样返回。
+
+    Args:
+        value (tuple[float, float]): 待校验的周期下限与上限。
+
+    Returns:
+        tuple[float, float]: 顺序合法的周期范围。
+    """
     if value[0] >= value[1]:
         raise ValueError("周期下限必须小于上限。")
     return value

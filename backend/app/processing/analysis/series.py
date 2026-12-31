@@ -16,6 +16,19 @@ class SeriesError(ValueError):
     """序列或算法前提不满足，由 service 转成相应 API 错误。"""
 
     def __init__(self, code: str, message: str) -> None:
+        """
+        构造带稳定错误码的序列异常。
+
+        把 message 交给 ValueError 完成初始化，同时保存 code，供 service 层转换为对应的 API
+        错误；不改写消息内容，也不附加额外状态。
+
+        Args:
+            code (str): 稳定的错误码。
+            message (str): 面向调用方的错误提示。
+
+        Returns:
+            None: 无返回值。
+        """
         super().__init__(message)
         self.code = code
 
@@ -29,16 +42,56 @@ class Series:
 
     @property
     def values(self) -> np.ndarray:
+        """
+        返回序列底层的数值数组。
+
+        直接暴露 data.values 供逐点或向量化计算使用，不做拷贝、不改变维度顺序；最后一维
+        为时间维，调用方就地修改会影响 Series 中的数据。
+
+        Args:
+            无。
+
+        Returns:
+            np.ndarray: data 中的数值数组。
+        """
         return self.data.values
 
     @property
     def time(self) -> xr.DataArray:
+        """
+        返回序列最后一维对应的时间坐标。
+
+        依据 data.dims 的最后一个维度名从 data.coords 取坐标，避免依赖固定的 "time" 名称；
+        常用于读取实际分析区间的首尾时间或时间单位。
+
+        Args:
+            无。
+
+        Returns:
+            xr.DataArray: 时间维度的一维坐标。
+        """
         return self.data.coords[self.data.dims[-1]]
 
 
 def select_series(
     data: xr.DataArray, time_dim: str, reduce_dims: tuple[str, ...]
 ) -> xr.DataArray:
+    """
+    校验并整理时序分析数据，使时间维位于最后一维。
+
+    time_dim 必须有实际的一维坐标，变量必须是实数类型，且时间维不能参与平均；指定
+    reduce_dims 时先用 np.isfinite 掩蔽非有限值，再沿这些维以 skipna 求平均。随后挤压除
+    时间维外长度为 1 的维，并转置为 (..., time_dim)。前提不满足时抛 SeriesError
+    （MISSING_TIME_COORDINATE、UNSUPPORTED_VARIABLE_TYPE、INVALID_REDUCE_DIMS）。
+
+    Args:
+        data (xr.DataArray): 待整理的数据数组。
+        time_dim (str): 时间维度名。
+        reduce_dims (tuple[str, ...]): 需要求平均以归约的维度名。
+
+    Returns:
+        xr.DataArray: 已按需归约、压缩且以时间维为末维的数据数组。
+    """
     if time_dim not in data.coords or data[time_dim].dims != (time_dim,):
         raise SeriesError(
             "MISSING_TIME_COORDINATE", "分析所选时间维度需要实际的一维坐标。"
@@ -56,7 +109,22 @@ def select_series(
 
 
 def _calendar_offsets(dates, elapsed_days: np.ndarray) -> tuple[np.ndarray, str]:
-    """稳定的月内位置（含月末）按日历月计，其他日期用实际经过的天。"""
+    """
+    为规则日历采样选择合适的时间偏移与单位。
+
+    依据日期的年、月、日、每月天数及时分秒（含纳秒）判断是否满足等月间隔、月内位置稳定
+    （同一日或均为月末）且时钟一致；满足时以公历月序号之差为偏移，步长为 12 的整数倍时
+    换算为年（"year"），否则为月（"month"）。单元素序列或任一条件不满足时回退到以天为单位
+    的实际经过天数（"day"）；日期合法性由原日历自行判断。
+
+    Args:
+        dates (pd.DatetimeIndex | np.ndarray): 日期索引或 CF 日历日期序列，元素含年月日与
+            时间分量及 daysinmonth。
+        elapsed_days (np.ndarray): 相对首个日期的实际经过天数。
+
+    Returns:
+        tuple[np.ndarray, str]: 起点为零的时间偏移数组与偏移单位（"year"、"month" 或 "day"）。
+    """
     if len(dates) == 1:
         return elapsed_days, "day"
     months = np.array([date.year * 12 + date.month for date in dates])
@@ -94,6 +162,20 @@ def _calendar_offsets(dates, elapsed_days: np.ndarray) -> tuple[np.ndarray, str]
 
 
 def _time_offsets(time: xr.DataArray) -> tuple[np.ndarray, str]:
+    """
+    把时间坐标转换为数值偏移并确定时间单位。
+
+    按坐标 dtype 分派：datetime64 且无 NaT 时把以天计的差值交给 _calendar_offsets；object 型
+    且全为 cftime.datetime 时按秒差换算天数后同样交给 _calendar_offsets；有限整数或浮点数值
+    时先按原精度做差再转浮点（避免大整数丢间隔），单位取 time.attrs 的 units，缺省为
+    "coordinate"。其他情形抛 SeriesError("INVALID_TIME_COORDINATE")。
+
+    Args:
+        time (xr.DataArray): 一维时间坐标。
+
+    Returns:
+        tuple[np.ndarray, str]: 相对首个坐标的偏移数组与时间单位字符串。
+    """
     values = time.values
     if values.dtype.kind == "M" and not np.isnat(values).any():
         return _calendar_offsets(
@@ -119,6 +201,19 @@ def _time_offsets(time: xr.DataArray) -> tuple[np.ndarray, str]:
 
 
 def _ordered_offsets(time: xr.DataArray) -> tuple[np.ndarray, str]:
+    """
+    获取时间偏移并确认时间轴严格单调。
+
+    调用 _time_offsets 得到偏移与单位，检查相邻增量全部有限且同号（全正或全负），不允许
+    重复或方向变化；不满足时抛 SeriesError("INVALID_TIME_COORDINATE")。允许降序时间轴，
+    由 prepare_series 或 raw_series 在后续统一翻转。
+
+    Args:
+        time (xr.DataArray): 一维时间坐标。
+
+    Returns:
+        tuple[np.ndarray, str]: 已验证严格单调的偏移数组与时间单位字符串。
+    """
     offsets, unit = _time_offsets(time)
     steps = np.diff(offsets)
     if not np.isfinite(steps).all() or not (np.all(steps > 0) or np.all(steps < 0)):
@@ -137,6 +232,26 @@ def _fill_gaps(
     active: np.ndarray,
     missing: MissingPolicy,
 ) -> None:
+    """
+    按缺测策略就地填充或拒绝共同时间窗口内的缺测值。
+
+    先找出有效序列（active）在 window 内存在缺测的行，没有则直接返回。"error" 策略抛
+    SeriesError；"linear" 策略用 np.interp 线性插值，若窗口边界缺测，则从原始 source 重新
+    取时间偏移与整段数值，以便借用共同范围外的有效值（频谱计算仍只使用共同范围）；降序
+    时间轴先取反偏移再插值。结果直接写入 rows，不返回新数组；"drop" 策略不在此处理。
+
+    Args:
+        rows (np.ndarray): 形状为 (序列数, 共同窗口样本数) 的可写数组，填充结果就地写回。
+        offsets (np.ndarray): 共同窗口内的时间偏移。
+        source (xr.DataArray): 裁剪前的原始数据，用于边界缺测时提供范围外有效值。
+        finite (np.ndarray): 原始数据逐点的有限值布尔标记，形状为 (序列数, 原始样本数)。
+        window (slice): 共同有效范围在原始时间轴上的切片。
+        active (np.ndarray): 每条序列是否存在有效样本的布尔数组。
+        missing (MissingPolicy): 缺测处理策略，"error" 或 "linear"。
+
+    Returns:
+        None: 无返回值。
+    """
     present = finite[:, window]
     needs_fill = np.flatnonzero(active & ~present.all(axis=1))
     if not needs_fill.size:
@@ -170,6 +285,26 @@ def prepare_series(
     regular: bool,
     min_samples: int = MIN_SAMPLES,
 ) -> Series:
+    """
+    把已切片数据整理成去均值、可等间隔分析的 Series。
+
+    以最后一维为时间维并检查最少样本数；"drop" 仅允许一维且非 regular 的情形。用有限值
+    掩膜标记有效序列，取所有非空序列有效首尾范围的交集作为共同窗口，再计算时间偏移与
+    单位；"drop" 时按有效时间点筛选并复查样本数。由相邻偏移的中位数判定等间隔，regular
+    为真却不等间隔时抛错，dt 记中位数或 None。缺测交由 _fill_gaps 处理，无效序列置 nan；
+    降序轴整体翻转、偏移归零，再逐行去掉首值并去均值，方差非正或非有限的行置 nan，
+    全部不可用时抛 SeriesError。异常还可能为 INSUFFICIENT_SAMPLES、
+    INVALID_MISSING_POLICY、IRREGULAR_SAMPLING 或 INVALID_TIME_COORDINATE。
+
+    Args:
+        data (xr.DataArray): 时间维在最后一维的输入数据。
+        missing (MissingPolicy): "error"、"linear" 或 "drop" 缺测策略。
+        regular (bool): 是否要求等间隔采样。
+        min_samples (int): 允许的最少时间样本数，默认 MIN_SAMPLES。
+
+    Returns:
+        Series: 规范化数值、从零开始的时间偏移、时间单位与采样间隔（非等间隔为 None）。
+    """
     time_dim = data.dims[-1]
     count = data.sizes[time_dim]
     if count < min_samples:
@@ -233,7 +368,19 @@ def prepare_series(
 
 
 def raw_series(data: xr.DataArray) -> Series:
-    """保留原始数值与缺测的序列，供描述统计等不需要去均值/插值的分析使用。"""
+    """
+    保留原始数值与缺测的序列，供描述统计等不需要去均值/插值的分析使用。
+
+    以最后一维为时间维，调用 _ordered_offsets 得到偏移和时间单位，按相邻偏移的中位数判断
+    等间隔并给出 dt；降序时间轴翻转后把偏移归零。不做去均值、插值、缺测剔除或方差筛选，
+    时间轴不合法（非有限、非单调或类型不支持）时抛 SeriesError。
+
+    Args:
+        data (xr.DataArray): 时间维在最后一维的原始数据。
+
+    Returns:
+        Series: 含原始数据、归一化时间偏移、时间单位与采样间隔（非等间隔为 None）的序列。
+    """
     time_dim = data.dims[-1]
     offsets, time_unit = _ordered_offsets(data[time_dim])
     steps = np.abs(np.diff(offsets))

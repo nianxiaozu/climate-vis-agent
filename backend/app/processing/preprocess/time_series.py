@@ -37,6 +37,18 @@ class StandardizeParams(Params):
 
     @model_validator(mode="after")
     def check_bounds(self) -> "StandardizeParams":
+        """
+        校验标准化方法的分位点与取值范围约束。
+
+        作为 Pydantic 后置校验器，minmax 方法要求 feature_range 下限小于上限，
+        robust 方法要求 q_low 小于 q_high，违反时抛出 ValueError；其他方法不检查。
+
+        Args:
+            无。
+
+        Returns:
+            StandardizeParams: 校验通过后的当前模型实例。
+        """
         if self.method == "minmax" and self.feature_range[0] >= self.feature_range[1]:
             raise ValueError("feature_range 的下限须小于上限")
         if self.method == "robust" and self.q_low >= self.q_high:
@@ -58,6 +70,19 @@ class FilterParams(Params):
 
     @model_validator(mode="after")
     def check_filter(self) -> "FilterParams":
+        """
+        校验滤波周期、采样频率与窗口长度的相容性。
+
+        作为后置校验器，带通需两个严格递增的周期，低通/高通只需一个；按 butter 的
+        采样频率或 lanczos 的单位采样频率检查截止频率低于奈奎斯特频率，且 Lanczos
+        窗口长度须为奇数，违反时抛出 ValueError。
+
+        Args:
+            无。
+
+        Returns:
+            FilterParams: 校验通过后的当前模型实例。
+        """
         periods = self.period if isinstance(self.period, tuple) else (self.period,)
         if self.pass_type == "band":
             if len(periods) != 2 or periods[0] >= periods[-1]:
@@ -87,6 +112,20 @@ class InterpParams(Params):
 
 
 def detrend(data: xr.DataArray, args: DetrendParams) -> xr.DataArray:
+    """
+    沿指定维度拟合并扣除多项式趋势。
+
+    先确认维度存在且阶数小于样本数，再用 data.polyfit 求各点系数、xr.polyval
+    在坐标上重建趋势并从原数据中减去；坐标无法用于拟合时把相关异常转为参数无效
+    错误，最后经 finish 恢复名称与属性。
+
+    Args:
+        data (xr.DataArray): 待去趋势的输入数据。
+        args (DetrendParams): 指定维度与多项式阶数的参数。
+
+    Returns:
+        xr.DataArray: 扣除拟合趋势后的残差数据。
+    """
     require_dim(data, args.dim)
     if args.order >= data.sizes[args.dim]:
         raise invalid_params("去趋势的阶数须小于该维度的样本数。", dim=args.dim)
@@ -99,6 +138,20 @@ def detrend(data: xr.DataArray, args: DetrendParams) -> xr.DataArray:
 
 
 def deseasonalize(data: xr.DataArray, args: DeseasonalizeParams) -> xr.DataArray:
+    """
+    按日期时间周期分组扣除季节循环。
+
+    要求指定维度为日期时间坐标，再以 dim.cycle（如 time.month）分组求各组平均值，
+    从分组数据中减去该气候态得到距平；分组无效时把相关异常转为参数无效错误，
+    结果经 finish 恢复名称与属性。
+
+    Args:
+        data (xr.DataArray): 待去除季节循环的输入数据。
+        args (DeseasonalizeParams): 指定日期维度与分组周期的参数。
+
+    Returns:
+        xr.DataArray: 与输入同形状的去除季节循环后的数据。
+    """
     require_datetime(data, args.dim)
     try:
         grouping = data.groupby(f"{args.dim}.{args.cycle}")
@@ -109,6 +162,20 @@ def deseasonalize(data: xr.DataArray, args: DeseasonalizeParams) -> xr.DataArray
 
 
 def standardize(data: xr.DataArray, args: StandardizeParams) -> xr.DataArray:
+    """
+    按指定方法沿维度对时间序列做标准化或归一化。
+
+    先确认维度存在，zscore 方法还要求 ddof 小于样本数；随后按 method 分派到
+    EasyClimate 的 zscore、minmax、robust 或减均值函数，分别使用对应参数，最后
+    经 finish 恢复名称与属性并把单位标为无量纲 1。
+
+    Args:
+        data (xr.DataArray): 待标准化的输入数据。
+        args (StandardizeParams): 方法、维度与各方法专属参数（如 ddof、分位点、目标范围）。
+
+    Returns:
+        xr.DataArray: 标准化后的数据，units 属性为 1。
+    """
     require_dim(data, args.dim)
     if args.method == "zscore" and args.ddof >= data.sizes[args.dim]:
         raise invalid_params("ddof 须小于该维度的样本数。", dim=args.dim)
@@ -134,6 +201,20 @@ def standardize(data: xr.DataArray, args: StandardizeParams) -> xr.DataArray:
 
 
 def _butterworth(data: xr.DataArray, args: FilterParams) -> xr.DataArray:
+    """
+    按指定通带类型执行巴特沃斯滤波。
+
+    根据阶数与通带类型计算所需最少样本数，不足时提前报错；把周期按采样频率换算为
+    以采样步为单位的值后，分派到 EasyClimate 的低通、高通或带通函数（采样频率固定
+    为 1）。底层抛出的 ValueError 会转为带样本数信息的参数无效错误。
+
+    Args:
+        data (xr.DataArray): 待滤波的输入数据。
+        args (FilterParams): 通带类型、周期、采样频率、阶数与维度等参数。
+
+    Returns:
+        xr.DataArray: 巴特沃斯滤波结果，尚未恢复名称与属性。
+    """
     sample_count = data.sizes[args.dim]
     poles = args.order * (2 if args.pass_type == "band" else 1)
     min_samples = 3 * (poles + 1) + 1
@@ -173,6 +254,20 @@ def _butterworth(data: xr.DataArray, args: FilterParams) -> xr.DataArray:
 
 
 def filter_data(data: xr.DataArray, args: FilterParams) -> xr.DataArray:
+    """
+    按指定方法对时间序列执行滤波。
+
+    确认维度存在后，butter 方法交给 _butterworth 并立即恢复名称与属性；其余按
+    Lanczos 处理，先检查窗口长度不超过样本数，再把周期统一为标量或列表并分派到
+    低通、高通或带通函数，最后经 finish 恢复名称与属性。
+
+    Args:
+        data (xr.DataArray): 待滤波的输入数据。
+        args (FilterParams): 滤波方法、通带类型、周期、窗口长度、阶数与维度等参数。
+
+    Returns:
+        xr.DataArray: 滤波后的数据。
+    """
     require_dim(data, args.dim)
     if args.method == "butter":
         return finish(_butterworth(data, args), data)
@@ -196,6 +291,19 @@ def filter_data(data: xr.DataArray, args: FilterParams) -> xr.DataArray:
 
 
 def smooth(data: xr.DataArray, args: SmoothParams) -> xr.DataArray:
+    """
+    沿指定维度做滑动窗口平均。
+
+    确认维度存在且窗口不超过样本数后，用 rolling 按给定窗口与 center 设置求均值，
+    再经 finish 恢复名称与属性；窗口两端不足窗口长度的位置由 xarray 置为缺测。
+
+    Args:
+        data (xr.DataArray): 待平滑的输入数据。
+        args (SmoothParams): 指定维度、窗口大小及是否居中对齐的参数。
+
+    Returns:
+        xr.DataArray: 滑动平均后的数据。
+    """
     require_dim(data, args.dim)
     if args.window > data.sizes[args.dim]:
         raise invalid_params("平滑窗口不能超过样本数。", dim=args.dim)
@@ -207,13 +315,18 @@ def _interpolation_positions(data: xr.DataArray, dim: str, step: float) -> np.nd
     """
     计算插值位置，确保坐标按指定步长对齐。
 
+    校验坐标是一维有限、严格递增的数值，再以首坐标为基准除以步长并四舍五入得到
+    各样本的网格位置；整数坐标超出浮点可表示精度时报错，浮点坐标按 dtype 精度
+    设置容差以容许舍入误差。任何样本无法对齐或位置不严格递增时抛出参数无效错误，
+    因此每个样本都对应唯一的网格位置。
+
     Args:
         data (xr.DataArray): 输入数据。
         dim (str): 插值维度。
         step (float): 坐标步长。
 
     Returns:
-        np.ndarray: 插值位置数组。
+        np.ndarray: 各样本对应的浮点网格位置数组。
     """
     coord = data.coords.get(dim)
     if coord is None or coord.dims != (dim,) or coord.dtype.kind not in "iuf":
@@ -238,6 +351,20 @@ def _interpolation_positions(data: xr.DataArray, dim: str, step: float) -> np.nd
 
 
 def interp_size(data: xr.DataArray, args: InterpParams) -> tuple[int, int]:
+    """
+    估算缺失值插值的输出值数与计算规模。
+
+    确认维度存在；未指定 coordinate_step 时输出与工作规模都取当前数据值数，
+    指定时按网格位置末值加一得到目标轴长度，乘其他维度规模得到输出规模，并取
+    目标轴长度与输出规模的较大者作为工作规模。供管线在执行前检查规模上限。
+
+    Args:
+        data (xr.DataArray): 待插值的输入数据。
+        args (InterpParams): 插值维度、方法与可选坐标步长等参数。
+
+    Returns:
+        tuple[int, int]: 依次为预计输出值数和计算规模。
+    """
     require_dim(data, args.dim)
     if args.coordinate_step is None:
         return data.size, data.size
@@ -250,15 +377,19 @@ def interp_size(data: xr.DataArray, args: InterpParams) -> tuple[int, int]:
 def _complete_interpolation_axis(data: xr.DataArray, dim: str, step: float) -> xr.DataArray:
     """
     补齐插值轴，确保坐标按指定步长对齐。
-    
-    该函数会补齐插值轴，使得坐标按指定步长对齐，确保插值操作的准确性。
+
+    由网格位置确定目标轴长度，样本已占满各位置时原样返回；否则按首坐标与步长生成
+    完整网格，整数坐标且步长为整数时保持整数 dtype，并把原有坐标值写回对应位置，
+    避免 reindex 的标签匹配受重新计算的舍入误差影响。若网格不再有限或严格递增，
+    抛出参数无效错误；最后通过 reindex 在缺失位置填入缺测值。
+
     Args:
         data (xr.DataArray): 输入数据。
         dim (str): 插值维度。
         step (float): 坐标步长。
 
     Returns:
-        xr.DataArray: 补齐后的数据。
+        xr.DataArray: 补齐坐标后的数据，缺失位置为缺测值。
     """
     positions = _interpolation_positions(data, dim, step)
     count = int(positions[-1]) + 1
@@ -277,6 +408,20 @@ def _complete_interpolation_axis(data: xr.DataArray, dim: str, step: float) -> x
 
 
 def interp(data: xr.DataArray, args: InterpParams) -> xr.DataArray:
+    """
+    按指定方法沿维度插值填补缺失值。
+
+    确认维度存在；指定 coordinate_step 时先补齐插值轴，再用 interpolate_na 沿该维度
+    按所选方法（线性、最近、三次或二次）填补缺测。底层 ValueError 会转成参数无效
+    错误，最后经 finish 以原数据恢复名称与属性。
+
+    Args:
+        data (xr.DataArray): 待插值的输入数据。
+        args (InterpParams): 插值维度、方法与可选坐标步长等参数。
+
+    Returns:
+        xr.DataArray: 填补缺测值后的数据。
+    """
     require_dim(data, args.dim)
     source = data
     if args.coordinate_step is not None:

@@ -58,11 +58,41 @@ class ChatState(MessagesState):
 
 
 def build_chat_graph(model: BaseChatModel):
+    """
+    构建并编译单轮对话使用的 LangGraph 工作流。
+
+    先给模型绑定 TOOLS，再定义内部节点 call_model，注册 model、tools、report_invalid_calls 三个节点，
+    从 START 进入 model，tools 执行后交由 report_invalid_calls 补齐失败调用的消息，
+    再由 after_tools 条件边决定是回到 model 继续推理还是结束。工具节点通过 record_tool_call 包装，
+    且不吞掉工具错误；图使用 ToolContext 作为上下文模型。
+
+    Args:
+        model (BaseChatModel): 用于生成回复的底层聊天模型。
+
+    Returns:
+        CompiledStateGraph: 已编译、可直接 invoke 或 stream 的对话状态图。
+    """
     model_with_tools = model.bind_tools(TOOLS)
 
     def call_model(
         state: ChatState, runtime: Runtime[ToolContext],
     ) -> Command[Literal["tools", "report_invalid_calls", "__end__"]]:
+        """
+        调用模型一次并据回复决定工作流下一步去向。
+
+        流式模式下先发布 ModelStarted，再调用 invoke_chat_model；随后汇总有效与无效工具调用，
+        结合已有 ToolMessage 的调用 ID 统计使用量，超过 MAX_TOOL_CALLS 时直接携带 limit_reached 结束，
+        并保留最后一次模型回复用于总结。还会校验调用 ID 与名称是否缺失或重复，
+        最后按是否存在有效调用、无效调用或可见正文分别路由到 tools、report_invalid_calls 或 END，
+        都没有时抛出 ModelError。副作用是向状态中追加本轮回复，并可能发布流式进度事件。
+
+        Args:
+            state (ChatState): 当前图状态，读取消息列表与调用上限标记。
+            runtime (Runtime[ToolContext]): 图运行时，提供工具上下文与流式 writer。
+
+        Returns:
+            Command[Literal["tools", "report_invalid_calls", "__end__"]]: 含消息更新及目标节点名的图命令。
+        """
         messages = state["messages"]
         publish = runtime.stream_writer if runtime.context.streaming else None
         if publish:
@@ -105,6 +135,20 @@ def build_chat_graph(model: BaseChatModel):
 
 
 def report_invalid_calls(state: ChatState, runtime: Runtime[ToolContext]) -> dict[str, list[ToolMessage]]:
+    """
+    为模型返回的无效工具调用补写错误消息。
+
+    LangChain 把参数解析失败的调用与可执行调用分开；这里从状态中倒序找到最近一条 AIMessage，
+    针对其每个 invalid_tool_calls 用 rejected_tool_call 构造对应的 ToolMessage，
+    流式模式下同时通过 publish_tool_result 推送结果事件，最后把这些消息作为状态更新返回。
+
+    Args:
+        state (ChatState): 当前图状态，用于查找最近的模型回复。
+        runtime (Runtime[ToolContext]): 图运行时，提供流式开关与 stream_writer。
+
+    Returns:
+        dict[str, list[ToolMessage]]: 待合并进 messages 的错误工具消息列表。
+    """
     # LangChain 将解析失败的调用与可执行调用分开。为每个失败调用补上对应消息。
     reply = next(
         message for message in reversed(state["messages"]) if isinstance(message, AIMessage)
@@ -117,6 +161,18 @@ def report_invalid_calls(state: ChatState, runtime: Runtime[ToolContext]) -> dic
 
 
 def after_tools(state: ChatState) -> Literal["model", "__end__"]:
+    """
+    在工具执行后判断应继续推理还是结束本轮。
+
+    扫描状态中的 ToolMessage，只要任一消息的 artifact 带有绘图检查点，就返回 END 等待用户在工作台确认维度映射；
+    否则返回 model 节点，让模型依据工具结果继续回复。
+
+    Args:
+        state (ChatState): 当前图状态，读取其中的全部消息。
+
+    Returns:
+        Literal["model", "__end__"]: 下一节点名；存在绘图检查点时为 END。
+    """
     if any(
         message.artifact.checkpoint is not None
         for message in state["messages"] if isinstance(message, ToolMessage)
@@ -128,6 +184,23 @@ def after_tools(state: ChatState) -> Literal["model", "__end__"]:
 def _history_messages(
     history: Sequence[ConversationTurn], current: ChatContext
 ) -> list[HumanMessage | AIMessage]:
+    """
+    把历史轮次转换为带预算限制的用户与助手消息对。
+
+    倒序遍历最近 HISTORY_TURN_LIMIT 轮且已有回复的轮次，把各轮结果按类型压缩成证据：
+    周期结果保留方法、周期与显著峰摘要，绘图结果使用 plot_summary，其他分析结果使用 analysis_summary
+    （跨数据集时去掉 result_id），数据集检视结果只列前 10 个变量与坐标。
+    用户消息含截断到 1000 字的原始提问、文件名、是否同一数据集和当时选择，助手消息含截断到 1200 字的答复与证据，
+    均以中文友好的 JSON 编码。用近似 token 计数从 HISTORY_TOKEN_LIMIT 中扣减，预算耗尽即停止，
+    最终按时间正序展开为消息列表。
+
+    Args:
+        history (Sequence[ConversationTurn]): 按时间顺序排列的历史会话轮次。
+        current (ChatContext): 当前请求的上下文，用于判断数据集是否相同。
+
+    Returns:
+        list[HumanMessage | AIMessage]: 可直接插入提示词的历史消息序列。
+    """
     pairs: list[tuple[HumanMessage, AIMessage]] = []
     remaining = HISTORY_TOKEN_LIMIT
     for turn in reversed(history[-HISTORY_TURN_LIMIT:]):
@@ -179,6 +252,19 @@ def _history_messages(
 
 
 def _turn_timeline(messages: Sequence[BaseMessage]) -> list[ChatTimelineEntry]:
+    """
+    把本轮消息转换为前端展示的聊天时间线条目。
+
+    按消息顺序遍历，ToolMessage 记录为仅含调用 ID 的 ChatTimelineTool；
+    含可见正文的 AIMessage 经 visible_answer 去除思考标记并去空白后记录为 ChatTimelineReply；
+    其余消息不计入时间线。
+
+    Args:
+        messages (Sequence[BaseMessage]): 本轮产生的消息序列。
+
+    Returns:
+        list[ChatTimelineEntry]: 按原顺序排列的回复与工具时间线条目。
+    """
     timeline: list[ChatTimelineEntry] = []
     for message in messages:
         if isinstance(message, ToolMessage):
@@ -190,12 +276,45 @@ def _turn_timeline(messages: Sequence[BaseMessage]) -> list[ChatTimelineEntry]:
 
 class ClimateAgent:
     def __init__(self, model: BaseChatModel) -> None:
+        """
+        用给定模型编译对话图并保存为实例属性。
+
+        调用 build_chat_graph 完成工具绑定、节点与边注册及编译，结果存入 self.graph 供 chat 复用，
+        避免每次对话重复构建工作流。
+
+        Args:
+            model (BaseChatModel): 用于生成回复的底层聊天模型。
+
+        Returns:
+            None: 无返回值。
+        """
         self.graph = build_chat_graph(model)
 
     def chat(
         self, request: ChatRequest, store: DatasetStore, history: Sequence[ConversationTurn] = (),
         *, saved_plot_mappings: dict[str, DimensionMapping] | None = None, publish: PublishProgress | None = None,
     ) -> ChatResponse:
+        """
+        执行一次用户对话并组装完整的聊天响应。
+
+        先解析附加的参考数据集、从最近历史轮次中收集当前数据集的预处理结果编号，
+        并构造含用户消息、数据集选择、变量选择与参考文件的输入 JSON。
+        状态消息由系统提示词、受预算约束的历史消息和本轮用户消息组成；随后以最大并发 1、
+        递归上限按工具调用上限设定，构造 ToolContext 执行图：非流式直接 invoke，流式则同时订阅 custom 与 values
+        两种模式并转发进度事件。执行结束后从新增消息中提取工具执行记录与绘图检查点，
+        据此判定 awaiting_mapping、limit_reached 或 completed 状态与答复文本，
+        并汇总推理摘要、时间线、工具调用记录和结果列表返回。
+
+        Args:
+            request (ChatRequest): 本轮聊天请求，含消息与数据上下文。
+            store (DatasetStore): 数据集存储，供工具读取元数据与数据。
+            history (Sequence[ConversationTurn]): 历史会话轮次，用于生成上下文与复用预处理结果。
+            saved_plot_mappings (dict[str, DimensionMapping] | None): 仅关键字参数，工作台按变量保存的绘图维度映射。
+            publish (PublishProgress | None): 仅关键字参数，流式进度回调；提供时启用流式执行。
+
+        Returns:
+            ChatResponse: 含状态、答复、推理摘要、时间线、工具记录、结果与绘图检查点的聊天响应。
+        """
         context = request.context
         references = attached_datasets(store, context.reference_datasets, context.dataset_id)
         previous_preprocessing = {

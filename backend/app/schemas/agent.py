@@ -41,6 +41,18 @@ class ChatRequest(BaseModel):
 
     @model_validator(mode="after")
     def require_id_for_creation(self) -> "ChatRequest":
+        """
+        校验新建会话请求必须携带会话 ID。
+
+        作为 Pydantic 后置校验器，在 create_conversation 为真而 conversation_id
+        为空时抛出 ValueError，阻止以缺少 ID 的请求开启新会话；否则原样返回模型实例。
+
+        Args:
+            无。
+
+        Returns:
+            ChatRequest: 校验通过后的当前模型实例。
+        """
         if self.create_conversation and self.conversation_id is None:
             raise ValueError("开始新会话时必须提供 conversation_id。")
         return self

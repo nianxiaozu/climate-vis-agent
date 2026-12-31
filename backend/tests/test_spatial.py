@@ -31,10 +31,20 @@ TEMPERATURE_DIMS = {
 
 @pytest.fixture
 def sample_dataset() -> xr.Dataset:
-    """合成真实 NetCDF 数据集；实际维度名刻意使用 year/latitude/longitude。
+    """
+    构造维度名非默认的合成 xarray 数据集夹具。
 
-    另含 datetime64 时间维度、二维变量、1D 变量与含 NaN/Inf 的变量，用于覆盖
-    非默认维度名、ISO 时间范围、reduce_dims 与 JSON 安全转换。
+    以 year/latitude/longitude 作为三维变量的维度名，包含 temperature 与
+    precipitation；另提供二维 near_surface_series、含 NaN/Inf 的一维 quality，
+    以及以 datetime64 的 when 为时间维、y/x 为空间维的 datetime_temperature，
+    并设置整数年份、经纬度等坐标与 units、long_name 属性。用于覆盖自定义维度
+    映射、ISO 时间范围、reduce_dims 和 JSON 安全转换等测试场景。
+
+    Args:
+        无。
+
+    Returns:
+        xr.Dataset: 包含多个不同维度结构变量与坐标的合成数据集。
     """
     temperature_values = (
         250.0 + np.arange(3 * 3 * 4, dtype=np.float64).reshape(3, 3, 4)
@@ -101,6 +111,20 @@ def sample_netcdf(
     tmp_path: Path,
     sample_dataset: xr.Dataset,
 ) -> Path:
+    """
+    将合成数据集写成真实的 NetCDF 文件夹具。
+
+    使用 netcdf4 引擎把 sample_dataset 保存到 pytest 临时目录下的
+    sample_spatial.nc，供上传接口以及需要读回解码结果的测试复用；写入的文件
+    路径随每个测试的临时目录隔离。
+
+    Args:
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+        sample_dataset (xr.Dataset): 待写入磁盘的合成数据集夹具。
+
+    Returns:
+        Path: 生成的 sample_spatial.nc 文件路径。
+    """
     path = tmp_path / "sample_spatial.nc"
     sample_dataset.to_netcdf(path, engine="netcdf4")
     return path
@@ -111,6 +135,20 @@ def uploaded(
     client: TestClient,
     sample_netcdf: Path,
 ) -> tuple[str, xr.Dataset]:
+    """
+    上传 NetCDF 文件并提供解码后的数据集夹具。
+
+    通过上传接口以 application/x-netcdf 类型提交 sample_netcdf，断言返回 201，
+    再用 xr.open_dataset 读回并 load 文件，确保后续断言所参照的数据与接口实际
+    解码结果一致；同时把接口返回的 dataset_id 一并返回。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        sample_netcdf (Path): 上传到接口的 NetCDF 文件路径夹具。
+
+    Returns:
+        tuple[str, xr.Dataset]: 上传后的数据集 ID 与读回并载入内存的数据集。
+    """
     response = client.post(
         "/api/v1/datasets/upload",
         files={
@@ -129,6 +167,19 @@ def uploaded(
 
 
 def _selection(**overrides):
+    """
+    生成带有默认温度变量与维度映射的接口请求体。
+
+    固定以 temperature 为变量、TEMPERATURE_DIMS 为维度映射，再用传入的关键字
+    参数覆盖或追加字段，便于各测试只声明差异项（如 time_range、reduce_dims），
+    返回的是新字典而非修改模块级常量。
+
+    Args:
+        overrides (Any): 覆盖或追加到默认请求体的键值对。
+
+    Returns:
+        dict: 合并默认字段与覆盖项后的请求体字典。
+    """
     payload = {
         "variable": "temperature",
         "dimensions": TEMPERATURE_DIMS,
@@ -138,6 +189,20 @@ def _selection(**overrides):
 
 
 def _assert_error(response, *, code: str, field: str | None = None) -> None:
+    """
+    断言接口返回指定错误码的 422 响应。
+
+    统一检查状态码为 422、error.code 与期望一致、error.message 非空；当给出
+    field 时额外校验 error.details.field，用于集中复用各类参数校验失败的断言。
+
+    Args:
+        response (Any): 接口返回的响应对象。
+        code (str): 期望的业务错误码。
+        field (str | None): 期望出现在错误详情中的字段名；为 None 时不校验。
+
+    Returns:
+        None: 无返回值。
+    """
     assert response.status_code == 422
     body = response.json()
     assert body["error"]["code"] == code
@@ -147,6 +212,22 @@ def _assert_error(response, *, code: str, field: str | None = None) -> None:
 
 
 def test_spatial_field_methods_use_pointwise_statistics(client, store):
+    """
+    验证空间场逐点统计方法与基准差值、缓存及错误码。
+
+    构造转置过维度顺序且含 NaN 的温度数据并保存为派生数据集，先用 std 方法
+    检查逐点标准差、单位与时间步数；再以 2000 年为基准做 difference，检查数值、
+    经纬度、基准范围和首次未命中缓存，重复请求仅 cache_hit 变为 True，换基准
+    后 cache_key 不同。最后校验越界基准范围、缺失基准范围以及非法 reduce_dims
+    分别返回 INVALID_RANGE、VALIDATION_ERROR 与 INVALID_REDUCE_DIMS。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     data = xr.DataArray(
         [
             [[2.0, np.nan], [10.0, np.nan]],
@@ -192,6 +273,22 @@ def test_spatial_field_methods_use_pointwise_statistics(client, store):
 
 
 def test_spatial_field_supports_iso_baseline_and_reduces_extra_axes_before_time(client, store, uploaded):
+    """
+    验证空间场接口兼容 ISO 时间基准并在时间统计前归并额外维度。
+
+    先用 datetime64 时间维与 ISO 时间范围调用旧的 climatology 接口，确认新的
+    spatial-field 与其共享缓存结果且基准范围为空；再沿 member 维拼接成集合数据，
+    通过 reduce_dims 先归并非时间轴，分别检查 std 与以 2000-01-01 为基准的
+    difference 结果是否等于预期常数场。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     original_id, dataset = uploaded
     selection = _selection(
         variable="datetime_temperature", dimensions={"time": "when", "lat": "y", "lon": "x"},
@@ -226,6 +323,23 @@ def _read_derived(
     cache_key: str,
     variable: str,
 ) -> tuple[xr.DataArray, dict]:
+    """
+    从派生缓存目录读取结果变量与元数据。
+
+    根据操作名与 cache_key 拼出 derived 子目录，先断言 metadata.json 存在，再通过
+    ecl.open_datanode 打开节点，载入指定变量为内存数组并把节点元数据转成字典；
+    无论读取是否成功都在 finally 中关闭 result 节点，避免文件句柄泄漏。
+
+    Args:
+        store (DatasetStore): 提供 output_dir 的数据集存储实例。
+        dataset_id (str): 数据集 ID。
+        operation (str): 派生操作名称，用于定位缓存目录。
+        cache_key (str): 派生结果的缓存键。
+        variable (str): 需要从 result 节点中取出的变量名。
+
+    Returns:
+        tuple[xr.DataArray, dict]: 已载入内存的结果数组与节点元数据字典。
+    """
     entry_dir = store.output_dir / dataset_id / "derived" / f"{operation}_{cache_key}"
     assert (entry_dir / "metadata.json").is_file()
     node = ecl.open_datanode(str(entry_dir))
@@ -246,6 +360,23 @@ def test_climatology_uses_mapped_custom_dims_and_matches_manual_mean(
     uploaded: tuple[str, xr.Dataset],
     store: DatasetStore,
 ) -> None:
+    """
+    验证自定义维度映射下的气候态结果及其真实缓存内容。
+
+    请求 climatology 后逐项检查经纬度坐标、与手工按 year 求均值一致的数值、
+    时间步数、单位、长名称、首次未命中缓存以及 32 位十六进制 cache_key；重复
+    请求需命中同一缓存且数值不变。随后打开根节点核对文件名与数据集，读取派生
+    缓存核对结果数组与 operation、variable、time_count、dimensions 元数据，并
+    检查根元数据属性集合与对应派生目录确实存在。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
     payload = _selection()
 
@@ -311,6 +442,21 @@ def test_climatology_cache_misses_for_other_variable_or_range(
     client: TestClient,
     uploaded: tuple[str, xr.Dataset],
 ) -> None:
+    """
+    验证变量或时间范围变化时的气候态缓存键隔离。
+
+    先取得默认请求的缓存键，再依次请求 precipitation 变量、缩短到 2000—2001 的
+    时间范围和等价的浮点时间范围，检查前两者均未命中且缓存键各不相同、数值与
+    手工均值一致、单位与时间步数正确；浮点整数写法应命中缩短范围的缓存，最后
+    重复默认请求仍命中最初的缓存键。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
 
     first = client.post(
@@ -375,6 +521,23 @@ def test_regional_mean_matches_manual_series_and_overall_mean(
     uploaded: tuple[str, xr.Dataset],
     store: DatasetStore,
 ) -> None:
+    """
+    验证区域均值序列、总体均值与两级缓存的落盘结果。
+
+    以时间范围与经纬度范围切片后的手工区域均值和总体均值作为预期，检查
+    regional-mean 首次响应的时间坐标、数值、总体均值、单位、长名称以及两个
+    缓存标记均为未命中；重复请求时气候态缓存与区域均值缓存同时命中。之后确认
+    climatology 接口复用同一气候态缓存、根节点数据一致、派生目录中恰有一个
+    regional_mean_ 条目且其元数据中的操作名与总体均值正确。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
     payload = _selection(
         time_range=[2000, 2001],
@@ -451,6 +614,23 @@ def test_variable_data_slicing_reduce_dims_and_cache(
     uploaded: tuple[str, xr.Dataset],
     store: DatasetStore,
 ) -> None:
+    """
+    验证变量数据切片、降维缓存以及二维结果的别名坐标。
+
+    对 near_surface_series 指定时间与纬度范围并按 latitude 降维，检查响应中的
+    变量名、维度映射、dims、shape、坐标、时间别名、与手工均值一致的数值、单位、
+    长名称和首次未命中缓存；重复请求应命中缓存且只生成一个 variable_data_ 派生
+    目录。不传 reduce_dims 时则返回二维切片与对应坐标，且纯切片不写缓存，重复
+    请求依然未命中、派生目录列表不变。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
     payload = {
         "variable": "near_surface_series",
@@ -536,6 +716,21 @@ def test_variable_data_rejects_dimension_not_in_selected_variable(
     client: TestClient,
     uploaded: tuple[str, xr.Dataset],
 ) -> None:
+    """
+    验证维度映射中出现所选变量不存在的维度时返回明确错误。
+
+    对仅有 year 与 latitude 维度的 near_surface_series 请求映射 longitude，
+    通过 _assert_error 断言返回 INVALID_DIMENSION_MAPPING 且字段为
+    dimensions.lon，并检查错误详情中的 available_dimensions 恰为 year 与
+    latitude，便于定位无效映射。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, _ = uploaded
     response = client.post(
         f"/api/v1/datasets/{dataset_id}/variable-data",
@@ -564,6 +759,22 @@ def test_variable_data_json_safe_values_and_datetime_iso_range(
     uploaded: tuple[str, xr.Dataset],
     store: DatasetStore,
 ) -> None:
+    """
+    验证非有限值的 JSON 安全转换与 datetime 维度的 ISO 时间范围。
+
+    含 NaN/Inf 的 quality 变量应转成 [1.0, None, None]，响应文本不得出现 NaN 或
+    Infinity，且重复请求仍是纯切片、不生成 variable_data_ 派生缓存；随后以 ISO
+    字符串范围请求 datetime_temperature 的 climatology，核对时间步数、与手工均值
+    一致的场值和经纬度坐标，并确认 regional-mean 的时间序列以 ISO 字符串返回。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
 
     quality = client.post(
@@ -635,6 +846,21 @@ def test_range_selection_sorts_descending_and_unsorted_coordinates(
     store: DatasetStore,
     tmp_path: Path,
 ) -> None:
+    """
+    验证乱序或降序坐标在范围选择前被正确排序。
+
+    构造年份、纬度、经度均未按升序排列的数据集，写成 NetCDF 后上传并断言 201；
+    以时间范围与空间范围请求 climatology，检查返回的经纬度为升序、时间步数为 2、
+    数值与先 sortby 再切片求均值的结果一致，且首次未命中缓存、重复请求命中缓存。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     years = np.array([2002, 2000, 2001], dtype=np.int64)
     latitudes = np.array([30.0, 20.0, 10.0])
     longitudes = np.array([120.0, 100.0, 130.0, 110.0])
@@ -696,6 +922,22 @@ def test_range_selection_sorts_descending_and_unsorted_coordinates(
 
 
 def test_variable_data_intersects_requested_ranges_and_caches_clipped_bounds(client, store, sample_dataset):
+    """
+    验证请求范围与数据范围求交后缓存键使用裁剪后的边界。
+
+    把经度坐标改为跨越 0/360 边界的值并保存为派生数据集，以超出数据实际范围的
+    时间与空间范围请求 variable-data，检查返回坐标被裁剪到有效点、数值与手工
+    切片一致；再在 reduce_dims 场景中比较原始超界请求与显式给出裁剪范围的请求，
+    断言首次未命中而后者命中同一缓存，且数值等于裁剪切片按 year 求均值。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+        sample_dataset (xr.Dataset): 合成数据集夹具，用于构造特殊经度坐标。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset = sample_dataset.assign_coords(longitude=[0.0, 280.0, 350.0, 357.5])
     dataset_id = store.save_derived_dataset(dataset, "longitude_boundary.nc").dataset_id
     url = f"/api/v1/datasets/{dataset_id}/variable-data"
@@ -720,7 +962,21 @@ def test_variable_data_intersects_requested_ranges_and_caches_clipped_bounds(cli
 def test_regional_mean_cache_write_handles_irregular_dask_chunks(
     tmp_path: Path,
 ) -> None:
-    """时间范围截断 dask 分块后末块大于首块，派生 Zarr 写入仍须成功。"""
+    """
+    验证不规则 dask 分块下区域均值缓存仍能写入并复用。
+
+    在临时目录建立独立 DatasetStore 与固定 ID 的 Zarr 节点，写入按 time=5 分块的
+    12 个时间步数据，使 (2, 9) 时间范围截断后末块大于首块；调用
+    spatial_analysis.get_regional_mean 两次，首次检查时间序列、与手工计算一致的
+    数值、总体均值、两个缓存标记均未命中，并确认 regional_mean 派生目录已生成；
+    第二次检查两级缓存命中且结果与首次一致。
+
+    Args:
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     store = DatasetStore(
         tmp_path / "data" / "update",
         tmp_path / "data" / "output",
@@ -782,6 +1038,20 @@ def test_datetime_coordinate_accepts_only_iso_strings(
     client: TestClient,
     uploaded: tuple[str, xr.Dataset],
 ) -> None:
+    """
+    验证 datetime64 时间坐标拒绝数值形式的时间范围。
+
+    对以 when 为 datetime 时间维的 datetime_temperature 传入 [2000, 2001] 作为
+    time_range 请求 climatology，通过 _assert_error 断言返回 INVALID_RANGE 且错误
+    字段为 time_range，确保此类坐标只接受 ISO 时间字符串。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, _ = uploaded
     response = client.post(
         f"/api/v1/datasets/{dataset_id}/climatology",
@@ -795,6 +1065,21 @@ def test_datetime_coordinate_accepts_only_iso_strings(
 
 
 def test_cftime_time_range_works_in_processing() -> None:
+    """
+    验证 cftime 非标准历法坐标在底层处理函数中可用。
+
+    以 DatetimeNoLeap 时间坐标构造 tas 数据，并用 ISO 字符串时间范围创建
+    Selection；先经 resolve_selection 以 spatial=True 解析，再分别调用
+    compute_climatology 与 compute_regional_mean，检查气候态场、区域均值序列与前
+    两个时间步的手工均值一致，总体均值也匹配序列均值。测试直接针对处理函数，
+    不经过 HTTP 接口。
+
+    Args:
+        无。
+
+    Returns:
+        None: 无返回值。
+    """
     times = [
         cftime.DatetimeNoLeap(2000, 1, 1),
         cftime.DatetimeNoLeap(2001, 1, 1),
@@ -977,6 +1262,26 @@ def test_selection_validation_errors(
     code: str,
     field: str,
 ) -> None:
+    """
+    参数化验证选择参数各类校验错误码与错误详情。
+
+    由 parametrize 提供 endpoint、请求体、期望错误码和字段，覆盖不存在的变量、
+    维度映射无效或缺失角色、时间与空间范围非法、reduce_dims 无效等情形；先统一
+    断言 422 及 error.code、error.details.field，再按错误码检查
+    available_variables、available_dimensions、required_roles、available_range
+    或 invalid_keys、invalid_dimensions 等详情字段是否符合约定。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        endpoint (str): 参数化给出的接口路径后缀。
+        payload (dict): 参数化给出的请求体。
+        code (str): 参数化给出的期望错误码。
+        field (str): 参数化给出的期望错误字段名。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, _ = uploaded
     response = client.post(
         f"/api/v1/datasets/{dataset_id}/{endpoint}",
@@ -1002,6 +1307,18 @@ def test_selection_validation_errors(
 def test_nonexistent_dataset_returns_404(
     client: TestClient,
 ) -> None:
+    """
+    验证不存在或格式非法的数据集 ID 均返回 404。
+
+    对全零的 32 位 ID 与 not-a-uuid 分别请求 climatology，断言两次响应状态码为
+    404 且 error.code 均为 DATASET_NOT_FOUND，避免非法 ID 泄漏成其他错误类型。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+
+    Returns:
+        None: 无返回值。
+    """
     response = client.post(
         f"/api/v1/datasets/{'0' * 32}/climatology",
         json=_selection(),
@@ -1027,6 +1344,22 @@ def test_concurrent_identical_climatology_requests_share_cache(
     uploaded: tuple[str, xr.Dataset],
     store: DatasetStore,
 ) -> None:
+    """
+    验证并发的相同气候态请求只写一次缓存。
+
+    先通过数据集详情接口让可跨线程共享的 DataNode 就绪，再用 4 个工作线程同时
+    调用 spatial_analysis.get_climatology；断言所有结果共享同一 cache_key 与数值，
+    恰好 1 次未命中、3 次命中缓存，最后核对根节点文件名与数据集一致且对应派生
+    目录中的 metadata.json 已落盘。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, dataset = uploaded
     selection = Selection(variable="temperature", dimensions=TEMPERATURE_DIMS)
 
@@ -1062,7 +1395,23 @@ def test_concurrent_identical_climatology_requests_share_cache(
 
 
 def _upload_cube(client, tmp_path, times, values):
-    """用单格点、多个时间步构造最小的真实 NetCDF 文件。"""
+    """
+    上传单格点、多时间步的最小真实 NetCDF 数据集。
+
+    按 TEMPERATURE_DIMS 中的维度顺序把 values 扩展成 (year, latitude, longitude)
+    形状的三维数组，时间坐标取 times，空间仅保留一个纬度 1.0 与一个经度 2.0；
+    以 netcdf4 引擎写入临时目录的 cube.nc 后上传，断言返回 201 并给出数据集 ID，
+    供时间坐标相关的多个测试复用。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+        times (object): 时间坐标序列，可为整数年份、datetime64 字符串或 cftime 日期。
+        values (object): 与各时间步一一对应的单格点标量值序列。
+
+    Returns:
+        str: 上传成功后接口返回的数据集 ID。
+    """
     dataset = xr.Dataset(
         {"temperature": (tuple(TEMPERATURE_DIMS.values()), np.array(values)[:, None, None])},
         coords={"year": times, "latitude": [1.0], "longitude": [2.0]},
@@ -1077,6 +1426,20 @@ def _upload_cube(client, tmp_path, times, values):
 
 
 def test_nanosecond_ranges_do_not_share_cached_values(client, tmp_path):
+    """
+    验证纳秒级时间范围各自拥有独立缓存且不被截断混淆。
+
+    用相差 1 纳秒的两个 ISO 时间字符串构造时间坐标并上传，逐个以单点时间范围
+    请求 climatology，断言返回相应的值、首次未命中缓存、重复请求命中缓存，且两
+    个 cache_key 互不相同；最后检查 regional-mean 的时间序列仍返回原始纳秒字符串。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     times = ["2000-01-01T00:00:00.000000001", "2000-01-01T00:00:00.000000002"]
     dataset_id = _upload_cube(client, tmp_path, np.array(times, dtype="datetime64[ns]"), [1, 2])
     path = f"/api/v1/datasets/{dataset_id}"
@@ -1093,6 +1456,21 @@ def test_nanosecond_ranges_do_not_share_cached_values(client, tmp_path):
 
 
 def test_non_gregorian_range_uses_dataset_calendar(client, tmp_path):
+    """
+    验证非公历历法的合法日期与越界日期被正确区分。
+
+    以 Datetime360Day 的 2 月 29、30 日构造时间坐标并上传，请求仅含 2000-02-30
+    的 regional-mean，断言返回对应数值与 ISO 时间字符串；把上界扩展到 3 月的请求
+    应裁剪到同一结果并命中缓存，而非公历中不存在的 2000-02-31 则通过
+    _assert_error 校验为 INVALID_RANGE 且字段为 time_range。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     dates = [cftime.Datetime360Day(2000, 2, day) for day in [29, 30]]
     dataset_id = _upload_cube(client, tmp_path, dates, [1, 2])
     url = f"/api/v1/datasets/{dataset_id}/regional-mean"
@@ -1109,6 +1487,21 @@ def test_non_gregorian_range_uses_dataset_calendar(client, tmp_path):
 
 
 def test_string_data_can_be_sliced_but_not_averaged(client, tmp_path):
+    """
+    验证字符串变量允许切片但拒绝任何求均值运算。
+
+    上传时间步为 A、B 的字符串立方体，以 include_aliases=false 请求
+    variable-data，检查嵌套数值、year 坐标以及响应中不含 time/year 别名；随后
+    遍历 climatology、regional-mean 和带 reduce_dims 的 variable-data，断言均返回
+    UNSUPPORTED_VARIABLE_TYPE 且错误字段为 variable。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id = _upload_cube(client, tmp_path, [2000, 2001], ["A", "B"])
     path = f"/api/v1/datasets/{dataset_id}"
     response = client.post(f"{path}/variable-data?include_aliases=false", json=_selection())
@@ -1132,6 +1525,20 @@ def test_string_data_can_be_sliced_but_not_averaged(client, tmp_path):
     ],
 )
 def test_range_types_are_checked_before_opening_dataset(client, bounds):
+    """
+    参数化验证范围参数的类型校验先于数据集打开。
+
+    由 parametrize 给出含布尔值或字符串等非法范围类型的覆盖项，对不存在的全零
+    ID 请求 variable-data；断言返回 VALIDATION_ERROR 而非 DATASET_NOT_FOUND，
+    说明请求体类型在进入数据集读取逻辑之前已被拒绝。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        bounds (dict): 参数化给出的非法范围覆盖项字典。
+
+    Returns:
+        None: 无返回值。
+    """
     response = client.post(
         f"/api/v1/datasets/{'0' * 32}/variable-data", json=_selection(**bounds)
     )
@@ -1139,6 +1546,22 @@ def test_range_types_are_checked_before_opening_dataset(client, bounds):
 
 
 def test_result_limit_applies_after_selection_and_reduction(client, uploaded, monkeypatch):
+    """
+    验证结果数量上限在切片与降维之后才生效。
+
+    通过 monkeypatch 把 app_config.max_result_values 调为 3，检查 variable-data 与
+    climatology 分别以 36 和 12 的计数返回 RESULT_TOO_LARGE；随后在 reduce_dims
+    中消去经纬度轴使 variable-data 的 shape 变为 [3]，并确认 regional-mean 仍可
+    正常返回 200，说明限制针对最终输出而非原始数据规模。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        monkeypatch (pytest.MonkeyPatch): 用于临时修改应用配置的 pytest 夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     from config.app_config import app_config
 
     dataset_id, _ = uploaded
@@ -1154,6 +1577,21 @@ def test_result_limit_applies_after_selection_and_reduction(client, uploaded, mo
 
 
 def test_cached_series_opens_source_and_series_only(client, uploaded, monkeypatch):
+    """
+    验证命中区域均值缓存时只打开源节点与序列节点。
+
+    首次请求 regional-mean 预热缓存，再用 monkeypatch 替换 ecl.open_datanode 为
+    记录路径名的包装函数；第二次请求断言两个缓存标记均为命中，且恰好打开 2 次
+    节点：先是数据集 ID 对应的源节点，再是 regional_mean_ 前缀的派生序列节点。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        uploaded (tuple[str, xr.Dataset]): 已上传数据集 ID 与解码后数据集夹具。
+        monkeypatch (pytest.MonkeyPatch): 用于替换 ecl.open_datanode 的 pytest 夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset_id, _ = uploaded
     url = f"/api/v1/datasets/{dataset_id}/regional-mean"
     assert client.post(url, json=_selection()).status_code == 200
@@ -1161,6 +1599,18 @@ def test_cached_series_opens_source_and_series_only(client, uploaded, monkeypatc
     original = ecl.open_datanode
 
     def record_open(path):
+        """
+        记录被打开的 DataNode 路径名并委托给原函数。
+
+        在 monkeypatch 替换期间把 path 的末段名称追加到外层 opened 列表，用于
+        断言缓存命中场景的节点打开顺序，然后调用闭包中保存的原始 open_datanode。
+
+        Args:
+            path (str): 要打开的 DataNode 目录路径。
+
+        Returns:
+            object: 原始 open_datanode 返回的节点对象。
+        """
         opened.append(Path(path).name)
         return original(path)
 
@@ -1173,6 +1623,20 @@ def test_cached_series_opens_source_and_series_only(client, uploaded, monkeypatc
 
 
 def test_distinct_datasets_can_be_open_at_the_same_time(store, sample_netcdf):
+    """
+    验证两个不同数据集节点可被并发打开。
+
+    把同一 NetCDF 文件通过 store.save_upload 保存两次得到不同 ID，并用 Barrier(2)
+    让两个线程在各自上下文管理器内同时持有打开的数据集；在 ThreadPoolExecutor
+    中执行嵌套 read，断言两个结果都读到 year 维度长度为 3，且屏障超时为 5 秒。
+
+    Args:
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+        sample_netcdf (Path): 用于重复上传的 NetCDF 文件路径夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     from threading import Barrier
 
     ids = []
@@ -1184,6 +1648,18 @@ def test_distinct_datasets_can_be_open_at_the_same_time(store, sample_netcdf):
     both_open = Barrier(2, timeout=5)
 
     def read(dataset_id):
+        """
+        在屏障处并发持有数据集并返回 year 维度长度。
+
+        通过 store.open_dataset 的上下文管理器打开指定数据集，先在外层屏障等待
+        另一个线程也完成打开，再读取 dataset.sizes["year"] 供执行器汇总比较。
+
+        Args:
+            dataset_id (str): 要打开的数据集 ID。
+
+        Returns:
+            int: 打开的数据集 year 维度长度。
+        """
         with store.open_dataset(dataset_id) as opened:
             both_open.wait()
             return opened.dataset.sizes["year"]
@@ -1193,6 +1669,20 @@ def test_distinct_datasets_can_be_open_at_the_same_time(store, sample_netcdf):
 
 
 def test_overall_mean_weights_grid_cells_equally_with_missing_data(client, tmp_path):
+    """
+    验证含缺测格点时总体均值按有效格点等权计算。
+
+    构造两个时间步、一个纬度和两个经度，其中第二个时间步的第二个经度为 NaN，
+    写入 NetCDF 并上传；请求 regional-mean 后断言逐时间均值为 [5.0, 0.0]，总体
+    均值为 5.0，即缺测值不拉低均值且不额外加权。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+
+    Returns:
+        None: 无返回值。
+    """
     data = xr.Dataset(
         {"temperature": (tuple(TEMPERATURE_DIMS.values()), [[[0.0, 10.0]], [[0.0, np.nan]]])},
         coords={"year": [2000, 2001], "latitude": [1.0], "longitude": [2.0, 3.0]},
@@ -1217,6 +1707,20 @@ def test_overall_mean_weights_grid_cells_equally_with_missing_data(client, tmp_p
     ],
 )
 def test_reject_lossy_or_relative_dates(bound):
+    """
+    参数化验证有损或相对时间字符串在解析阶段被拒绝。
+
+    以 datetime64[s] 时间坐标构造最小数据集，用 parametrize 给出的边界
+    （纳秒溢出、超精度小数秒或 today 等相对日期）设置 Selection.time_range；
+    断言 resolve_selection 抛出 ApiError，且 details 中的 reason 为
+    invalid_iso_time_string。
+
+    Args:
+        bound (str): 参数化给出的可疑 ISO 时间字符串边界。
+
+    Returns:
+        None: 无返回值。
+    """
     dates = np.array(["1000-01-01", "2100-01-01"], dtype="datetime64[s]")
     dataset = xr.Dataset({"v": ("t", [1, 2])}, coords={"t": dates})
     request = Selection(variable="v", dimensions={"time": "t"}, time_range=(bound, bound))
@@ -1226,6 +1730,19 @@ def test_reject_lossy_or_relative_dates(bound):
 
 
 def test_bce_360day_range_with_utc_offset():
+    """
+    验证公元前 360 天历日期与 UTC 偏移的时间范围解析。
+
+    以 Datetime360Day(-100, 2, 30) 与 (-100, 3, 1) 构造时间坐标，Selection 的
+    时间上下界分别带 +01:00 时区偏移和不带偏移；调用 resolve_selection 后断言
+    结果数据值列表为 [1]，即偏移被换算后只选中第一个时间步。
+
+    Args:
+        无。
+
+    Returns:
+        None: 无返回值。
+    """
     dates = [cftime.Datetime360Day(-100, 2, 30), cftime.Datetime360Day(-100, 3, 1)]
     dataset = xr.Dataset({"v": ("t", [1, 2])}, coords={"t": dates})
     request = Selection(
@@ -1237,6 +1754,22 @@ def test_bce_360day_range_with_utc_offset():
 
 
 def test_missing_output_coordinate_is_rejected_before_cache_write(client, tmp_path, store):
+    """
+    验证输出坐标缺失在写缓存之前被拒绝，且全降维仍可缓存标量。
+
+    上传 x 维无坐标标签的数据集后，仅按 t 降维请求 variable-data，断言返回
+    MISSING_COORDINATE 且字段为 coordinates，并确认 derived 目录尚未创建；随后
+    按 t 与 x 全部降维得到标量，循环检查首次未命中、再次命中缓存，且 dims 为空、
+    数值为 1.5。
+
+    Args:
+        client (TestClient): 带临时存储依赖覆盖的 FastAPI 测试客户端。
+        tmp_path (Path): pytest 为当前测试创建的临时目录路径。
+        store (DatasetStore): 使用临时目录的数据集存储夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     dataset = xr.Dataset({"v": (("t", "x"), [[1.0, 2.0]])}, coords={"t": [0]})
     path = tmp_path / "unlabelled.nc"
     dataset.to_netcdf(path)

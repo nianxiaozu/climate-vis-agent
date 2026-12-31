@@ -75,6 +75,19 @@ class SpatialFieldRequest(VariableDataRequest):
 
     @model_validator(mode="after")
     def check_baseline(self) -> "SpatialFieldRequest":
+        """
+        校验差值场请求与基准时段的对应关系。
+
+        作为 Pydantic 后置校验器，要求 method 为 difference 当且仅当
+        baseline_time_range 已提供，其他方法不得附带基准时段；不满足时抛出
+        ValueError，否则原样返回模型实例。
+
+        Args:
+            无。
+
+        Returns:
+            SpatialFieldRequest: 校验通过后的当前模型实例。
+        """
         if (self.method == "difference") != (self.baseline_time_range is not None):
             raise ValueError("差值场需要指定基准时段，其他方法无需基准时段。")
         return self

@@ -26,6 +26,19 @@ CONVERSATIONS = "/api/v1/agent/conversations"
 
 @pytest.fixture
 def dataset_id(store: DatasetStore) -> str:
+    """
+    生成含 32 年周期信号的数据集并返回其 ID。
+
+    以 2000 年起、间隔 2 年、共 256 个点的年份坐标构造 32 年周期的正弦信号，
+    时间坐标带 units=year 属性，保存为 signal.nc 后返回 dataset_id，
+    供需要真实数据与周期分析结果的测试复用。
+
+    Args:
+        store (DatasetStore): 指向临时目录的数据集存储夹具。
+
+    Returns:
+        str: 派生数据集 signal.nc 的数据集 ID。
+    """
     year = 2000 + np.arange(256) * 2
     signal = np.sin(2 * np.pi * (year - year[0]) / 32)
     data = xr.Dataset(
@@ -37,6 +50,22 @@ def dataset_id(store: DatasetStore) -> str:
 
 @pytest.fixture
 def agent_client(monkeypatch, request):
+    """
+    在 HTTP 传输边界模拟模型并返回可编排回复的客户端夹具。
+
+    设置 LLM_MODEL_NAME、LLM_BASE_URL、LLM_API_KEY 等环境变量，并用
+    httpx2.MockTransport 替换 model.ChatOpenAI 的 http_client，使请求被 complete
+    拦截、按 replies 队列逐个返回预置回复；产出 (客户端、回复队列、请求记录列表)，
+    测试可用 replies 注入模型回复，用 requests 断言请求内容。request.param 为真时
+    （间接参数化）把 API key 置空，用于验证兼容端点无需密钥的场景。
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): 设置环境变量并替换 model.ChatOpenAI 的夹具。
+        request (pytest.FixtureRequest): 提供间接参数 param 与 getfixturevalue 的 fixture 请求对象。
+
+    Returns:
+        tuple: 产出 (client 测试客户端、replies 模拟回复队列、requests 请求负载列表) 三元组。
+    """
     api_key = "" if getattr(request, "param", False) else "mock-key"
     monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
     monkeypatch.setenv("LLM_BASE_URL", "https://model.example/v1/")
@@ -46,6 +75,22 @@ def agent_client(monkeypatch, request):
     requests = []
 
     def complete(outbound: httpx2.Request) -> httpx2.Response:
+        """
+        校验并记录出站模型请求，再按预置队列生成模拟响应。
+
+        作为 MockTransport 的处理器，逐项断言请求 URL、POST 方法、Authorization 头
+        （无密钥时应为 None）、read 超时 60 秒与模型名 test-model，并把请求负载追加到
+        requests；随后从 replies 左端取出一条回复，支持异常对象（直接抛出以模拟上游
+        故障）、可调用对象（依据负载动态生成回复）、httpx2.Response（直接返回，如 SSE 流）
+        以及普通字典（包装成标准 chat.completion 响应，按是否含 tool_calls 设置
+        finish_reason）。副作用是消费 replies 队列并累积 requests。
+
+        Args:
+            outbound (httpx2.Request): ChatOpenAI 经模拟传输发出的出站 HTTP 请求。
+
+        Returns:
+            httpx2.Response: 依据预置回复构造或返回的模拟模型响应。
+        """
         assert str(outbound.url) == "https://model.example/v1/chat/completions"
         assert outbound.method == "POST"
         assert outbound.headers.get("Authorization") == (f"Bearer {api_key}" if api_key else None)
@@ -78,10 +123,38 @@ def agent_client(monkeypatch, request):
 
 
 def tool_call(call_id: str, name: str, arguments: str = "{}") -> dict:
+    """
+    构造一条 OpenAI 格式的工具调用字典。
+
+    把 id、工具名与 JSON 字符串形式的参数组装成 {"type": "function", ...} 结构，
+    作为预置模型回复中的 tool_calls 条目，便于测试快速声明要执行的工具。
+
+    Args:
+        call_id (str): 工具调用 ID，用于匹配回填的工具结果消息。
+        name (str): 工具函数名。
+        arguments (str): JSON 字符串形式的工具参数，默认 "{}"。
+
+    Returns:
+        dict: 含 id、type、function（name 与 arguments）的 tool_call 字典。
+    """
     return {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
 
 
 def chat_input(dataset_id: str, *, time_dimension: bool = True) -> dict:
+    """
+    构造聊天接口的典型请求体。
+
+    固定提示语 "先检查当前数据，再识别周期。" 与 signal 变量的选择，把 dataset_id
+    放进 context；time_dimension 为 False 时省略 time=year 的维度映射，
+    用于验证缺少时间角色时的报错路径。
+
+    Args:
+        dataset_id (str): 目标数据集 ID，写入 context.dataset_id。
+        time_dimension (bool): 是否在 selection.dimensions 中声明 time=year，默认 True；仅关键字传入。
+
+    Returns:
+        dict: 可直接作为 POST /api/v1/agent/chat 的 JSON 请求体。
+    """
     return {
         "message": "先检查当前数据，再识别周期。",
         "context": {
@@ -93,11 +166,41 @@ def chat_input(dataset_id: str, *, time_dimension: bool = True) -> dict:
 
 class ChatChunks(httpx2.SyncByteStream):
     def __init__(self, deltas, finish="stop", pause_after=None):
+        """
+        保存流式响应的增量序列与控制参数。
+
+        记录要逐个发送的 delta 列表、末尾块的 finish_reason，以及可选的暂停控制
+        pause_after（形如 (块索引, threading.Event)），供 __iter__ 在指定块之后
+        等待客户端确认已收到实时增量。
+
+        Args:
+            deltas (list): 按顺序发送的增量消息字典列表。
+            finish (str): 最后一个数据块的 finish_reason，默认 "stop"，工具调用轮用 "tool_calls"。
+            pause_after (tuple): 可选的 (块索引, Event) 二元组，默认 None。
+
+        Returns:
+            None: 无返回值。
+        """
         self.deltas = deltas
         self.finish = finish
         self.pause_after = pause_after
 
     def __iter__(self):
+        """
+        生成符合 SSE 格式的 chat.completion.chunk 字节流。
+
+        作为 httpx2.SyncByteStream 的迭代实现，把每个 delta 包装成带 model、choices
+        与 finish_reason 的数据块并编码为以 "data: " 开头、以两个换行结尾的字节行；
+        末尾额外补一个空 delta 块承载 finish_reason，再产出 b"data: [DONE]" 结束标记。
+        若设置 pause_after，
+        会在指定块之后最多等待 Event 5 秒，断言客户端在流结束前已收到实时增量。
+
+        Args:
+            无。
+
+        Returns:
+            Iterator[bytes]: 依次产出编码后的 SSE 数据块字节串。
+        """
         for index, delta in enumerate([*self.deltas, {}]):
             payload = {
                 "id": "stream-completion", "model": "test-model", "object": "chat.completion.chunk", "created": 0,
@@ -110,17 +213,65 @@ class ChatChunks(httpx2.SyncByteStream):
 
 
 def stream_reply(deltas, *, finish="stop", pause_after=None):
+    """
+    构造以 ChatChunks 为响应体的 SSE 流式模拟回复。
+
+    返回内容类型为 text/event-stream 的 200 响应，供 agent_client 的
+    MockTransport 作为一条预置回复交给 ChatOpenAI；可指定结束原因和暂停控制，
+    以模拟流式回答并校验客户端接收的实时性。
+
+    Args:
+        deltas (list): 增量消息字典列表。
+        finish (str): 流结束原因，默认 "stop"，含工具调用时传 "tool_calls"。
+        pause_after (tuple): 可选的 (块索引, Event) 暂停控制二元组，默认 None。
+
+    Returns:
+        httpx2.Response: 以 ChatChunks 为 stream 的 SSE 流式模拟响应。
+    """
     return httpx2.Response(200, headers={"content-type": "text/event-stream"},
                            stream=ChatChunks(deltas, finish, pause_after))
 
 
 def test_websocket_streams_while_model_and_tool_are_running(agent_client, dataset_id, store, monkeypatch, tmp_path):
+    """
+    验证 WebSocket 在模型与工具运行期间实时推送增量事件并持久化回合。
+
+    用两个 Event 分别阻塞 get_metadata 工具与第二段流式回答，按序断言 model_started、
+    answer_delta（隐藏的 <think> 内容被剥离）、tool_started、tool_finished、completed
+    等事件，检查答案、reasoning_summary 为 None 与时间线，并核对会话轮次历史；
+    再发起第二轮对话确认流式回复。最后断言所有模型请求均为 stream 模式、工具结果以
+    tool_call_id 消息回填，并重新打开 ConversationStore 验证 sqlite 中的持久化响应。
+    前置条件是 agent_client 提供模拟模型与客户端、dataset_id 提供 signal.nc 数据集。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+        store (DatasetStore): 临时目录数据集存储，用于替换 get_metadata 插入阻塞点。
+        monkeypatch (pytest.MonkeyPatch): 把 store.get_metadata 替换为 delayed_metadata。
+        tmp_path (Path): 临时目录，用于重新打开 history.sqlite3 校验历史落库。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     allow_tool = Event()
     allow_answer = Event()
     read_metadata = store.get_metadata
 
     def delayed_metadata(identifier):
+        """
+        阻塞元数据读取直到客户端观察到工具启动事件。
+
+        作为 store.get_metadata 的 monkeypatch 替身，先等待 allow_tool 事件
+        （最多 5 秒），断言客户端已收到 tool_started，再调用原始的
+        read_metadata 返回结果，以此保证 WebSocket 推送与工具执行并发可见。
+
+        Args:
+            identifier (str): 要读取元数据的数据集 ID，与原始 get_metadata 参数一致。
+
+        Returns:
+            DatasetMetadata: 原始 store.get_metadata 返回的数据集元数据。
+        """
         assert allow_tool.wait(5), "The client did not receive tool_started during execution."
         return read_metadata(identifier)
 
@@ -183,6 +334,19 @@ def test_websocket_streams_while_model_and_tool_are_running(agent_client, datase
 
 
 def test_websocket_rejects_cross_origin_and_invalid_messages(client):
+    """
+    验证 WebSocket 拒绝跨源连接并正确报错非法消息。
+
+    以 origin https://other.example 连接时断言抛出 WebSocketDisconnect 且关闭码为
+    1008；随后在正常连接里分别发送非法 JSON 文本与不支持的二进制消息，断言服务端
+    返回 status 422 与 error.code VALIDATION_ERROR，而不是断开连接。
+
+    Args:
+        client (TestClient): 使用临时会话数据库与依赖覆盖的测试客户端夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     with pytest.raises(WebSocketDisconnect) as denied, client.websocket_connect(
         SOCKET, headers={"origin": "https://other.example"},
     ):
@@ -197,12 +361,44 @@ def test_websocket_rejects_cross_origin_and_invalid_messages(client):
 
 
 def test_websocket_streams_and_saves_only_public_reasoning_summary(monkeypatch, request):
+    """
+    验证推理摘要流式推送且落库内容不泄漏加密推理数据。
+
+    把 LLM_REASONING_SUMMARY 设为 auto，用模拟的 /v1/responses SSE 事件（含
+    encrypted_content 为 opaque-test-data 的推理项、两段摘要增量与一段回答文本）
+    驱动 WebSocket 会话，断言依次收到 model_started、两段 reasoning_delta、
+    answer_delta，completed 响应不含 opaque-test-data；
+    最后核对会话历史中的响应与 completed 一致，且 reasoning_summary 恰为
+    "先核对时间单位。"。
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): 设置模型环境变量并替换 model.ChatOpenAI。
+        request (pytest.FixtureRequest): 用于按需获取 client 夹具的请求对象。
+
+    Returns:
+        None: 无返回值。
+    """
     monkeypatch.setenv("LLM_MODEL_NAME", "test-model")
     monkeypatch.setenv("LLM_BASE_URL", "https://model.example/v1/")
     monkeypatch.setenv("LLM_API_KEY", "mock-key")
     monkeypatch.setenv("LLM_REASONING_SUMMARY", "auto")
 
     def respond(outbound):
+        """
+        生成模拟 Responses API 的推理摘要流式响应。
+
+        断言出站请求路径为 /v1/responses、payload 中 stream 为 True 且 reasoning
+        配置为 {"summary": "auto"}，然后把 4 个 SSE 事件（推理项 added、两段
+        reasoning_summary_text.delta、一段 output_text.delta）逐个补上
+        sequence_number 并拼成 text/event-stream 响应体；加密推理内容仅存在于
+        传输层，供测试验证服务端只暴露公开摘要。
+
+        Args:
+            outbound (httpx2.Request): ChatOpenAI 发往 /v1/responses 的出站请求。
+
+        Returns:
+            httpx2.Response: 含 SSE 事件序列的模拟流式响应。
+        """
         assert outbound.url.path == "/v1/responses"
         payload = json.loads(outbound.content)
         assert payload["stream"] is True and payload["reasoning"] == {"summary": "auto"}
@@ -241,6 +437,22 @@ def test_websocket_streams_and_saves_only_public_reasoning_summary(monkeypatch, 
 
 
 def test_chat_inspects_and_identifies_period_through_real_services(agent_client, dataset_id):
+    """
+    验证聊天接口串联真实的数据检查与周期识别服务。
+
+    让模型依次调用 inspect_dataset 与 identify_period（period_range [20, 80]），
+    断言响应状态 completed、答案、工具调用记录无错误、参数被规范化为 [20.0, 80.0]，
+    以及约 32 年周期、时间单位 year、显著性为真等结果字段；再检查三轮模型请求中的
+    9 个工具 schema、各工具参数属性、工具调用/结果消息回填与 dataset_id 不泄漏；
+    最后直接调用工作台周期分析接口，确认代理结果未命中缓存而直接调用命中缓存。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): 含 32 年周期信号的 signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     inspect = tool_call("inspect-1", "inspect_dataset")
     identify = tool_call("period-1", "identify_period", '{"period_range": [20, 80]}')
@@ -307,6 +519,22 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
 
 
 def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id):
+    """
+    验证描述统计结果流式返回、精简回填模型并在历史中复用。
+
+    让模型流式调用 summarize_series（bins=8、quantiles=[0.25, 0.5]）后给出回答，
+    断言 WebSocket 的 tool_started / tool_finished / model_started / answer_delta /
+    completed 事件以及结果含 8 个直方图分箱；再检查工作台 summary 接口命中同一
+    缓存、回填模型的摘要保留 valid_count/quantiles/histogram_bins 而不含 histogram
+    明细、会话历史保存原始结果，以及后续提问把该摘要作为 historical_results 注入上下文。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID，提供 256 个有效样本。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     options = {"bins": 8, "quantiles": [0.25, 0.5]}
     replies.extend([
@@ -353,6 +581,20 @@ def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id)
 
 @pytest.fixture
 def spatial_dataset(store):
+    """
+    生成含空间场与参考序列的格点数据集夹具。
+
+    构造 20 年、2×2 经纬格点的 spatial.nc：temperature 由周期为 5 的 index 序列
+    平铺并按不同倍率组合成 4 个格点场（单位 K），另含同文件的 index 序列与
+    2×2 pattern 变量；保存后返回 (数据集 ID、年份坐标数组、index 序列)，
+    供空间分析测试复用时间范围与数值断言。
+
+    Args:
+        store (DatasetStore): 指向临时目录的数据集存储夹具。
+
+    Returns:
+        tuple: (spatial.nc 的数据集 ID、年份坐标数组、index 序列数组) 三元组。
+    """
     time = np.arange(2000, 2020)
     index = np.array([0., 2., 1., 4., -1.])
     index = np.tile(index, 4)
@@ -369,6 +611,22 @@ def spatial_dataset(store):
 
 
 def test_spatial_analysis_streams_eof_and_preserves_history(agent_client, spatial_dataset):
+    """
+    验证 EOF 空间分析流式执行、精简摘要回填与历史保存。
+
+    以 2003–2017 的时间范围调用 spatial_analysis 的 eof 方法（modes=1），
+    断言 tool_finished 结果含 15 个时间点与系数、completed 的 results 与之一致；
+    再确认工作台 spatial 接口命中同一缓存、回填模型的摘要中 explained_variance_ratio
+    约为 1 且剥离 coefficients/values 等大字段、会话历史保存完整结果，
+    并在后续提问时把该摘要作为 historical_results 复用。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        spatial_dataset (tuple): (数据集 ID、年份坐标数组、index 序列) 夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     dataset_id, time, _ = spatial_dataset
     conversation = str(uuid4())
@@ -415,6 +673,23 @@ def test_spatial_analysis_streams_eof_and_preserves_history(agent_client, spatia
 
 
 def test_spatial_analysis_uses_cross_file_context_and_same_file_reference(agent_client, spatial_dataset, store):
+    """
+    验证空间分析的跨文件引用、同文件引用与模式比较。
+
+    额外保存 predictor.nc 作为参考数据集，让模型尝试三种调用：按文件名
+    reference_dataset 的滞后相关、同文件 index 变量的线性回归、同变量不同时间段的
+    pattern-correlation。先断言未把参考数据集放入 context 时返回
+    REFERENCE_DATASET_NOT_IN_CONTEXT，补齐 context 后再检查时间切片、相关系数为 1、
+    reference 元信息与 time_range；最后确认模型上下文只暴露文件名而不泄漏 dataset_id。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        spatial_dataset (tuple): (数据集 ID、年份坐标数组、index 序列) 夹具。
+        store (DatasetStore): 用于额外保存 predictor.nc 参考数据集。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     dataset_id, time, index = spatial_dataset
     dataset = xr.Dataset({"predictor": ("age", index[::-1])}, coords={"age": time[::-1]})
@@ -466,6 +741,21 @@ def test_spatial_analysis_uses_cross_file_context_and_same_file_reference(agent_
 
 
 def test_spatial_analysis_can_use_preprocessed_output(agent_client, spatial_dataset):
+    """
+    验证空间分析可把预处理预览结果作为链式输入。
+
+    先让模型调用 preview_preprocessing 做标准化，再用可调用回复读取回填消息中的
+    result_id 动态生成带 input_result_id 的 eof 空间分析调用；断言所有工具调用无错误、
+    EOF 结果的 input_result_id 等于预览结果 ID，且系数单位随标准化变为预览结果
+    的单位而不再是 K。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        spatial_dataset (tuple): (数据集 ID、年份坐标数组、index 序列) 夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     dataset_id, _, _ = spatial_dataset
     payload = {
@@ -476,6 +766,19 @@ def test_spatial_analysis_can_use_preprocessed_output(agent_client, spatial_data
     }
 
     def use_preview(request):
+        """
+        依据预处理结果回填消息生成链式空间分析调用。
+
+        作为 agent_client 的可调用预置回复，解析模型请求最后一条消息中的
+        result_id，并据此构造 method=eof 且带 input_result_id 的
+        spatial_analysis 工具调用，用于验证工具结果可以链式引用。
+
+        Args:
+            request (dict): 模拟传输记录的模型请求负载，含 messages 列表。
+
+        Returns:
+            dict: 含一条 spatial_analysis 工具调用的 assistant 回复字典。
+        """
         preview = json.loads(request["messages"][-1]["content"])
         return {"tool_calls": [tool_call("chain", "spatial_analysis", json.dumps({
             "method": "eof", "input_result_id": preview["result_id"],
@@ -496,6 +799,22 @@ def test_spatial_analysis_can_use_preprocessed_output(agent_client, spatial_data
 
 
 def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client, dataset_id):
+    """
+    验证功率谱、REDFIT、小波与预处理预览工具复用工作台服务。
+
+    一次提交 4 个工具调用并断言响应 completed、无错误、结果字段与预览首值为 None；
+    检查回填模型的 4 条摘要剔除了 freq/power/time/values/thresholds/coi 等大字段
+    却保留约 32 的周期峰值，以及工具 schema 不暴露 runtime/dataset_id/selection
+    内部参数；再逐一直接调用对应工作台路由确认 cache_hit 为 True，
+    最后核对会话历史完整响应与后续提问的历史摘要注入。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID，含 32 年周期信号。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     conversation = str(uuid4())
     calls = [
@@ -555,6 +874,24 @@ def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client,
 
 
 def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_client, store):
+    """
+    验证预处理结果可链式接入小波分析并与原数据结果对比。
+
+    构造 96 年、2 个纬度的双周期信号 signals.nc，先做四点滑动平均，再以
+    input_result_id 把预览结果接入小波分析，同时执行原数据降维小波与描述统计；
+    断言链式与原始结果的 reduce_dims 相同、缓存键不同、样本数相差 3，
+    回填摘要的主周期分别约为 24 与 4。第二轮验证沿用上一轮预处理结果时命中缓存、
+    不降维触发 ANALYSIS_REQUIRES_1D、请求上下文含 result_id，
+    而新会话引用该结果返回 INPUT_RESULT_NOT_FOUND。选择中的非格点时间端点
+    用于验证链式分析不会对已切片的结果重新应用选择范围。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 signals.nc 数据集。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     year = 2000 + np.arange(96)
     signal = 4 * np.sin(2 * np.pi * (year - 2000) / 4) + np.sin(2 * np.pi * (year - 2000) / 24)
@@ -576,6 +913,19 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
     }
 
     def choose_inputs(request):
+        """
+        依据预处理摘要形状生成链式小波、原始小波与统计三条调用。
+
+        断言请求最后一条消息解析出的预览形状为 [94, 2]，然后返回
+        带 input_result_id 的链式小波、对原数据 reduce_dims=["lat"] 的原始小波，
+        以及同样引用预览结果的描述统计，供同一轮内对比链式与原始分析。
+
+        Args:
+            request (dict): 模拟传输记录的模型请求负载，其最后一条消息含预处理结果摘要。
+
+        Returns:
+            dict: 含三条 tool_calls 的 assistant 回复字典。
+        """
         preview = json.loads(request["messages"][-1]["content"])
         assert preview["shape"] == [94, 2]
         return {"tool_calls": [
@@ -635,6 +985,21 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
 
 
 def test_chat_analysis_tools_report_invalid_arguments_and_missing_time(agent_client, dataset_id):
+    """
+    验证分析工具的参数错误与缺失时间维度错误分别上报。
+
+    在未声明 time 维度的选择条件下，一次提交倒置的 period_range、未知的 regrid
+    预处理算子、缺少维度参数的 smooth 算子，以及试图覆盖 selection 的功率谱调用；
+    断言接口返回 200、不产生任何结果，并按调用顺序得到 INVALID_TOOL_ARGUMENTS、
+    INVALID_TOOL_ARGUMENTS、MISSING_ROLE_DIMENSION、INVALID_TOOL_ARGUMENTS 错误码。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     replies.extend([
         {"tool_calls": [
@@ -654,6 +1019,21 @@ def test_chat_analysis_tools_report_invalid_arguments_and_missing_time(agent_cli
 
 
 def test_chat_plots_only_dataset_selection(agent_client, dataset_id):
+    """
+    验证仅给出数据集 ID 时绘图工具采用默认选择并精简回填模型。
+
+    不带 selection 提交 plot_time_series 调用，断言结果的 dimensions 自动为
+    {"time": "year"}、年份坐标以 2000/2002/2004 起始、数值符合正弦信号；
+    同时检查回填模型的摘要只含 tool、variable、units、dimensions、shape、
+    reduce_dims 等结构信息，不含 values 明细。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     replies.extend([
         {"tool_calls": [tool_call("line", "plot_time_series")]},
@@ -678,6 +1058,22 @@ def test_chat_plots_only_dataset_selection(agent_client, dataset_id):
 
 
 def test_chat_plots_selected_grid_and_restores_both_charts(agent_client, store):
+    """
+    验证带选择范围的双图绘制结果与工作台接口一致且历史可还原。
+
+    构造经度位于最前维度的 grid.nc，在时间范围、空间范围与 reduce_dims 选择下
+    同时执行 plot_time_series 与 plot_spatial_field；断言两张图的降维方向、数值、
+    维度顺序与坐标（可用于前端转置），并与工作台 regional-mean / climatology
+    接口结果对齐。再确认模型摘要与后续提问的历史证据都不含 values 大字段，
+    但图表类型顺序与会话历史保存的完整响应一致。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 grid.nc 数据集。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     # 经度在最前，验证响应维度顺序和坐标可用于前端转置。
     data = xr.Dataset(
@@ -733,6 +1129,21 @@ def test_chat_plots_selected_grid_and_restores_both_charts(agent_client, store):
 
 
 def test_chat_plot_requests_variable_when_ambiguous_and_reports_selection_errors(agent_client, store):
+    """
+    验证绘图变量歧义提示与非法选择范围的错误上报。
+
+    用含 a、b 两个变量的 series.nc：首次 plot_time_series 调用因变量不唯一返回
+    AMBIGUOUS_PLOT_VARIABLE 且 details 列出 ["a", "b"]、无结果；模型追问后指定
+    variable=b 能正确绘制 [3, 4]；随后把选择里的 time_range 设为倒置的
+    [2000, 1999]，断言返回 INVALID_RANGE。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 series.nc 数据集。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     dataset = xr.Dataset({"a": ("time", [1, 2]), "b": ("time", [3, 4])}, coords={"time": [2000, 2001]})
     dataset_id = store.save_derived_dataset(dataset, "series.nc").dataset_id
@@ -767,6 +1178,24 @@ def test_chat_plot_requests_variable_when_ambiguous_and_reports_selection_errors
 
 @pytest.mark.parametrize("selected", [False, True])
 def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selected):
+    """
+    验证绘图维度映射检查点的保存、错误拒绝与逐步恢复。
+
+    用 unmapped.nc 触发 awaiting_mapping 并落库，检查时间线、空结果与 line/map
+    两个检查点的 dimension_options；错误的维度映射返回 422 INVALID_PLOT_MAPPING
+    且不改动历史，正确恢复 line 后仅剩 map 检查点且重复请求幂等，最后经 WebSocket
+    resume_plot 完成 map 得到 status completed、时间线不变、结果数值符合预期；
+    同时断言 selected 为真时预置的 lat/time 选择影响候选维度与结果，
+    且整个过程只请求模型一次。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 unmapped.nc 数据集。
+        selected (bool): 参数化开关，是否在初始 context 中预置部分维度映射与时间范围。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     grid = xr.Dataset(
         {"temperature": (("record", "latitude", "column"), np.arange(12).reshape(3, 2, 2))},
@@ -850,6 +1279,24 @@ def test_plot_mapping_checkpoint_resumes_saved_turn(agent_client, store, selecte
 
 @pytest.mark.parametrize("time_axis", ["time", "record"])
 def test_plot_two_dimensional_time_latitude_field_with_selected_range(agent_client, store, time_axis):
+    """
+    验证二维 时间×纬度 场在选定时间范围下的绘制与维度映射。
+
+    参数化时间轴名称 time / record，用 time_lat.nc 绘制 plot_spatial_field：
+    当时间轴为自动识别的 time 时直接完成；为未映射的 record 时先返回
+    awaiting_mapping 与候选维度 {"time": ["record", "lat"]}，再经 resume-plot
+    指定 time=record 完成。两种情形都断言 required_roles 为 ["time"]、
+    结果维度顺序为 [time_axis, "lat"]、dimensions 映射正确，
+    且 2001–2002 范围切片后的数值为 [[3, 4], [5, 6]]。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 time_lat.nc 数据集。
+        time_axis (str): 参数化的时间维度名，"time" 或 "record"，决定是否需要维度映射检查点。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     grid = xr.Dataset(
         {"temperature": ((time_axis, "lat"), [[1, 2], [3, 4], [5, 6]])},
@@ -887,6 +1334,23 @@ def test_plot_two_dimensional_time_latitude_field_with_selected_range(agent_clie
 
 
 def test_plot_mapping_is_saved_per_dataset_and_variable_and_can_be_replaced(agent_client, store, tmp_path):
+    """
+    验证绘图维度映射按数据集与变量持久化且可被替换。
+
+    用 mapped.nc 与 other.nc（均含 a、b 变量）反复通过 start_plot 发起绘图：
+    首次确认 time=record 后重新打开 ConversationStore 检查 plot_mappings，
+    复用映射得到 [0.5, 2.5, 4.5]，再以 replace=True 改为 time=band 得到 [2, 3]
+    并确认映射与坐标随之更新；最后断言不同变量 b 与不同数据集 other.nc 都仍需
+    awaiting_mapping，且全程模型请求次数为 7。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 mapped.nc 与 other.nc 数据集。
+        tmp_path (Path): 临时目录，用于重新打开 history.sqlite3 校验映射持久化。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     grid = xr.Dataset(
         {
@@ -906,6 +1370,20 @@ def test_plot_mapping_is_saved_per_dataset_and_variable_and_can_be_replaced(agen
     ])
 
     def start_plot(dataset, variable="a"):
+        """
+        新建会话并发起一次绘图请求，返回响应与恢复路径。
+
+        以指定数据集和变量构造 create_conversation=True 的聊天请求，断言 HTTP
+        200 后返回 (响应体字典, 该回合的 resume-plot URL 路径)，供主流程反复
+        调用以验证维度映射的复用与替换；每次调用都会产生新的会话 ID。
+
+        Args:
+            dataset (str): 目标数据集 ID。
+            variable (str): 选择的变量名，默认 "a"。
+
+        Returns:
+            tuple: (聊天响应体字典, 用于恢复绘图检查点的 URL 路径) 二元组。
+        """
         conversation = str(uuid4())
         response = client.post(CHAT, json={
             "message": "绘制时间序列", "conversation_id": conversation, "create_conversation": True,
@@ -944,6 +1422,22 @@ def test_plot_mapping_is_saved_per_dataset_and_variable_and_can_be_replaced(agen
 
 
 def test_workspace_and_agent_share_saved_dimension_mapping(agent_client, store):
+    """
+    验证工作台维度映射接口与代理绘图共享同一份保存的映射。
+
+    在 shared.nc 上检查 dimension-mapping 的 GET/PUT 读写，以及把 lat 也映射到
+    record 的非法请求返回 422 INVALID_DIMENSION_MAPPING 且已存映射不变；
+    再确认聊天请求选择中的 time=level 被已保存的 time=record 覆盖、结果维度为
+    ["record"]，且模型上下文中的 selection.dimensions 与保存的映射一致；
+    最后通过 resume-plot 的 replace=True 更新映射并反映到工作台 GET 结果。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        store (DatasetStore): 用于保存 shared.nc 数据集。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     data = xr.Dataset(
         {"signal": (("record", "level"), [[1, 2], [3, 4], [5, 6]])},
@@ -980,6 +1474,22 @@ def test_workspace_and_agent_share_saved_dimension_mapping(agent_client, store):
 
 
 def test_chat_returns_argument_and_selection_errors_to_model(agent_client, dataset_id):
+    """
+    验证工具调用错误按 id 回填给模型并给出可恢复的回答。
+
+    一次提交未知工具 delete_dataset、非法 JSON 参数、覆盖内部 dataset_id 的
+    identify_period 与缺少时间维度的 identify_period 四类调用；断言响应答案为
+    模型第二轮给出的 "请先指定时间维度。"、结果为空，且错误码分别为 UNKNOWN_TOOL、
+    INVALID_TOOL_ARGUMENTS、INVALID_TOOL_ARGUMENTS、MISSING_ROLE_DIMENSION；
+    再核对下一轮模型请求最后 4 条消息按 tool_call_id 逐条返回相同错误码。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     calls = [
         tool_call("unknown", "delete_dataset"),
@@ -1010,6 +1520,21 @@ def test_chat_returns_argument_and_selection_errors_to_model(agent_client, datas
 
 
 def test_chat_can_recover_when_all_tool_calls_are_malformed(agent_client, dataset_id):
+    """
+    验证首轮工具调用全部非法时对话仍可恢复。
+
+    先让模型返回参数非法的 inspect_dataset 调用，再返回合法调用与最终文本；
+    断言接口状态 200、首条工具调用记录为 INVALID_TOOL_ARGUMENTS、结果来自修复后的
+    fixed 调用，且第二轮模型请求最后一条消息是 bad-json 的错误回填，
+    说明错误被交回模型而非中断会话。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     replies.extend([
         {"tool_calls": [tool_call("bad-json", "inspect_dataset", "{")]},
@@ -1027,6 +1552,20 @@ def test_chat_can_recover_when_all_tool_calls_are_malformed(agent_client, datase
 
 
 def test_chat_stops_after_tool_budget(agent_client, dataset_id):
+    """
+    验证代理在逐轮达到工具调用预算后停止循环。
+
+    用生成器提供 MAX_TOOL_CALLS + 1 条各含一次 inspect_dataset 的回复，
+    断言响应状态为 limit_reached，工具调用与结果数量都恰好等于预算上限，
+    且模型请求次数为上限加一，说明最后一轮只用于判定结束而未执行工具。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     replies.extend(
         {"tool_calls": [tool_call(f"inspect-{index}", "inspect_dataset")]}
@@ -1043,6 +1582,20 @@ def test_chat_stops_after_tool_budget(agent_client, dataset_id):
 
 
 def test_chat_rejects_entire_batch_when_it_exceeds_remaining_budget(agent_client, dataset_id):
+    """
+    验证单轮超出剩余预算的工具调用被整批拒绝。
+
+    让模型一次性返回 MAX_TOOL_CALLS + 1 个 inspect_dataset 调用并附带文本回复，
+    断言状态 limit_reached、tool_calls 与 results 都为空（不执行任何工具）、
+    时间线仍保留该文本回复，且模型只被请求一次。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     replies.append({"tool_calls": [
         tool_call(f"inspect-{index}", "inspect_dataset") for index in range(MAX_TOOL_CALLS + 1)
@@ -1059,6 +1612,19 @@ def test_chat_rejects_entire_batch_when_it_exceeds_remaining_budget(agent_client
 
 
 def test_chat_rejects_duplicate_tool_ids(agent_client, dataset_id):
+    """
+    验证重复工具调用 ID 被判定为模型协议错误。
+
+    模拟模型返回两个 id 相同的 inspect_dataset 调用，断言接口返回 502 且
+    error.code 为 MODEL_ERROR；该限制避免工具结果无法按 id 与调用一一对应。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     replies.append({"tool_calls": [tool_call("same", "inspect_dataset")] * 2})
 
@@ -1070,6 +1636,20 @@ def test_chat_rejects_duplicate_tool_ids(agent_client, dataset_id):
 
 @pytest.mark.parametrize("agent_client", [True], indirect=True)
 def test_chat_supports_compatible_endpoint_without_api_key(agent_client):
+    """
+    验证兼容端点在无 API key 配置时仍可正常聊天。
+
+    由 indirect=True 的参数化把 agent_client 夹具的 API key 置空（夹具内的
+    complete 会断言此时不发送 Authorization 头），让模型只返回普通文本；
+    断言 POST /api/v1/agent/chat 返回 200 且答案与预置文本一致，
+    说明未选择数据集时无需密钥即可得到模型的提示性回答。
+
+    Args:
+        agent_client (tuple): 经间接参数化配置为无 API key 的模拟模型夹具三元组。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, _ = agent_client
     replies.append({"content": "请先选择数据集。"})
 
@@ -1080,6 +1660,20 @@ def test_chat_supports_compatible_endpoint_without_api_key(agent_client):
 
 
 def test_chat_reports_unconfigured_model(monkeypatch, request):
+    """
+    验证模型未配置时聊天接口直接报错而不调用模型。
+
+    把 LLM_MODEL_NAME 置空以模拟缺少模型配置，用 request.getfixturevalue
+    按需获取 client 夹具（避免加载会设置模型环境变量的 agent_client），
+    断言返回 503 且 error.code 为 AGENT_NOT_CONFIGURED。
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): 把 LLM_MODEL_NAME 环境变量置空的夹具。
+        request (pytest.FixtureRequest): 用于按需获取 client 夹具的请求对象。
+
+    Returns:
+        None: 无返回值。
+    """
     monkeypatch.setenv("LLM_MODEL_NAME", "")
     client = request.getfixturevalue("client")
 
@@ -1090,6 +1684,18 @@ def test_chat_reports_unconfigured_model(monkeypatch, request):
 
 
 def test_chat_reports_upstream_timeout(agent_client):
+    """
+    验证上游超时重试耗尽后返回网关超时错误。
+
+    连续预置 4 个 httpx2.ReadTimeout 异常作为模型回复，断言接口返回 504 且
+    error.code 为 MODEL_TIMEOUT，请求记录数恰好为 4，即达到重试次数上限后停止。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     replies.extend(httpx2.ReadTimeout("test timeout") for _ in range(4))
     response = client.post(CHAT, json={"message": "检查数据"})
@@ -1100,6 +1706,24 @@ def test_chat_reports_upstream_timeout(agent_client):
 
 
 def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, dataset_id, tmp_path):
+    """
+    验证持久化历史作为模型依据、分页查询与每轮工具预算。
+
+    首轮用满 MAX_TOOL_CALLS（多个 inspect 加一次 identify_period）并落库，
+    第二轮仅调用一个工具，断言模型消息序列为 system/user/assistant/user 且
+    assistant 内容中的历史摘要含约 32 的周期与显著性结论；随后按 limit 与
+    before 分页读取轮次，核对旧轮次的 context、filename 与完整响应，
+    以及会话列表标题取首条消息。重新打开 ConversationStore 确认两轮已持久化，
+    并断言新建独立会话时消息只有 system 与 user，不混入其他会话历史。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        dataset_id (str): signal.nc 数据集 ID。
+        tmp_path (Path): 临时目录，用于重新打开 history.sqlite3 校验轮次持久化。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     conversation = str(uuid4())
     assert client.get(CONVERSATIONS).json() == []
@@ -1150,6 +1774,19 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
 
 
 def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(agent_client):
+    """
+    验证未知会话不调用模型且失败回合仍可从历史读取。
+
+    对未创建的会话发起聊天，断言返回 404 且 requests 为空；再让模型连续超时，
+    以 create_conversation=True 创建会话并断言返回 504，随后检查历史中该回合的
+    message 与请求一致、response 为 None、error.code 为 MODEL_TIMEOUT。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     conversation = str(uuid4())
     payload = {"message": "检查数据集", "conversation_id": conversation}
@@ -1164,6 +1801,18 @@ def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(ag
 
 
 def test_empty_draft_cannot_create_a_conversation(agent_client):
+    """
+    验证空白或缺失会话 ID 的草稿无法创建会话。
+
+    断言 POST 会话列表返回 405、空白消息与未带 conversation_id 的聊天请求都返回
+    422，之后会话列表仍为空且没有任何模型请求产生，确保无效草稿不会留下数据。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+
+    Returns:
+        None: 无返回值。
+    """
     client, _, requests = agent_client
     assert client.post(CONVERSATIONS).status_code == 405
     assert client.post(CHAT, json={
@@ -1175,6 +1824,21 @@ def test_empty_draft_cannot_create_a_conversation(agent_client):
 
 
 def test_delete_conversation_removes_its_turns_and_rejects_deleting_a_busy_session(agent_client, tmp_path):
+    """
+    验证删除会话的并发保护、连带清理与持久化效果。
+
+    先创建 target 与 other 两个会话；在 conversation_store.lock_conversation 持锁时
+    删除 target 返回 409，正常删除返回 204 并使其轮次、重复删除与继续聊天均返回
+    404，而 other 会话及其唯一轮次不受影响。最后断言模型只被请求两次，
+    并重新打开 ConversationStore 确认被删会话不在 recent_answered 列表中。
+
+    Args:
+        agent_client (tuple): (测试客户端、模拟回复队列、请求负载列表) 三元组夹具。
+        tmp_path (Path): 临时目录，用于重新打开 history.sqlite3 校验删除已持久化。
+
+    Returns:
+        None: 无返回值。
+    """
     client, replies, requests = agent_client
     target, other = uuid4(), uuid4()
     for conversation in (target, other):

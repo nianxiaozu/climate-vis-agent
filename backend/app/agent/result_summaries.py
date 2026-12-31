@@ -7,6 +7,20 @@ from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, SpatialR
 
 
 def _spatial_summary(result: SpatialResult) -> dict[str, JsonValue]:
+    """
+    把空间分析结果压缩成不含完整数组的统计摘要。
+
+    逐层把数值转为浮点数组并只保留有限值，记录有效格点数；change 层给出由有效格点索引推出的候选时间范围，
+    其他层给出最小值与最大值，并按需补充显著格点数与解释方差信息。
+    顶层摘要包含方法、样本数、时间单位与范围、网格形状、显著性水平和各层信息；
+    存在参考文件时补充参考变量、文件名和时间范围，型态相关再补充相关系数、配对格点数与目标时间范围。
+
+    Args:
+        result (SpatialResult): 空间分析结果，含 data、selection 及可选参考信息。
+
+    Returns:
+        dict[str, JsonValue]: 可安全序列化为 JSON 的空间分析摘要字典。
+    """
     data = result.data
     layers: list[JsonValue] = []
     for layer in data.layers:
@@ -58,6 +72,21 @@ def _spatial_summary(result: SpatialResult) -> dict[str, JsonValue]:
 def analysis_summary(
     result: PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult,
 ) -> dict[str, JsonValue]:
+    """
+    为各类分析结果生成发给模型的精简统计摘要。
+
+    统一写入 tool 与 variable，并按结果类型分支：预处理结果给出维度、形状、单位、操作列表及可选 result_id；
+    其余结果补充引用编号与归约维度，描述统计排除缓存字段与直方图后仅报告分箱数，空间结果委托 _spatial_summary。
+    功率谱与小波分析共同写入样本数、时间单位、时间范围、采样间隔和请求周期范围，
+    再分别给出方法、频率数、维度、蒙特卡洛标志与最强功率周期，或母小波、尺度数、显著性水平与最强全局功率尺度；
+    完整数组仍保留给前端与会话历史。
+
+    Args:
+        result (PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult): 待摘要的分析结果。
+
+    Returns:
+        dict[str, JsonValue]: 对应结果类型的可 JSON 序列化摘要字典。
+    """
     data = result.data
     summary: dict[str, JsonValue] = {"tool": result.tool, "variable": data.variable}
     if isinstance(result, PreprocessingResult):
