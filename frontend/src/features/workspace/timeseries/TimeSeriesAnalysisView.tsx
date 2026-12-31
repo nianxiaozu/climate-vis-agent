@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
 
-import { getPeriod, getPowerSpectrum, getSummary, getWavelet } from '../../../api/client'
+import { getEmd, getPeriod, getPowerSpectrum, getSummary, getWavelet } from '../../../api/client'
 import type {
-  ConfidenceLevel, PeriodRequest, PeriodResponse, PowerSpectrumRequest, PowerSpectrumResponse,
+  ConfidenceLevel, EmdMethod, EmdRequest, EmdResponse, EmdSpline, EmdTimeStep,
+  PeriodRequest, PeriodResponse, PowerSpectrumRequest, PowerSpectrumResponse,
   SpectrumMethod, SpectrumWindow, SummaryRequest, SummaryResponse,
   WaveletMother, WaveletRequest, WaveletResponse, WaveletSigtest,
 } from '../../../api/types'
@@ -15,19 +16,21 @@ import { useAbortableQuery } from '../useAbortableQuery'
 import { isNumericDtype } from '../variableData'
 import { useWorkspaceAnalysis } from '../WorkspaceAnalysisContext'
 import { RequestError, RequestLoading } from '../WorkspaceRequestFeedback'
-import { PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from './AnalysisResults'
+import { EmdResult, PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from './AnalysisResults'
 import styles from './timeseries.module.css'
 
 type Draft =
   | { view: 'summary'; body: SummaryRequest }
   | { view: 'power-spectrum'; body: PowerSpectrumRequest }
   | { view: 'wavelet'; body: WaveletRequest }
+  | { view: 'emd'; body: EmdRequest }
   | { view: 'period'; body: PeriodRequest }
 
 type Result =
   | { view: 'summary'; data: SummaryResponse }
   | { view: 'power-spectrum'; data: PowerSpectrumResponse; periodRange: [number, number] | null }
   | { view: 'wavelet'; data: WaveletResponse; periodRange: [number, number] | null }
+  | { view: 'emd'; data: EmdResponse }
   | { view: 'period'; data: PeriodResponse }
 
 async function loadAnalysis(datasetId: string, { draft }: { draft: Draft }, signal: AbortSignal): Promise<Result> {
@@ -39,6 +42,7 @@ async function loadAnalysis(datasetId: string, { draft }: { draft: Draft }, sign
     case 'wavelet': return {
       view: draft.view, data: await getWavelet(datasetId, draft.body, signal), periodRange: draft.body.period_range ?? null,
     }
+    case 'emd': return { view: draft.view, data: await getEmd(datasetId, draft.body, signal) }
     case 'period': return { view: draft.view, data: await getPeriod(datasetId, draft.body, signal) }
   }
 }
@@ -103,6 +107,54 @@ const MISSING_POLICIES = [['error', '遇到缺测时报错'], ['linear', '线性
 const REDFIT_MISSING_POLICIES = [...MISSING_POLICIES, ['drop', '丢弃缺测点']] as const
 const LEVELS = [[0.9, '90%'], [0.95, '95%'], [0.99, '99%']] as const
 const REDUCTIONS = [['mean', '等权平均'], ['pointwise', '逐点计算']] as const
+const EMD_METHODS = [['emd', 'EMD'], ['eemd', 'EEMD']] as const
+const EMD_TIME_STEPS = [
+  ['Y', 'Y（年）'], ['M', 'M（月）'], ['W', 'W（周）'], ['D', 'D（日）'],
+  ['h', 'h（小时）'], ['m', 'm（分钟）'], ['s', 's（秒）'],
+  ['ms', 'ms（毫秒）'], ['us', 'us（微秒）'], ['ns', 'ns（纳秒）'],
+] as const
+const EMD_SPLINES = ([
+  'cubic', 'akima', 'pchip', 'cubic_hermite', 'slinear', 'quadratic', 'linear',
+] as const).map((kind) => [kind, kind] as const)
+
+interface EmdForm {
+  method: EmdMethod
+  timeStep: EmdTimeStep
+  spline: EmdSpline
+  maxImf: string
+  trials: string
+  separateTrends: boolean
+  noiseWidth: string
+  noiseSeed: string
+}
+
+const DEFAULT_EMD_FORM: EmdForm = {
+  method: 'emd', timeStep: 'Y', spline: 'cubic', maxImf: '', trials: '200',
+  separateTrends: false, noiseWidth: '', noiseSeed: '',
+}
+
+function readEmdOptions(form: EmdForm): { options?: Omit<EmdRequest, 'selection' | 'missing'>; error?: string } {
+  const maxImf = form.maxImf.trim() ? Number(form.maxImf) : -1
+  if (!Number.isSafeInteger(maxImf) || (maxImf !== -1 && maxImf < 1)) {
+    return { error: '最大 IMF 数必须是正整数，留空或填 -1 表示全部。' }
+  }
+  const options = { method: form.method, time_step: form.timeStep, spline_kind: form.spline, max_imf: maxImf }
+  if (form.method === 'emd') return { options }
+
+  const trials = Number(form.trials)
+  const noiseWidth = form.noiseWidth.trim() ? Number(form.noiseWidth) : null
+  const noiseSeed = form.noiseSeed.trim() ? Number(form.noiseSeed) : null
+  if (!Number.isSafeInteger(trials) || trials < 1) return { error: '分解次数必须是正整数。' }
+  if (noiseWidth !== null && (!Number.isFinite(noiseWidth) || noiseWidth < 0)) {
+    return { error: '噪声宽度必须是非负数。' }
+  }
+  if (noiseSeed !== null && (!Number.isSafeInteger(noiseSeed) || noiseSeed < 0 || noiseSeed > 4294967295)) {
+    return { error: '噪声种子必须是 0 到 4294967295 之间的整数。' }
+  }
+  return { options: {
+    ...options, trials, separate_trends: form.separateTrends, noise_width: noiseWidth, noise_seed: noiseSeed,
+  } }
+}
 
 function readSummaryOptions(binsText: string, quantilesText: string) {
   const bins = Number(binsText)
@@ -140,6 +192,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const [waveletPad, setWaveletPad] = useState('1.0')
   const [waveletPeriodMin, setWaveletPeriodMin] = useState('')
   const [waveletPeriodMax, setWaveletPeriodMax] = useState('')
+  const [emdForm, setEmdForm] = useState(DEFAULT_EMD_FORM)
   const [histogramBins, setHistogramBins] = useState('20')
   const [quantiles, setQuantiles] = useState('0.05, 0.25, 0.5, 0.75, 0.95')
   const [submission, setSubmission] = useState<{ draft: Draft } | null>(null)
@@ -155,6 +208,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
   const reductionSelectable = view === 'power-spectrum' && !redfit && otherDims.length > 0
   const averaging = !(reductionSelectable && reduction === 'pointwise')
   const usesSimulations = spectrumTest === 'mc' || redfit
+  const emdParams = useMemo(() => readEmdOptions(emdForm), [emdForm])
   const summaryParams = useMemo(() => readSummaryOptions(histogramBins, quantiles), [histogramBins, quantiles])
   const spectrumParams = useMemo(() => {
     const simulations = usesSimulations ? Number(nsim) : 1000
@@ -217,6 +271,9 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           pad: Number(waveletPad),
           period_range: waveletPeriodRange.range,
         } }
+      case 'emd':
+        if (!emdParams.options) return null
+        return { view, body: { selection: input, missing: regularMissing, ...emdParams.options } }
       case 'period':
         if (targetPeriodRange.error) return null
         return { view, body: {
@@ -224,7 +281,7 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           missing: regularMissing, significance_level: level,
         } }
     }
-  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, summaryParams, spectrumMethod, spectrumParams, targetPeriodRange, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range])
+  }, [ready, datasetId, selection, timeDim, numeric, averaging, otherDims, missing, view, redfit, summaryParams, spectrumMethod, spectrumParams, targetPeriodRange, level, waveletParamError, waveletMother, waveletGlobalSigtest, waveletDj, waveletPad, waveletPeriodRange.range, emdParams])
   // 输入变化时立即使旧请求失效，包括切换回来后尚未重新提交的情况。
   const query = useAbortableQuery(datasetId, submission?.draft === draft ? submission : null, loadAnalysis)
 
@@ -249,6 +306,9 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
           {selection && <span>{timeRange ? `${timeRange[0]} – ${timeRange[1]}` : '全时段'}</span>}
         </div>
         <div className={styles.controls}>
+          {view === 'emd' && (
+            <SelectField label="分解方法" value={emdForm.method} options={EMD_METHODS} onChange={(method) => setEmdForm({ ...emdForm, method })} />
+          )}
           {view === 'power-spectrum' && (
             <SelectField label="功率谱方法" value={spectrumMethod} options={SPECTRUM_METHODS}
               onChange={(value) => {
@@ -296,6 +356,24 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
               <NumberField label="周期上限" value={waveletPeriodMax} onChange={setWaveletPeriodMax} placeholder="自动" step={1} />
             </>
           )}
+          {view === 'emd' && (
+            <>
+              <SelectField label="时间单位 time_step" value={emdForm.timeStep} options={EMD_TIME_STEPS} onChange={(timeStep) => setEmdForm({ ...emdForm, timeStep })} />
+              <SelectField label="样条插值 spline_kind" value={emdForm.spline} options={EMD_SPLINES} onChange={(spline) => setEmdForm({ ...emdForm, spline })} />
+              <NumberField label="最大 IMF 数 max_imf" value={emdForm.maxImf} placeholder="全部" step={1} onChange={(maxImf) => setEmdForm({ ...emdForm, maxImf })} />
+              {emdForm.method === 'eemd' && (
+                <>
+                  <NumberField label="分解次数 trials" value={emdForm.trials} step={1} onChange={(trials) => setEmdForm({ ...emdForm, trials })} />
+                  <NumberField label="噪声宽度 noise_width" value={emdForm.noiseWidth} placeholder="自动计算" onChange={(noiseWidth) => setEmdForm({ ...emdForm, noiseWidth })} />
+                  <NumberField label="噪声种子 noise_seed" value={emdForm.noiseSeed} placeholder="随机" step={1} onChange={(noiseSeed) => setEmdForm({ ...emdForm, noiseSeed })} />
+                  <label className={styles.check}>
+                    <input type="checkbox" checked={emdForm.separateTrends} onChange={(event) => setEmdForm({ ...emdForm, separateTrends: event.target.checked })} />
+                    单独提取趋势 separate_trends
+                  </label>
+                </>
+              )}
+            </>
+          )}
           {(view === 'wavelet' || view === 'period') && (
             <SelectField label="置信水平" value={level} options={LEVELS} onChange={setLevel} />
           )}
@@ -310,11 +388,13 @@ export function TimeSeriesAnalysisView({ view }: { view: TimeSeriesView }) {
       {view === 'power-spectrum' && spectrumParams.error && <RequestError message={spectrumParams.error} />}
       {view === 'period' && targetPeriodRange.error && <RequestError message={targetPeriodRange.error} />}
       {view === 'wavelet' && waveletParamError && <RequestError message={waveletParamError} />}
+      {view === 'emd' && emdParams.error && <RequestError message={emdParams.error} />}
       {query.loading && <RequestLoading label="正在运行时序分析…" />}
       {query.error && <RequestError {...query.error} onRetry={query.reload} />}
       {query.data?.view === 'summary' && <SummaryResult result={query.data.data} />}
       {query.data?.view === 'power-spectrum' && <PowerSpectrumResult result={query.data.data} periodRange={query.data.periodRange} />}
       {query.data?.view === 'wavelet' && <WaveletResult result={query.data.data} periodRange={query.data.periodRange} />}
+      {query.data?.view === 'emd' && <EmdResult result={query.data.data} />}
       {query.data?.view === 'period' && <PeriodResult result={query.data.data} />}
     </div>
   )

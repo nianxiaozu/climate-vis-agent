@@ -2,12 +2,24 @@
 
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, PositiveFloat
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PositiveFloat,
+)
 
 from app.schemas.datasets import RangeBound, VariableDataRequest
 
 ConfidenceLevel = Literal[0.9, 0.95, 0.99]
 PeriodMethod = Literal["spectral_peak", "autocorrelation"]
+EmdMethod = Literal["emd", "eemd"]
+EmdTimeStep = Literal["ns", "us", "ms", "s", "m", "h", "D", "W", "M", "Y"]
+EmdSpline = Literal[
+    "cubic", "akima", "pchip", "cubic_hermite", "slinear", "quadratic", "linear"
+]
 
 
 def _ordered_period_range(value: tuple[float, float]) -> tuple[float, float]:
@@ -28,7 +40,9 @@ def _ordered_period_range(value: tuple[float, float]) -> tuple[float, float]:
     return value
 
 
-PeriodRange = Annotated[tuple[PositiveFloat, PositiveFloat], AfterValidator(_ordered_period_range)]
+PeriodRange = Annotated[
+    tuple[PositiveFloat, PositiveFloat], AfterValidator(_ordered_period_range)
+]
 
 
 class AnalysisRequest(BaseModel):
@@ -40,13 +54,15 @@ class AnalysisRequest(BaseModel):
 class PowerSpectrumRequest(AnalysisRequest):
     method: Literal["periodogram", "redfit"] = "periodogram"
     missing: Literal["error", "linear", "drop"] = "error"
-    significance_level: ConfidenceLevel = 0.95 # type: ignore
+    significance_level: ConfidenceLevel = 0.95  # type: ignore
     mctest: bool = False
     nsim: int = Field(default=1000, strict=True, ge=1)
     ofac: float = Field(default=1.0, ge=1)
     hifac: PositiveFloat = 1.0
     n50: int = Field(default=1, strict=True, ge=1)
-    iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = "rectangular"
+    iwin: Literal["rectangular", "welch", "hanning", "triangular", "blackmanharris"] = (
+        "rectangular"
+    )
     period_range: PeriodRange | None = None
 
 
@@ -54,27 +70,52 @@ class RegularAnalysisRequest(AnalysisRequest):
     missing: Literal["error", "linear"] = "error"
 
 
+class EmdRequest(RegularAnalysisRequest):
+    method: EmdMethod = "emd"
+    time_step: EmdTimeStep = "Y"
+    spline_kind: EmdSpline = "cubic"
+    max_imf: Annotated[int, Field(strict=True, gt=0)] | Literal[-1] = Field(
+        default=-1,
+        description="最大 IMF 数量，-1 表示全部。EEMD 计算后截取，单独提取的趋势始终保留。",
+    )
+    trials: int = Field(default=200, strict=True, ge=1, description="执行的 EMD 分解次数。")
+    separate_trends: bool = False
+    noise_width: float | None = Field(
+        default=None, ge=0, description="留空时使用 0.2 × 标准差 ÷ 极差"
+    )
+    noise_seed: int | None = Field(default=None, strict=True, ge=0, le=2**32 - 1)
+
+
 class WaveletRequest(RegularAnalysisRequest):
-    # 母小波函数
-    mother: Literal["morlet", "paul", "dog"] = "morlet"
-    # 局部小波功率的显著性检验方法（逐点 [period][time]，仅支持常规卡方检验）
-    sigtest_wavelet: Literal["regular chi-square test"] = "regular chi-square test"
-    # 全局小波谱的显著性检验方法
-    sigtest_global: Literal["regular chi-square test", "time-average test", "scale-average test"] = "time-average test"
-    # 显著性水平
-    significance_level: ConfidenceLevel = 0.95 # type: ignore
-    # 对数尺度间距。间距越小，刻度分辨率越高，但计算速度会更慢。
-    dj: float = 0.25
-    # 小波变换的填充因子，用于处理边界效应。
-    pad: float = 1.0
-    # 关注的周期范围
-    period_range: tuple[int, int] | None = None
+    mother: Literal["morlet", "paul", "dog"] = Field(
+        default="morlet", description="母小波函数。"
+    )
+    sigtest_wavelet: Literal["regular chi-square test"] = Field(
+        default="regular chi-square test",
+        description="局部小波功率的显著性检验方法（逐点 [period][time]，仅支持常规卡方检验）。",
+    )
+    sigtest_global: Literal[
+        "regular chi-square test", "time-average test", "scale-average test"
+    ] = Field(default="time-average test", description="全局小波谱的显著性检验方法。")
+    significance_level: ConfidenceLevel = Field(  # type: ignore
+        default=0.95, description="显著性水平。"
+    )
+    dj: float = Field(
+        default=0.25,
+        description="对数尺度间距。间距越小，尺度分辨率越高，但计算速度会更慢。",
+    )
+    pad: float = Field(
+        default=1.0, description="小波变换的填充因子，用于处理边界效应。"
+    )
+    period_range: tuple[int, int] | None = Field(
+        default=None, description="关注的周期范围。"
+    )
 
 
 class PeriodRequest(RegularAnalysisRequest):
     method: PeriodMethod | Literal["both"] = "spectral_peak"
     period_range: PeriodRange | None = None
-    significance_level: ConfidenceLevel = 0.95 # type: ignore
+    significance_level: ConfidenceLevel = 0.95  # type: ignore
     seed: Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)] = 0
 
 
@@ -85,7 +126,9 @@ class AnalysisResponse(BaseModel):
     time_unit: str
     sampling_interval: float | None
     sample_count: int
-    time_range: tuple[RangeBound, RangeBound] = Field(description="实际分析序列的首尾时间坐标")
+    time_range: tuple[RangeBound, RangeBound] = Field(
+        description="实际分析序列的首尾时间坐标"
+    )
     cache_hit: bool
     cache_key: str
 
@@ -102,7 +145,7 @@ class PowerSpectrumResponse(AnalysisResponse):
     mctest: bool
     hifac: float
     significance: list[float] | None = None
-    significance_level: ConfidenceLevel | None = None # type: ignore
+    significance_level: ConfidenceLevel | None = None  # type: ignore
 
 
 class WaveletResponse(AnalysisResponse):
@@ -114,10 +157,19 @@ class WaveletResponse(AnalysisResponse):
     significance: list[list[float]]
     coi: list[float]
     mother: Literal["morlet", "paul", "dog"]
-    significance_level: ConfidenceLevel # type: ignore
+    significance_level: ConfidenceLevel  # type: ignore
     lag1: float
     global_ws: list[float]
     global_signif: list[float]
+
+
+class EmdResponse(AnalysisResponse):
+    method: EmdMethod
+    time: list[RangeBound]
+    unit: str | None
+    input: list[float]
+    components: dict[str, list[float]]
+    noise_width: float | None
 
 
 class PeriodSignificance(BaseModel):
@@ -125,7 +177,7 @@ class PeriodSignificance(BaseModel):
 
     model: Literal["ar1_monte_carlo"] = "ar1_monte_carlo"
     p_value: float
-    level: ConfidenceLevel # type: ignore
+    level: ConfidenceLevel  # type: ignore
     significant: bool
     simulations: int
     seed: int
@@ -143,7 +195,7 @@ class PeriodResponse(AnalysisResponse):
 
     method: PeriodMethod | Literal["both"]
     period_range: tuple[float, float]
-    significance_level: ConfidenceLevel # type: ignore
+    significance_level: ConfidenceLevel  # type: ignore
     peaks: dict[PeriodMethod, list[PeriodPeak]]
     period: float | None
     significance: PeriodSignificance | None

@@ -6,6 +6,8 @@ import type {
   ClimatologyResponse,
   DatasetItem,
   DatasetMetadata,
+  EmdRequest,
+  EmdResponse,
   HealthResponse,
   JsonValue,
   PeriodRequest,
@@ -226,9 +228,9 @@ export async function deleteDataset(
 function postDatasetJson<T>(
   datasetId: string,
   action: 'variable-data?include_aliases=false' | 'climatology' | 'spatial-field' | 'regional-mean' | 'preprocess' | 'preprocess/save'
-    | 'analysis/power-spectrum' | 'analysis/wavelet' | 'analysis/period' | 'analysis/summary' | 'analysis/spatial',
+    | 'analysis/power-spectrum' | 'analysis/wavelet' | 'analysis/emd' | 'analysis/period' | 'analysis/summary' | 'analysis/spatial',
   body: SelectionRequest | VariableDataRequest | SpatialFieldRequest | PreprocessRequest
-    | PowerSpectrumRequest | WaveletRequest | PeriodRequest | SummaryRequest | SpatialAnalysisRequest,
+    | PowerSpectrumRequest | WaveletRequest | EmdRequest | PeriodRequest | SummaryRequest | SpatialAnalysisRequest,
   signal?: AbortSignal,
 ): Promise<T> {
   return requestJson<T>(
@@ -314,6 +316,10 @@ export async function getWavelet(datasetId: string, body: WaveletRequest, signal
     }
     throw error
   }
+}
+
+export function getEmd(datasetId: string, body: EmdRequest, signal?: AbortSignal) {
+  return postDatasetJson<EmdResponse>(datasetId, 'analysis/emd', body, signal)
 }
 
 export function getPeriod(datasetId: string, body: PeriodRequest, signal?: AbortSignal) {

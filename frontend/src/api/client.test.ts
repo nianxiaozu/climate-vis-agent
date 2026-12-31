@@ -8,6 +8,7 @@ import {
   getClimatology,
   getDatasetList,
   getDatasetMetadata,
+  getEmd,
   getPeriod,
   getPowerSpectrum,
   getRegionalMean,
@@ -53,6 +54,7 @@ describe('API client', () => {
   it.each([
     [getPowerSpectrum, 'power-spectrum'],
     [getWavelet, 'wavelet'],
+    [getEmd, 'emd'],
     [getPeriod, 'period'],
     [getSummary, 'summary'],
   ] as const)('posts the time-series selection to its analysis endpoint', async (request, tool) => {

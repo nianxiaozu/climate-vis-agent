@@ -284,6 +284,7 @@ def prepare_series(
     missing: MissingPolicy,
     regular: bool,
     min_samples: int = MIN_SAMPLES,
+    center: bool = True,
 ) -> Series:
     """
     把已切片数据整理成去均值、可等间隔分析的 Series。
@@ -301,6 +302,7 @@ def prepare_series(
         missing (MissingPolicy): "error"、"linear" 或 "drop" 缺测策略。
         regular (bool): 是否要求等间隔采样。
         min_samples (int): 允许的最少时间样本数，默认 MIN_SAMPLES。
+        center (bool): 是否去均值并筛除零方差序列。分解算法可保留原始水平。
 
     Returns:
         Series: 规范化数值、从零开始的时间偏移、时间单位与采样间隔（非等间隔为 None）。
@@ -356,6 +358,9 @@ def prepare_series(
         data = data.isel({time_dim: slice(None, None, -1)})
         offsets, values, rows = offsets[::-1], values[..., ::-1], rows[:, ::-1]
     offsets = offsets - offsets[0]
+    if not center:
+        return Series(data.copy(data=values), offsets, time_unit, dt)
+
     # 先去掉首值再去均值，常数序列精确为零，且保留小幅波动。
     rows -= rows[:, :1].copy()
     rows -= rows.mean(axis=-1, keepdims=True)

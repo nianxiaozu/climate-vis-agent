@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 
-import type { PeriodResponse, PowerSpectrumResponse, SummaryResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
+import type { EmdResponse, PeriodResponse, PowerSpectrumResponse, SummaryResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
 import type { ChartData } from '../../../components/charts/chartData'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
-import { formatNumberValue } from '../chartOptions'
+import { buildLineOption, formatNumberValue } from '../chartOptions'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
 import { buildHistogramOption, buildSpectrumOption, buildWaveletOption, timeUnit, waveletPlotData, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
@@ -19,6 +19,34 @@ function AnalysisResultHeader({ title, result }: { title: string; result: TimeSe
   if (result.sample_count > 1) details.push(interval)
   if (result.time_range) details.push(`实际分析时间范围 ${result.time_range.join(' – ')}`)
   return <ResultHeader title={title} meta={details.join(' · ')} />
+}
+
+export function EmdResult({ result }: { result: EmdResponse }) {
+  const method = result.method.toUpperCase()
+  const components = Object.entries(result.components)
+  const plots = [
+    { name: 'input', label: '原序列', values: result.input },
+    ...components.map(([name, values], index) => ({
+      name, values, label: name === 'trend' ? '独立趋势' : `${method === 'EMD' ? 'IMF' : 'eIMF'} ${index + 1}`,
+    })),
+  ]
+  return (
+    <div className={workspaceStyles.chartPanel}>
+      <AnalysisResultHeader title={`${method} 分解结果`} result={result} />
+      {result.noise_width !== null && <span className={styles.hint}>噪声宽度 {formatNumberValue(result.noise_width, 6)}</span>}
+      {!components.length && <span className={styles.hint}>所选序列没有可分解的分量。</span>}
+      {plots.map(({ name, label, values }) => (
+        <EChartBox key={name} ariaLabel={label} height={220} option={buildLineOption({
+          xValues: result.time, yValues: values, xName: '时间', seriesName: label, units: result.unit,
+        })} exportData={{
+          filename: `${result.variable}-${method}-${name}`,
+          axes: [{ name: 'time', values: result.time }],
+          fields: [{ name, values, units: result.unit }],
+          attributes: { source_variable: result.variable, method },
+        }} />
+      ))}
+    </div>
+  )
 }
 
 export function SummaryResult({ result }: { result: SummaryResponse }) {

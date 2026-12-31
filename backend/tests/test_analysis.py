@@ -16,6 +16,163 @@ from app.services.dataset_store import DatasetStore
 from config.app_config import app_config
 
 
+def test_emd_delegates_to_easyclimate_and_preserves_signal_level(client, store):
+    """
+    验证 EMD 端点委托 EasyClimate 且保留非零信号水平与时间坐标。
+
+    构造带线性趋势与正弦分量、单位为 K 的 96 点序列并保存为派生数据集，直接调用
+    easyclimate.filter.filter_emd 得到期望分量；再以相同 max_imf 与 spline_kind 请求
+    /emd 端点，断言方法、时间轴、输入值、单位与空噪声宽度，并逐一比对各 IMF、验证
+    所有分量之和重建输入序列，从而确认未去均值且分解结果一致。
+
+    Args:
+        client (TestClient): 使用临时存储的 HTTP 测试客户端。
+        store (DatasetStore): 指向临时目录的数据集存储夹具，用于保存派生数据集。
+
+    Returns:
+        None: 无返回值。
+    """
+    from easyclimate.filter import filter_emd
+
+    step = np.arange(96, dtype=float)
+    data = xr.DataArray(10 + step / 8 + np.sin(step), dims="year", coords={"year": 1800 + step})
+    data.attrs["units"] = "K"
+    dataset_id = store.save_derived_dataset(data.to_dataset(name="signal"), "emd.nc").dataset_id
+    expected = filter_emd(data, time_dim="year", time_step="Y", max_imf=1, spline_kind="linear")
+
+    response = post(client, dataset_id, "emd", "signal", max_imf=1, spline_kind="linear")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["method"] == "emd"
+    assert result["time"] == data.year.values.tolist()
+    assert result["input"] == data.values.tolist()
+    assert result["unit"] == "K"
+    assert result["noise_width"] is None
+    assert list(result["components"]) == ["imf0", "imf1"]
+    for name, values in result["components"].items():
+        np.testing.assert_allclose(values, expected[name].values)
+    np.testing.assert_allclose(np.sum(list(result["components"].values()), axis=0), result["input"])
+
+
+def test_eemd_matches_easyclimate_and_caps_imfs_with_trend(client, analysis_id):
+    """
+    验证 EEMD 结果与 EasyClimate 一致、限制 IMF 数量并保留趋势与缓存。
+
+    以 256 个两年间隔年份的 32 周期正弦序列计算默认噪声宽度，调用 filter_eemd 取得
+    期望结果；用相同 trials、noise_seed、separate_trends 并设置 max_imf=1 请求端点，
+    断言噪声宽度、分量仅为 eimf0 与 trend、两分量分别与期望值一致，再重复请求一次
+    验证命中派生缓存且仅 cache_hit 不同。
+
+    Args:
+        client (TestClient): 使用临时存储的 HTTP 测试客户端。
+        analysis_id (str): 分析用 NetCDF 数据集夹具提供的数据集 ID。
+
+    Returns:
+        None: 无返回值。
+    """
+    from easyclimate.filter import filter_eemd
+
+    years = np.arange(256) * 2
+    series = xr.DataArray(np.sin(2 * np.pi * years / 32), dims="time", coords={"time": years})
+    width = float(0.2 * series.std() / (series.max() - series.min()))
+    expected = filter_eemd(
+        series, time_step="Y", time_array=years, trials=8, noise_seed=0,
+        separate_trends=True, noise_width=width,
+    )
+
+    options = dict(method="eemd", trials=8, noise_seed=0, separate_trends=True, max_imf=1)
+    response = post(client, analysis_id, "emd", "signal", **options)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["noise_width"] == pytest.approx(width)
+    assert list(result["components"]) == ["eimf0", "trend"]
+    np.testing.assert_allclose(result["components"]["eimf0"], expected["eimf0"].values)
+    np.testing.assert_allclose(result["components"]["trend"], list(expected.data_vars.values())[-1].values)
+    cached = post(client, analysis_id, "emd", "signal", **options).json()
+    assert cached == {**result, "cache_hit": True}
+
+
+def test_unseeded_eemd_recalculates_and_preserves_cf_dates(client, analysis_id, monkeypatch):
+    """
+    验证未设噪声种子的 EEMD 每次重算且保留 cftime 日期与粗单位校验。
+
+    用 monkeypatch 替换 easyclimate.filter.filter_eemd 以记录调用参数并返回随调用次数
+    变化的假分量；先以默认 Y 单位请求 monthly/date 的 cftime 月历数据，断言因相邻时间点
+    无法区分而返回 INVALID_EMD_TIME_STEP，再以 M 单位连发两次请求，断言保留形如
+    2000-01-30 的 CF 日期字符串、两次都未命中缓存、调用参数使用默认 trials 与
+    separate_trends 且 noise_seed 为空，两次分量互不相同，从而确认随机结果不被缓存。
+
+    Args:
+        client (TestClient): 使用临时存储的 HTTP 测试客户端。
+        analysis_id (str): 含 cftime 月历坐标的分析用数据集 ID。
+        monkeypatch (pytest.MonkeyPatch): 用于替换 EasyClimate 分解函数的 pytest 夹具。
+
+    Returns:
+        None: 无返回值。
+    """
+    import easyclimate.filter
+
+    calls = []
+
+    def fake_eemd(data, **kwargs):
+        """
+        记录调用参数并返回随调用次数变化的假 EEMD 结果。
+
+        把每次调用的关键字参数追加到闭包中的 calls 列表，再构造含 input 与 eimf0 的
+        xr.Dataset；eimf0 按 data 乘以调用次数生成，使连续调用产生可区分的分量，便于
+        验证未设种子时不会复用缓存。
+
+        Args:
+            data (xr.DataArray): 输入序列数据，作为 input 与分量的基础。
+            **kwargs (Any): 被调用时传入的分解参数，仅用于记录。
+
+        Returns:
+            xr.Dataset: 含 input 与 eimf0 两个变量的假分解结果。
+        """
+        calls.append(kwargs)
+        return xr.Dataset({"input": data, "eimf0": data * len(calls)})
+
+    monkeypatch.setattr(easyclimate.filter, "filter_eemd", fake_eemd)
+    coarse = post(client, analysis_id, "emd", "monthly", "date", method="eemd")
+    assert coarse.status_code == 422
+    assert coarse.json()["error"]["code"] == "INVALID_EMD_TIME_STEP"
+    results = [
+        post(client, analysis_id, "emd", "monthly", "date", method="eemd", time_step="M")
+        for _ in range(2)
+    ]
+    assert all(response.status_code == 200 for response in results)
+    first, second = (response.json() for response in results)
+    assert first["time"][:2] == ["2000-01-30T00:00:00", "2000-02-30T00:00:00"]
+    assert not first["cache_hit"] and not second["cache_hit"]
+    assert calls[0]["noise_seed"] is calls[1]["noise_seed"] is None
+    assert calls[0]["trials"] == 200
+    assert calls[0]["separate_trends"] is False
+    assert first["components"] != second["components"]
+
+
+def test_eemd_preserves_zero_trend_for_constant_series(client, store):
+    """
+    验证常数序列的 EEMD 在分离趋势时仍返回零趋势。
+
+    构造仅含两个零值样本的数据集并保存为派生数据集，以 method=eemd、
+    separate_trends=True 请求分解端点；断言噪声宽度为 0 且分量只包含取值为零的 trend，
+    覆盖 PyEMD 无法为全零输入提取趋势的特殊处理分支。
+
+    Args:
+        client (TestClient): 使用临时存储的 HTTP 测试客户端。
+        store (DatasetStore): 指向临时目录的数据集存储夹具，用于保存常数数据集。
+
+    Returns:
+        None: 无返回值。
+    """
+    data = xr.Dataset({"signal": ("year", [0.0, 0.0])}, coords={"year": [2000, 2001]})
+    dataset_id = store.save_derived_dataset(data, "constant.nc").dataset_id
+    response = post(client, dataset_id, "emd", "signal", method="eemd", separate_trends=True)
+    assert response.status_code == 200, response.text
+    assert response.json()["noise_width"] == 0
+    assert response.json()["components"] == {"trend": [0.0, 0.0]}
+
+
 @pytest.fixture
 def analysis_id(store: DatasetStore) -> str:
     """

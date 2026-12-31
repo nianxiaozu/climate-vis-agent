@@ -58,6 +58,7 @@ describe('Feature Registry', () => {
       'spatial.pattern-correlation',
       'spatial.regression',
       'spatial.trend',
+      'timeseries.emd',
       'timeseries.period',
       'timeseries.powerSpectrum',
       'timeseries.summary',

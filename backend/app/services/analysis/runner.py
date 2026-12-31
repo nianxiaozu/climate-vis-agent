@@ -42,6 +42,7 @@ class AnalysisSpec:
     max_samples: int | None = None
     libraries: tuple[str, ...] = ("scipy",)
     raw: bool = False
+    center: bool = True
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ def run_analysis(
     missing: MissingPolicy,
     calculate: Callable[[Series], xr.Dataset],
     preprocess_key: str | None = None,
+    use_cache: bool = True,
 ) -> Generator[AnalysisRun, None, None]:
     """
     为一次分析准备数据、执行计算并复用派生缓存，产出统一的分析运行结果。
@@ -105,6 +107,7 @@ def run_analysis(
         missing (MissingPolicy): 缺测值处理策略，如 error、linear 或 drop。
         calculate (Callable[[Series], xr.Dataset]): 基于准备好的序列执行具体工具的计算回调。
         preprocess_key (str | None): 预处理结果缓存键，非空时从该结果读取数据源。
+        use_cache (bool): 是否读写派生缓存。随机计算可跳过缓存。
 
     Returns:
         Generator[AnalysisRun, None, None]: 产出含源数据、结果与公共元数据的 AnalysisRun，供 with 语句使用。
@@ -183,7 +186,7 @@ def run_analysis(
                     **({"preprocess_key": preprocess_key} if preprocess_key is not None else {}),
                 },
             )
-            cached = cache.read_dataset(operation, validate=check_result)
+            cached = cache.read_dataset(operation, validate=check_result) if use_cache else None
             if cached is None:
                 loaded = data.load()
                 series = (
@@ -194,6 +197,7 @@ def run_analysis(
                         missing=missing,
                         regular=spec.requires_regular_sampling,
                         min_samples=spec.min_samples,
+                        center=spec.center,
                     )
                 )
                 if spec.max_samples is not None:
@@ -212,7 +216,8 @@ def run_analysis(
                     time_range=to_json_safe(series.time.values[[0, -1]]),
                 )
                 check_result(result)
-                result = cache.write(operation, result, filename=opened.filename)
+                if use_cache:
+                    result = cache.write(operation, result, filename=opened.filename)
             else:
                 result, _ = cached
         except SeriesError as exc:

@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from app.api.datasets import DATA_ERRORS, Store
 from app.core.errors import ApiError, ErrorResponse, api_error_handler
 from app.schemas.analysis import (
+    EmdRequest,
+    EmdResponse,
     PeriodRequest,
     PeriodResponse,
     PowerSpectrumRequest,
@@ -107,6 +109,26 @@ def wavelet(dataset_id: str, request: WaveletRequest, store: Store) -> WaveletRe
         WaveletResponse: 小波功率、显著性与影响锥等结果。
     """
     return analysis.get_wavelet(store, dataset_id, request)
+
+
+@router.post("/emd", summary="执行 EMD 或 EEMD 时序分解", responses=ANALYSIS_ERRORS)
+def emd(dataset_id: str, request: EmdRequest, store: Store) -> EmdResponse:
+    """
+    执行指定数据集的 EMD 或 EEMD 时序分解。
+
+    把路径中的数据集标识与请求参数转交 analysis.get_emd，由后者按 method 选择经验模态
+    分解或集合经验模态分解，返回原始序列、各分量与趋势；分析规模超限等错误由已注册的
+    异常处理器转换为统一错误响应。
+
+    Args:
+        dataset_id (str): 目标数据集标识。
+        request (EmdRequest): 变量选择、分解方法、时间步长、样条与噪声等参数。
+        store (Store): 注入的数据集存储依赖。
+
+    Returns:
+        EmdResponse: 分解方法、时间轴、输入序列、各分量及噪声宽度等结果。
+    """
+    return analysis.get_emd(store, dataset_id, request)
 
 
 @router.post("/period", summary="从目标范围内的谱峰和自相关峰识别周期", responses=ANALYSIS_ERRORS)

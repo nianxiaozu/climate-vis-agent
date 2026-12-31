@@ -165,6 +165,9 @@ export type RegularMissingPolicy = 'error' | 'linear'
 export type SpectrumMethod = 'periodogram' | 'redfit'
 export type SpectrumWindow = 'rectangular' | 'welch' | 'hanning' | 'triangular' | 'blackmanharris'
 export type PeriodMethod = 'spectral_peak' | 'autocorrelation'
+export type EmdMethod = 'emd' | 'eemd'
+export type EmdTimeStep = 'ns' | 'us' | 'ms' | 's' | 'm' | 'h' | 'D' | 'W' | 'M' | 'Y'
+export type EmdSpline = 'cubic' | 'akima' | 'pchip' | 'cubic_hermite' | 'slinear' | 'quadratic' | 'linear'
 export type WaveletMother = 'morlet' | 'paul' | 'dog'
 export type WaveletSigtest = 'regular chi-square test' | 'time-average test' | 'scale-average test'
 
@@ -192,6 +195,19 @@ export interface WaveletRequest extends AnalysisRequest {
   dj?: number
   pad?: number
   period_range?: [number, number] | null
+}
+
+export interface EmdRequest {
+  selection: VariableDataRequest
+  missing?: RegularMissingPolicy
+  method?: EmdMethod
+  time_step?: EmdTimeStep
+  spline_kind?: EmdSpline
+  max_imf?: number
+  trials?: number
+  separate_trends?: boolean
+  noise_width?: number | null
+  noise_seed?: number | null
 }
 
 export interface PeriodRequest extends AnalysisRequest {
@@ -258,6 +274,15 @@ export interface WaveletResponse extends TimeSeriesAnalysisResponse {
   lag1: number
   global_ws?: number[]
   global_signif?: number[]
+}
+
+export interface EmdResponse extends TimeSeriesAnalysisResponse {
+  method: EmdMethod
+  time: RangeBound[]
+  unit: string | null
+  input: number[]
+  components: Record<string, number[]>
+  noise_width: number | null
 }
 
 export interface PeriodPeak {

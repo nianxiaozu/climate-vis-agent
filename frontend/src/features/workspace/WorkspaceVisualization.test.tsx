@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getSpatialField: vi.fn(),
   getSpatialAnalysis: vi.fn(),
   getRegionalMean: vi.fn(),
+  getEmd: vi.fn(),
   getPowerSpectrum: vi.fn(),
   getWavelet: vi.fn(),
   getPeriod: vi.fn(),
@@ -154,6 +155,7 @@ beforeEach(() => {
   mocks.getSpatialField.mockReset()
   mocks.getSpatialAnalysis.mockReset()
   mocks.getRegionalMean.mockReset()
+  mocks.getEmd.mockReset()
   mocks.getPowerSpectrum.mockReset()
   mocks.getWavelet.mockReset()
   mocks.getPeriod.mockReset()
@@ -408,6 +410,51 @@ describe('time-series analysis workspace', () => {
     time_range: [2000, 2001],
   }
   const run = () => screen.getByRole('button', { name: /^(运行|执行)分析$/ })
+
+  it('runs EMD and EEMD with method-specific controls and plots the returned components', async () => {
+    const user = userEvent.setup()
+    const time = [2000, 2001]
+    const result = { ...resultBase, time, unit: 'K', input: [8, 10] }
+    mocks.getEmd.mockResolvedValueOnce({ ...result, method: 'emd', components: { imf0: [-1, 1] }, noise_width: null })
+      .mockResolvedValueOnce({ ...result, method: 'eemd', components: { eimf0: [-1, 1], trend: [9, 9] }, noise_width: 0.125 })
+    await openAnalysis(user, 'EMD 分解')
+
+    const method = screen.getByLabelText('分解方法')
+    expect(method).toHaveValue('emd')
+    expect(screen.queryByLabelText('分解次数 trials')).not.toBeInTheDocument()
+    await user.click(run())
+    expect(await screen.findByRole('img', { name: 'IMF 1' })).toBeVisible()
+    expect(screen.getByRole('img', { name: '原序列' })).toBeVisible()
+    const input = { selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, missing: 'error' }
+    expect(mocks.getEmd).toHaveBeenNthCalledWith(1, DATASET_ID, {
+      ...input, method: 'emd', time_step: 'Y', spline_kind: 'cubic', max_imf: -1,
+    }, expect.any(AbortSignal))
+
+    await user.selectOptions(method, 'eemd')
+    expect(screen.queryByRole('img', { name: 'IMF 1' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('分解次数 trials')).toHaveValue(200)
+    const separateTrends = screen.getByLabelText('单独提取趋势 separate_trends')
+    expect(separateTrends).not.toBeChecked()
+    await user.click(separateTrends)
+    await user.selectOptions(screen.getByLabelText('时间单位 time_step'), 'M')
+    await user.selectOptions(screen.getByLabelText('样条插值 spline_kind'), 'akima')
+    const maxImf = screen.getByLabelText('最大 IMF 数 max_imf')
+    fireEvent.change(maxImf, { target: { value: '0' } })
+    expect(run()).toBeDisabled()
+    fireEvent.change(maxImf, { target: { value: '1' } })
+    await user.click(run())
+
+    expect(await screen.findByRole('img', { name: '独立趋势' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'eIMF 1' })).toBeVisible()
+    expect(screen.getByText('噪声宽度 0.125')).toBeVisible()
+    expect(mocks.getEmd).toHaveBeenNthCalledWith(2, DATASET_ID, {
+      ...input, method: 'eemd', time_step: 'M', spline_kind: 'akima', max_imf: 1,
+      trials: 200, separate_trends: true, noise_width: null, noise_seed: null,
+    }, expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ data: [[2000, 9], [2001, 9]] })],
+    }), expect.anything())
+  })
 
   it('runs descriptive statistics on the selected and reduced time series', async () => {
     const user = userEvent.setup()

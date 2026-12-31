@@ -15,7 +15,7 @@ export type FeatureAction =
   | 'file.delete'
   | 'data.list'
 
-export type TimeSeriesView = 'summary' | 'power-spectrum' | 'wavelet' | 'period'
+export type TimeSeriesView = 'summary' | 'power-spectrum' | 'wavelet' | 'period' | 'emd'
 export const SPATIAL_VIEW_TITLES = {
   eof: 'EOF 分解',
   'spatial-trend': '空间趋势与 MK 检验',
@@ -170,6 +170,14 @@ const FEATURES: FeatureDefinition[] = [
     status: 'active',
     route: '/workspace?view=period',
   },
+  {
+    id: 'timeseries.emd',
+    group: 'timeseries',
+    label: 'EMD 分解',
+    description: '经验模态分解及集合经验模态分解。',
+    status: 'active',
+    route: '/workspace?view=emd',
+  },
   ...SPATIAL_FEATURES,
   {
     id: 'advanced.abruptChange',
@@ -183,13 +191,6 @@ const FEATURES: FeatureDefinition[] = [
     group: 'advanced',
     label: '交叉谱',
     description: '相干谱、相位谱和交叉谱分析。',
-    status: 'planned',
-  },
-  {
-    id: 'advanced.eemd',
-    group: 'advanced',
-    label: 'EEMD',
-    description: '集合经验模态分解及分量结果。',
     status: 'planned',
   },
   {
@@ -247,6 +248,7 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
       'timeseries.powerSpectrum',
       'timeseries.wavelet',
       'timeseries.period',
+      'timeseries.emd',
     ],
   },
   {
@@ -260,7 +262,6 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
     featureIds: [
       'advanced.abruptChange',
       'advanced.crossSpectrum',
-      'advanced.eemd',
     ],
   },
   {
