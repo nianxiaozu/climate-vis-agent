@@ -91,6 +91,20 @@ select {
   font: inherit;
 }
 
+:where(
+  select:not([multiple]),
+  input:not([type]),
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  input[type="email"],
+  input[type="password"],
+  input[type="tel"],
+  input[type="url"]
+):not(:where(.ant-input, .ant-select-input)) {
+  height: var(--compact-control-height);
+}
+
 button {
   color: inherit;
 }

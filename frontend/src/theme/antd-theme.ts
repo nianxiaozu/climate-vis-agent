@@ -47,9 +47,11 @@ export const antdTheme: ThemeConfig = {
       dangerShadow: 'none',
     },
     Input: {
+      controlHeight: layout.compactControlHeight,
       activeShadow: 'none',
     },
     Select: {
+      controlHeight: layout.compactControlHeight,
       optionSelectedBg: colors.primaryLight,
     },
     Table: {

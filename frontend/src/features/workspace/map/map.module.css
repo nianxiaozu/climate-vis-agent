@@ -170,7 +170,6 @@
 }
 
 .appearance select, .fieldMethod select {
-  height: var(--compact-control-height);
   padding-inline: 6px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
