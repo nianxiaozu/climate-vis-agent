@@ -58,6 +58,20 @@ describe('preprocessing pipeline', () => {
     expect(params('smooth', { center: 'false' })?.center).toBe(false)
   })
 
+  it('only requests coordinate completion for a numeric axis with a positive step', () => {
+    expect(params('interp', { dim: 'y' })).toEqual({ dim: 'y', method: 'linear' })
+    const complete = draft('interp', { dim: 'y', coordinate_step: '0.5' })
+    const smooth = draft('smooth', { dim: 'y', window: '5' })
+    const plan = planPipeline([complete, smooth], source)
+    expect(plan.operations?.map(({ params }) => params)).toEqual([
+      { dim: 'y', method: 'linear', coordinate_step: 0.5 },
+      { dim: 'y', window: 5, center: true },
+    ])
+    expect(plan.output.axes.find(({ name }) => name === 'y')?.size).toBeNull()
+    expect(params('interp', { dim: 'date', coordinate_step: '0.5' })).toEqual({ dim: 'date', method: 'linear' })
+    expect(params('interp', { dim: 'y', coordinate_step: '0' })).toBeUndefined()
+  })
+
   it.each<[Operator, Record<string, string>]>([
     ['filter', { pass_type: 'band', shortPeriod: '10', longPeriod: '4' }],
     ['filter', { method: 'lanczos', window_length: '4' }],

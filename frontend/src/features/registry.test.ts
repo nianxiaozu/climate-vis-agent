@@ -47,7 +47,6 @@ describe('Feature Registry', () => {
       'data.field',
       'data.list',
       'data.preprocess',
-      'data.refresh',
       'data.series',
       'data.structure',
       'file.delete',
@@ -84,5 +83,19 @@ describe('Feature Registry', () => {
 
   it('returns features for each group in registry order', () => {
     expect(getGroupFeatures('file').map((feature) => feature.id)).toEqual(['file.upload', 'file.download', 'file.delete'])
+  })
+
+  it('uses concise toolbar labels for spatial analysis entries', () => {
+    const labels = Object.fromEntries(
+      getGroupFeatures('spatial').map(({ id, label }) => [id, label]),
+    )
+    expect(labels).toEqual({
+      'spatial.eof': 'EOF 分解',
+      'spatial.trend': '趋势检验',
+      'spatial.regression': '空间回归',
+      'spatial.correlation': '空间相关',
+      'spatial.pattern-correlation': '型态相关',
+      'spatial.moments': '偏度与峰度',
+    })
   })
 })

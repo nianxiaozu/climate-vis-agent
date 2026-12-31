@@ -816,7 +816,7 @@ describe('Application shell', () => {
     expect(router.state.location.pathname).toBe('/chat')
 
     const first = (await sidebar.findByText(METADATA.filename)).closest('details')!
-    expect(within(first).getByRole('combobox', { name: '变量选择' })).toBeDisabled()
+    expect(within(first).getByRole('combobox', { name: '变量选择' })).toBeEnabled()
     const firstTime = within(first).getByLabelText('时间范围起始')
     await waitFor(() => expect(firstTime).toBeEnabled())
     await user.type(firstTime, '1900')
@@ -901,7 +901,7 @@ describe('Application shell', () => {
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
     await screen.findByText('float32')
-    expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
+    expect(screen.getByRole('combobox', { name: '变量选择' })).toBeEnabled()
     await waitFor(() => expect(screen.getByLabelText('时间范围起始')).toBeEnabled())
     await user.type(screen.getByLabelText('时间范围起始'), '2000')
     await user.type(screen.getByLabelText('时间范围结束'), '2100')

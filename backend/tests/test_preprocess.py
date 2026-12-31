@@ -10,6 +10,7 @@ import xarray as xr
 from fastapi.testclient import TestClient
 from scipy import signal
 
+from app.processing.preprocess.time_series import InterpParams, interp
 from app.services import preprocess_service
 from config.app_config import app_config
 
@@ -38,6 +39,7 @@ def sample_netcdf(tmp_path: Path) -> Path:
             "series": (("year",), series, {"units": "K", "long_name": "Linear series"}),
             "noisy": (("year",), noisy, {"units": "K", "long_name": "Noisy series"}),
             "gappy": (("year",), gappy, {"units": "K", "long_name": "Gappy series"}),
+            "missing_rows": (("gap_year",), [1.0, 3.0, 9.0]),
             "monthly": (("time",), monthly, {"units": "K", "long_name": "Monthly series"}),
             "subdaily": (("day",), mixed),
             "temperature": (
@@ -53,6 +55,7 @@ def sample_netcdf(tmp_path: Path) -> Path:
         },
         coords={
             "year": years,
+            "gap_year": ("gap_year", [2000, 2001, 2004], {"long_name": "Model year"}),
             "time": times,
             "day": days,
             "latitude": latitude,
@@ -358,6 +361,74 @@ def test_interp_fills_missing(client, uploaded):
     )
     assert response.status_code == 200
     assert response.json()["values"] == [1.0, 3.0, 5.0, 7.0, 9.0]
+
+
+def test_interp_completes_missing_coordinates_in_preview_and_saved_dataset(client, uploaded):
+    dataset_id, _ = uploaded
+    dimensions = {"time": "gap_year"}
+    default = _preprocess(client, dataset_id, "missing_rows", dimensions, [
+        {"op": "interp", "params": {"dim": "gap_year"}},
+    ])
+    assert default.status_code == 200
+    assert default.json()["coordinates"]["gap_year"] == [2000, 2001, 2004]
+
+    operations = [{"op": "interp", "params": {"dim": "gap_year", "coordinate_step": 1}}]
+    preview = _preprocess(client, dataset_id, "missing_rows", dimensions, operations)
+    assert preview.status_code == 200
+    assert preview.json()["coordinates"]["gap_year"] == list(range(2000, 2005))
+    assert preview.json()["values"] == [1.0, 3.0, 5.0, 7.0, 9.0]
+    assert preview.json()["cache_key"] != default.json()["cache_key"]
+
+    selection = {"variable": "missing_rows", "dimensions": dimensions}
+    saved = client.post(f"/api/v1/datasets/{dataset_id}/preprocess/save", json={
+        "selection": selection, "operations": operations,
+    })
+    assert saved.status_code == 201
+    new_id = saved.json()["dataset_id"]
+    actual = client.post(f"/api/v1/datasets/{new_id}/variable-data", json=selection)
+    assert actual.status_code == 200
+    assert actual.json()["coordinates"] == preview.json()["coordinates"]
+    assert actual.json()["values"] == preview.json()["values"]
+    metadata = client.get(f"/api/v1/datasets/{new_id}").json()
+    assert metadata["coordinates"][0]["dtype"] == "int64"
+    assert metadata["coordinates"][0]["attributes"]["long_name"] == "Model year"
+    assert json.loads(metadata["attributes"]["preprocess_history"]) == [
+        {"op": "interp", "params": {"dim": "gap_year", "method": "linear", "coordinate_step": 1.0}},
+    ]
+
+
+@pytest.mark.parametrize("step", [0, 3, 1.5])
+def test_interp_rejects_invalid_or_misaligned_step(client, uploaded, step):
+    dataset_id, _ = uploaded
+    response = _preprocess(client, dataset_id, "missing_rows", {"time": "gap_year"}, [
+        {"op": "interp", "params": {"dim": "gap_year", "coordinate_step": step}},
+    ])
+    _assert_error(response, code="INVALID_PREPROCESS_PARAMS")
+
+
+def test_interp_preserves_observed_floating_coordinates():
+    coordinates = np.array([0.1, 0.2, 0.4], dtype=np.float32)
+    data = xr.DataArray([1.0, 2.0, 4.0], dims="time", coords={"time": coordinates})
+
+    result = interp(data, InterpParams(coordinate_step=0.1))
+
+    np.testing.assert_array_equal(result["time"].values[[0, 1, 3]], coordinates)
+    np.testing.assert_allclose(result["time"], [0.1, 0.2, 0.3, 0.4])
+    np.testing.assert_allclose(result, [1.0, 2.0, 3.0, 4.0])
+
+
+def test_interp_checks_expanded_shape_before_reindexing(client, uploaded, monkeypatch):
+    dataset_id, _ = uploaded
+    monkeypatch.setattr(app_config, "max_preprocess_values", 4)
+
+    def unexpected_reindex(*_args, **_kwargs):
+        pytest.fail("oversized interpolation should be rejected before reindexing")
+
+    monkeypatch.setattr(xr.DataArray, "reindex", unexpected_reindex)
+    response = _preprocess(client, dataset_id, "missing_rows", {"time": "gap_year"}, [
+        {"op": "interp", "params": {"dim": "gap_year", "coordinate_step": 1}},
+    ])
+    _assert_error(response, code="PREPROCESS_TOO_LARGE")
 
 
 @pytest.mark.parametrize(

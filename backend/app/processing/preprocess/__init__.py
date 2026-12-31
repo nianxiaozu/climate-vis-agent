@@ -35,6 +35,7 @@ from app.processing.preprocess.time_series import (
     detrend,
     filter_data,
     interp,
+    interp_size,
     smooth,
     standardize,
 )
@@ -58,7 +59,7 @@ def _operator[P: Params](
     def prepare(spec: OperationSpec) -> PreparedOperation:
         params = params_model.model_validate(spec.params)
         return PreparedOperation(
-            spec=OperationSpec(op=spec.op, params=params.model_dump(mode="json")),
+            spec=OperationSpec(op=spec.op, params=params.model_dump(mode="json", exclude_none=True)),
             compute=lambda data: compute(data, params),
             estimate=(lambda data: estimate(data, params)) if estimate is not None else None,
         )
@@ -72,7 +73,7 @@ OPERATORS = {
     "deseasonalize": _operator(DeseasonalizeParams, deseasonalize),
     "filter": _operator(FilterParams, filter_data),
     "smooth": _operator(SmoothParams, smooth),
-    "interp": _operator(InterpParams, interp),
+    "interp": _operator(InterpParams, interp, estimate=interp_size),
     "weighted_mean": _operator(SpatialParams, weighted_mean),
     "weighted_std": _operator(SpatialParams, weighted_std),
     "std_field": _operator(DimParams, std_field),

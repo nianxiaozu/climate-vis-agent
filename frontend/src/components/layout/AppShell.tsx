@@ -52,13 +52,6 @@ export function AppShell() {
           : session.isDownloading
             ? { available: false, reason: '正在下载当前文件。' }
             : { available: true },
-    'data.refresh': !hasDataset
-      ? { available: false, reason: '请先选择数据集。' }
-      : session.isDeleting
-        ? { available: false, reason: '正在删除数据集。' }
-        : session.phase !== 'idle'
-          ? { available: false, reason: '当前操作尚未完成。' }
-          : { available: true },
     'data.list': session.isDeleting
       ? { available: false, reason: '正在删除数据集。' }
       : session.phase !== 'idle'
@@ -101,9 +94,6 @@ export function AppShell() {
         if (session.dataset) {
           setDeleteTarget(session.dataset)
         }
-        break
-      case 'data.refresh':
-        void session.refreshMetadata()
         break
       case 'data.list':
         session.openDatasetPicker()

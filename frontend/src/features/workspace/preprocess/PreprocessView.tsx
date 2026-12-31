@@ -29,7 +29,7 @@ function ParameterField({ field, value, onChange, placeholder = '选择维度', 
           {Object.entries(field.options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       ) : (
-        <input type="number" min={field.min} max={field.max} step={field.integer ? 1 : 'any'}
+        <input type="number" min={field.min} max={field.max} step={field.integer ? 1 : 'any'} placeholder={field.placeholder}
           value={value} onChange={(e) => onChange(e.target.value)} />
       )}
     </label>

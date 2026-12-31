@@ -1,7 +1,9 @@
 """沿指定维度执行时间序列预处理。"""
 
+from math import prod
 from typing import Annotated, Literal
 
+import numpy as np
 import xarray as xr
 from pydantic import Field, model_validator
 
@@ -81,6 +83,7 @@ class SmoothParams(Params):
 class InterpParams(Params):
     dim: str = "time"
     method: Literal["linear", "nearest", "cubic", "quadratic"] = "linear"
+    coordinate_step: float | None = Field(default=None, gt=0)
 
 
 def detrend(data: xr.DataArray, args: DetrendParams) -> xr.DataArray:
@@ -200,10 +203,86 @@ def smooth(data: xr.DataArray, args: SmoothParams) -> xr.DataArray:
     return finish(result, data)
 
 
+def _interpolation_positions(data: xr.DataArray, dim: str, step: float) -> np.ndarray:
+    """
+    计算插值位置，确保坐标按指定步长对齐。
+
+    Args:
+        data (xr.DataArray): 输入数据。
+        dim (str): 插值维度。
+        step (float): 坐标步长。
+
+    Returns:
+        np.ndarray: 插值位置数组。
+    """
+    coord = data.coords.get(dim)
+    if coord is None or coord.dims != (dim,) or coord.dtype.kind not in "iuf":
+        raise invalid_params("补齐坐标需要一维数值坐标。", dim=dim)
+    values = coord.values
+    if not values.size or not np.isfinite(values).all() or np.any(values[1:] <= values[:-1]):
+        raise invalid_params("补齐坐标需要有限且严格递增的坐标。", dim=dim)
+
+    points = values.astype(np.float64)
+    precision = np.finfo(values.dtype if values.dtype.kind == "f" else np.float64).eps
+    with np.errstate(over="ignore", invalid="ignore"):
+        if values.dtype.kind in "iu" and not np.array_equal(points.astype(values.dtype), values):
+            raise invalid_params("坐标超出了插值可表示的精度。", dim=dim)
+        offsets = (points - points[0]) / step
+        positions = np.rint(offsets)
+        # 容许坐标的浮点舍入误差，同时保持每个样本的网格位置唯一。
+        tolerance = np.clip(2 * precision * np.maximum(np.abs(points), abs(points[0])) / step, 1e-8, 0.01)
+        aligned = np.abs(offsets - positions) <= tolerance
+    if not aligned.all() or np.any(positions[1:] <= positions[:-1]):
+        raise invalid_params("坐标无法按指定步长对齐，请检查步长与采样间隔。", dim=dim)
+    return positions
+
+
+def interp_size(data: xr.DataArray, args: InterpParams) -> tuple[int, int]:
+    require_dim(data, args.dim)
+    if args.coordinate_step is None:
+        return data.size, data.size
+    positions = _interpolation_positions(data, args.dim, args.coordinate_step)
+    count = int(positions[-1]) + 1
+    output = count * prod(size for dim, size in data.sizes.items() if dim != args.dim)
+    return output, max(count, output)
+
+
+def _complete_interpolation_axis(data: xr.DataArray, dim: str, step: float) -> xr.DataArray:
+    """
+    补齐插值轴，确保坐标按指定步长对齐。
+    
+    该函数会补齐插值轴，使得坐标按指定步长对齐，确保插值操作的准确性。
+    Args:
+        data (xr.DataArray): 输入数据。
+        dim (str): 插值维度。
+        step (float): 坐标步长。
+
+    Returns:
+        xr.DataArray: 补齐后的数据。
+    """
+    positions = _interpolation_positions(data, dim, step)
+    count = int(positions[-1]) + 1
+    if count == positions.size:
+        return data
+
+    values = data.coords[dim].values
+    grid = float(values[0]) + np.arange(count, dtype=np.float64) * step
+    if values.dtype.kind in "iu" and step.is_integer():
+        grid = grid.astype(values.dtype)
+    # reindex 通过精确的坐标标签匹配，原有坐标不能被重新计算后产生的舍入误差替换。
+    grid[positions.astype(np.intp)] = values
+    if not np.isfinite(grid).all() or np.any(grid[1:] <= grid[:-1]):
+        raise invalid_params("指定步长超出了坐标可表示的精度。", dim=dim)
+    return data.reindex({dim: grid})
+
+
 def interp(data: xr.DataArray, args: InterpParams) -> xr.DataArray:
     require_dim(data, args.dim)
+    source = data
+    if args.coordinate_step is not None:
+        source = _complete_interpolation_axis(data, args.dim, args.coordinate_step)
     try:
-        result = data.interpolate_na(dim=args.dim, method=args.method)
+        result = source.interpolate_na(dim=args.dim, method=args.method)
     except ValueError as exc:
         raise invalid_params("坐标或有效样本不足以执行指定插值。", dim=args.dim) from exc
     return finish(result, data)

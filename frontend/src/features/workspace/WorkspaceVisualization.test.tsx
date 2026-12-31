@@ -116,10 +116,6 @@ async function chooseVariable(
   name: string,
 ) {
   const select = screen.getByRole('combobox', { name: '变量选择' })
-  if (select.hasAttribute('disabled')) {
-    expect(within(select.closest('.ant-select') as HTMLElement).getByText(name)).toBeVisible()
-    return
-  }
   await user.click(select)
   const options = await screen.findAllByText(name, {
     selector: '.ant-select-item-option-content',
@@ -256,11 +252,14 @@ describe('spatial analysis workspace', () => {
     })
     renderAtWorkspace()
     await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
-    await openAnalysis(user, '空间相关与滞后相关')
+    await openAnalysis(user, '空间相关')
     await user.selectOptions(screen.getByLabelText('方法'), 'lag-correlation')
     await user.selectOptions(screen.getByLabelText('参考数据集'), predictor.dataset_id)
     await screen.findByRole('option', { name: 'index' })
-    expect(screen.getByLabelText('参考时间序列')).toHaveValue('index')
+    const series = screen.getByLabelText('参考时间序列')
+    expect(series).toHaveValue('index')
+    expect(series).toBeEnabled()
+    expect(screen.getByLabelText('参考时间 (time)').parentElement?.parentElement).toBe(series.parentElement?.parentElement)
     expect(screen.getByRole('button', { name: /运行分析/ })).toBeDisabled()
     await chooseVariable(user, 'temperature')
     await user.click(screen.getByRole('button', { name: /运行分析/ }))
@@ -274,6 +273,65 @@ describe('spatial analysis workspace', () => {
       method: 'lag-correlation', selection, lags: [-1, 0, 1], significance_level: 0.05,
       reference: { dataset_id: predictor.dataset_id, selection: { variable: 'index', dimensions: { time: 'age', lat: null, lon: null } } },
     }, expect.any(AbortSignal))
+  })
+
+  it.each([
+    { view: '空间相关', method: 'correlation', key: 'correlation', label: '相关系数' },
+    { view: '空间回归', method: 'linear-regression', key: 'slope', label: '回归斜率' },
+  ])('keeps the auto-selected reference controls together and enabled in $view', async ({ view, method, key, label }) => {
+    const user = userEvent.setup()
+    mocks.getSpatialAnalysis.mockResolvedValue({
+      ...response, method, reference_variable: 'temperature', layers: [{ ...field, key, label }],
+    })
+    renderAtWorkspace()
+    await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
+    await openAnalysis(user, view)
+
+    const dataset = screen.getByLabelText('参考数据集')
+    const series = screen.getByLabelText('参考时间序列')
+    const axis = screen.getByLabelText('参考时间 (time)')
+    const referenceControls = dataset.parentElement?.parentElement
+    expect(series.parentElement?.parentElement).toBe(referenceControls)
+    expect(axis.parentElement?.parentElement).toBe(referenceControls)
+    expect(series).toHaveValue('temperature')
+    expect(axis).toHaveValue('year')
+    expect(series).toBeEnabled()
+    expect(within(series).getByRole('option')).toHaveTextContent('temperature')
+    await user.click(series)
+    expect(series).toHaveFocus()
+    const runButton = screen.getByRole('button', { name: /运行分析/ })
+    await waitFor(() => expect(runButton).toBeEnabled())
+    await user.click(runButton)
+    await waitFor(() => expect(mocks.getSpatialAnalysis).toHaveBeenCalledWith(DATASET_ID, expect.objectContaining({
+      method,
+      reference: {
+        dataset_id: DATASET_ID,
+        selection: {
+          variable: 'temperature',
+          dimensions: { time: 'year', lat: null, lon: null },
+          reduce_dims: ['latitude', 'longitude'],
+        },
+      },
+    }), expect.any(AbortSignal)))
+  })
+
+  it('reports no usable reference series for a dataset without a time dimension', async () => {
+    const user = userEvent.setup()
+    mocks.getDatasetMetadata.mockResolvedValue({
+      ...BASE_METADATA,
+      dimensions: { region: 2, latitude: 2, longitude: 2 },
+      variables: [{
+        name: 'region', dimensions: ['region', 'latitude', 'longitude'], shape: [2, 2, 2], dtype: 'float64', attributes: {},
+      }],
+    })
+    renderAtWorkspace()
+    await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
+    await openAnalysis(user, '空间相关')
+
+    const series = screen.getByLabelText('参考时间序列')
+    expect(series).toBeDisabled()
+    expect(within(series).getByRole('option')).toHaveTextContent('无可用的参考时间序列')
+    expect(screen.getByRole('button', { name: /运行分析/ })).toBeDisabled()
   })
 
   it('shows both compared patterns with independently adjustable color scales', async () => {
@@ -632,6 +690,35 @@ describe('preprocessing workspace', () => {
     await user.click(await screen.findByRole('menuitem', { name: '预处理' }))
     expect(screen.getByRole('heading', { name: '预处理' })).toBeVisible()
   }
+
+  it('sends the optional numeric time step when saving an interpolation pipeline', async () => {
+    const user = userEvent.setup()
+    mocks.getDatasetMetadata.mockResolvedValue({
+      ...BASE_METADATA,
+      coordinates: [{ name: 'year', dimensions: ['year'], shape: [2], dtype: 'int64', attributes: {} }],
+    })
+    await openEditor(user)
+    await user.click(screen.getByRole('button', { name: '添加缺测值插值' }))
+
+    const step = screen.getByRole('spinbutton', { name: '时间步长（选填）' })
+    const save = () => screen.getByRole('button', { name: '另存为数据集' })
+    expect(step).toHaveValue(null)
+    expect(save()).toBeEnabled()
+    await user.type(step, '0')
+    expect(save()).toBeDisabled()
+    await user.clear(step)
+    await user.type(step, '1')
+
+    const saved = { dataset_id: 'interpolated', filename: 'preprocess_temperature.nc' }
+    mocks.savePreprocess.mockResolvedValue(saved)
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, saved])
+    await user.click(save())
+    expect(await screen.findByRole('button', { name: /preprocess_temperature.nc/ })).toBeVisible()
+    expect(mocks.savePreprocess).toHaveBeenCalledExactlyOnceWith(DATASET_ID, {
+      selection: { variable: 'temperature', dimensions: { time: 'year', lat: 'latitude', lon: 'longitude' } },
+      operations: [{ op: 'interp', params: { dim: 'year', method: 'linear', coordinate_step: 1 } }],
+    })
+  })
 
   it('saves a reordered pipeline directly, updates the catalog and keeps the source selected', async () => {
     const user = userEvent.setup()

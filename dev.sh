@@ -95,7 +95,8 @@ mkdir -p "$LOG_DIR"
 info "启动后端（FastAPI，端口 ${BACKEND_PORT}）…"
 (
   cd "$BACKEND_DIR"
-  exec uv run uvicorn app.main:app --host 127.0.0.1 --port "$BACKEND_PORT"
+  exec uv run uvicorn app.main:app --host 127.0.0.1 --port "$BACKEND_PORT" \
+    --reload --reload-dir app --reload-dir config
 ) >"$LOG_DIR/backend.log" 2>&1 &
 BACKEND_PID=$!
 

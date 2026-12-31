@@ -14,7 +14,6 @@ export type FeatureAction =
   | 'file.download'
   | 'file.delete'
   | 'data.list'
-  | 'data.refresh'
 
 export type TimeSeriesView = 'summary' | 'power-spectrum' | 'wavelet' | 'period'
 export const SPATIAL_VIEW_TITLES = {
@@ -55,10 +54,24 @@ export interface ToolbarGroupDefinition {
   featureIds: readonly string[]
 }
 
-const SPATIAL_FEATURES: FeatureDefinition[] = Object.entries(SPATIAL_VIEW_TITLES).map(([view, label]) => ({
-  id: `spatial.${view.replace(/^spatial-/, '')}`, group: 'spatial', label, description: label, status: 'active',
-  route: `/workspace?view=${view as SpatialAnalysisView}`,
-}))
+const SPATIAL_TOOLBAR_LABEL_OVERRIDES: Partial<Record<SpatialAnalysisView, string>> = {
+  'spatial-trend': '趋势检验',
+  'spatial-correlation': '空间相关',
+  'spatial-moments': '偏度与峰度',
+}
+
+const SPATIAL_FEATURES: FeatureDefinition[] = Object.entries(SPATIAL_VIEW_TITLES).map(([view, title]) => {
+  const spatialView = view as SpatialAnalysisView
+  const label = SPATIAL_TOOLBAR_LABEL_OVERRIDES[spatialView] ?? title
+  return {
+    id: `spatial.${spatialView.replace(/^spatial-/, '')}`,
+    group: 'spatial',
+    label,
+    description: label,
+    status: 'active',
+    route: `/workspace?view=${spatialView}`,
+  }
+})
 
 const FEATURES: FeatureDefinition[] = [
   {
@@ -92,14 +105,6 @@ const FEATURES: FeatureDefinition[] = [
     description: '查看当前数据集的维度、坐标、变量与属性。',
     status: 'active',
     route: '/workspace?view=data',
-  },
-  {
-    id: 'data.refresh',
-    group: 'data',
-    label: '刷新数据集结构',
-    description: '重新读取当前数据集的元数据并更新结构视图。',
-    status: 'active',
-    action: 'data.refresh',
   },
   {
     id: 'data.list',
@@ -228,7 +233,6 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
     label: '数据',
     featureIds: [
       'data.structure',
-      'data.refresh',
       'data.list',
       'data.field',
       'data.series',

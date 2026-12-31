@@ -25,7 +25,7 @@ from config.app_config import app_config
 
 
 # 算法、参数默认值或结果语义改变时递增，避免回读旧结果。
-PREPROCESS_VERSION = 3
+PREPROCESS_VERSION = 4
 PREPROCESS_OPERATION = "preprocess"
 
 

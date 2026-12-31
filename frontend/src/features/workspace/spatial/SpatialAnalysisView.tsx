@@ -35,6 +35,21 @@ function loadMetadata(datasetId: string, _params: object, signal: AbortSignal) {
   return getDatasetMetadata(datasetId, signal)
 }
 
+function referenceSeriesCandidate(variable: VariableMetadata): boolean {
+  if (!isNumericDtype(variable.dtype)) return false
+  const varying = varyingDimensions(variable)
+  if (varying.length === 0) return false
+  const inferredTime = inferDimensionMapping(variable.dimensions).mapping.time
+  return inferredTime ? varying.includes(inferredTime) : varying.length === 1
+}
+
+function referenceSeriesAxis(variable: VariableMetadata): string | null {
+  const varying = varyingDimensions(variable)
+  const inferredTime = inferDimensionMapping(variable.dimensions).mapping.time
+  if (inferredTime && varying.includes(inferredTime)) return inferredTime
+  return varying[0] ?? variable.dimensions[0] ?? null
+}
+
 function withReduction(selection: SelectionRequest, variable: VariableMetadata, pattern: boolean) {
   const { time, lat, lon } = selection.dimensions
   const axes = [time, lat, lon].filter(Boolean)
@@ -71,21 +86,22 @@ export function SpatialAnalysisView({ view }: { view: SpatialView }) {
   const datasetId = dataset?.dataset_id
   const pattern = method === 'pattern-correlation'
   const paired = pattern || view === 'spatial-regression' || view === 'spatial-correlation'
+  const inlineReference = view === 'spatial-regression' || view === 'spatial-correlation'
   const referenceId = referenceDataset || datasetId
   const sameDataset = referenceId === datasetId
   const metadataQuery = useAbortableQuery(referenceId, paired && !sameDataset ? METADATA_QUERY : null, loadMetadata)
   const referenceMetadata = sameDataset ? metadata : metadataQuery.data
-  const candidates = referenceMetadata?.variables.filter((variable) => isNumericDtype(variable.dtype)
-    && (pattern ? variable.dimensions.length >= 2 : varyingDimensions(variable).length <= 1 && variable.dimensions.length >= 1)) ?? []
-  const singleReference = referenceMetadata?.variables.length === 1
+  const candidates = referenceMetadata?.variables.filter((variable) => pattern
+    ? isNumericDtype(variable.dtype) && variable.dimensions.length >= 2
+    : referenceSeriesCandidate(variable)) ?? []
+  const singleReference = candidates.length === 1
   const referenceVariable = singleReference ? candidates[0] : candidates.find(({ name }) => name === referenceName)
   const referenceMapping = useMemo(() => {
     if (!referenceVariable) return null
     const dims = referenceVariable.dimensions
     const inferred = inferDimensionMapping(dims).mapping
     if (!pattern) {
-      const [axis] = varyingDimensions(referenceVariable)
-      return { time: overrides.time ?? axis ?? inferred.time ?? dims[0], lat: null, lon: null }
+      return { time: overrides.time ?? referenceSeriesAxis(referenceVariable), lat: null, lon: null }
     }
     return { ...inferred, ...overrides }
   }, [referenceVariable, pattern, overrides])
@@ -148,6 +164,67 @@ export function SpatialAnalysisView({ view }: { view: SpatialView }) {
     setReferenceEnd('')
   }
 
+  const referenceDatasetField = (
+    <label className={styles.field}>
+      参考数据集
+      <select value={referenceId} onChange={(event) => changeReference(event.target.value)}>
+        <option value={datasetId}>当前数据集（{dataset.filename}）</option>
+        {datasets.filter((item) => item.dataset_id !== datasetId).map((item) => (
+          <option key={item.dataset_id} value={item.dataset_id}>{item.filename}</option>
+        ))}
+      </select>
+    </label>
+  )
+
+  const referenceSeriesField = (
+    <label className={styles.field}>
+      {pattern ? '参考空间场' : '参考时间序列'}
+      <select
+        value={referenceVariable?.name ?? ''}
+        disabled={metadataQuery.loading || candidates.length === 0}
+        onChange={(event) => {
+          setReferenceDataset(referenceId ?? '')
+          setReferenceName(event.target.value)
+          setOverrides({})
+          setReferenceStart('')
+          setReferenceEnd('')
+        }}
+      >
+        {!singleReference && (
+          <option value="">
+            {metadataQuery.loading
+              ? '正在读取变量…'
+              : candidates.length === 0
+                ? (pattern ? '无可用的参考空间场' : '无可用的参考时间序列')
+                : '请选择变量'}
+          </option>
+        )}
+        {candidates.map(({ name }) => <option value={name} key={name}>{name}</option>)}
+      </select>
+    </label>
+  )
+
+  const referenceRoleFields = referenceVariable && referenceMapping
+    ? (pattern ? FIELD_ROLES : SERIES_ROLES).map((role: RoleKey) => (
+      <label className={styles.field} key={role}>
+        参考{ROLE_LABELS[role]}
+        <select value={referenceMapping[role] ?? ''} onChange={(event) => setOverrides({
+          ...overrides, [role]: event.target.value || null,
+        })}>
+          {pattern && <option value="">未映射</option>}
+          {referenceVariable.dimensions.map((dim) => <option value={dim} key={dim}>{dim}</option>)}
+        </select>
+      </label>
+    ))
+    : null
+
+  const referenceTimeRangeFields = pattern && referenceMapping?.time ? (
+    <>
+      <label className={styles.field}>参考时段起始<input value={referenceStart} onChange={(e) => setReferenceStart(e.target.value)} /></label>
+      <label className={styles.field}>参考时段结束<input value={referenceEnd} onChange={(e) => setReferenceEnd(e.target.value)} /></label>
+    </>
+  ) : null
+
   return (
     <div className={styles.analysis}>
       <form className={styles.form} onSubmit={(event) => {
@@ -192,52 +269,24 @@ export function SpatialAnalysisView({ view }: { view: SpatialView }) {
               </select>
             </label>
           )}
+          {inlineReference && (
+            <div className={styles.referenceControls}>
+              {referenceDatasetField}
+              {referenceSeriesField}
+              {referenceRoleFields}
+            </div>
+          )}
           <AppButton size="small" variant="primary" htmlType="submit" disabled={!draft || query.loading} loading={query.loading}>
             运行分析
           </AppButton>
         </div>
         {method === 'lag-correlation' && <p className={styles.hint}>正滞后比较当前空间场与更早的参考序列值。</p>}
-        {paired && (
+        {paired && !inlineReference && (
           <div className={styles.controls}>
-            <label className={styles.field}>
-              参考数据集
-              <select value={referenceId} onChange={(event) => changeReference(event.target.value)}>
-                <option value={datasetId}>当前数据集（{dataset.filename}）</option>
-                {datasets.filter((item) => item.dataset_id !== datasetId).map((item) => (
-                  <option key={item.dataset_id} value={item.dataset_id}>{item.filename}</option>
-                ))}
-              </select>
-            </label>
-            <label className={styles.field}>
-              {pattern ? '参考空间场' : '参考时间序列'}
-              <select value={referenceVariable?.name ?? ''} disabled={metadataQuery.loading || singleReference} onChange={(event) => {
-                setReferenceDataset(referenceId ?? '')
-                setReferenceName(event.target.value)
-                setOverrides({})
-                setReferenceStart('')
-                setReferenceEnd('')
-              }}>
-                <option value="">请选择变量</option>
-                {candidates.map(({ name }) => <option value={name} key={name}>{name}</option>)}
-              </select>
-            </label>
-            {referenceVariable && referenceMapping && (pattern ? FIELD_ROLES : SERIES_ROLES).map((role: RoleKey) => (
-              <label className={styles.field} key={role}>
-                参考{ROLE_LABELS[role]}
-                <select value={referenceMapping[role] ?? ''} onChange={(event) => setOverrides({
-                  ...overrides, [role]: event.target.value || null,
-                })}>
-                  {pattern && <option value="">未映射</option>}
-                  {referenceVariable.dimensions.map((dim) => <option value={dim} key={dim}>{dim}</option>)}
-                </select>
-              </label>
-            ))}
-            {pattern && referenceMapping?.time && (
-              <>
-                <label className={styles.field}>参考时段起始<input value={referenceStart} onChange={(e) => setReferenceStart(e.target.value)} /></label>
-                <label className={styles.field}>参考时段结束<input value={referenceEnd} onChange={(e) => setReferenceEnd(e.target.value)} /></label>
-              </>
-            )}
+            {referenceDatasetField}
+            {referenceSeriesField}
+            {referenceRoleFields}
+            {referenceTimeRangeFields}
           </div>
         )}
       </form>

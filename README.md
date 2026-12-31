@@ -269,7 +269,7 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 | `deseasonalize` | 减去季节气候态，去除季节循环 | `dim`、`cycle`（默认 month） |
 | `filter` | 滤波（巴特沃斯 / Lanczos × 低通 / 高通 / 带通） | `dim`、`method`（默认 butter）、`pass_type`（默认 low）、`period`、`sampling_frequency`、`order`、`window_length` |
 | `smooth` | 滑动平均平滑 | `dim`、`window`、`center`（默认 true） |
-| `interp` | 沿 `dim` 插值填补缺测 | `dim`、`method`（默认 linear） |
+| `interp` | 沿 `dim` 插值填补缺测 | `dim`、`method`（默认 linear）、可选 `coordinate_step` |
 
 空间算子作用于经纬度场：
 
@@ -283,6 +283,8 @@ curl -X DELETE http://127.0.0.1:8000/api/v1/datasets/delete/<dataset_id>
 | `mask` | 矩形区域掩膜，区域外置为缺测 | `lon1`、`lon2`、`lat1`、`lat2` |
 
 滤波优先使用 easyclimate 现有函数（`calc_butter_*`、`calc_lanczos_*`、`calc_spatial_smooth_*`、`interp_mesh2mesh`、`mask_custom_rectangular_box`、`timeseries_normalize_*`）。easyclimate 没有时间序列平滑/插值，这两项落到 xarray 原生接口（`rolling` / `interpolate_na`）。区域加权使用 `cos(lat)`（纬度余弦，不做球面面积积分）。
+
+「缺测值插值」对严格递增的一维数值坐标提供可选步长。原有坐标须与步长对齐。填入正数后，后端从首个坐标按该步长补齐到末个坐标，再插值。例如 `time = [0, 1, 4]` 填入步长 `1` 会补齐 `2` 和 `3`。留空时只填补已有坐标上的缺测值。
 
 ### 逐点滤波 / 去趋势 / 标准化
 

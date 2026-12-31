@@ -20,7 +20,7 @@ export interface Step {
 type Mapping = Record<RoleKey, string | null>
 interface Axis {
   name: string
-  size: number
+  size: number | null
   coordinate: 'numeric' | 'datetime' | 'index' | 'other'
 }
 export interface InputShape {
@@ -49,9 +49,9 @@ export const isSpatial = (op: Operator) => spatialOps.has(op)
 
 function eligibleAxes(op: Operator, input: InputShape) {
   return input.axes.filter(({ size, coordinate }) => {
-    if (size <= 1) return false
+    if (size !== null && size <= 1) return false
     if (op === 'deseasonalize') return coordinate === 'datetime'
-    if (op === 'filter') return size >= 3
+    if (op === 'filter') return size === null || size >= 3
     if (op === 'interp' || op === 'detrend') return coordinate !== 'other'
     return true
   })
@@ -61,8 +61,8 @@ export function isAvailable(op: Operator, input: InputShape) {
   if (!input.numeric && op !== 'mask') return false
   if (!isSpatial(op)) return eligibleAxes(op, input).length > 0
   const { lat, lon } = input.mapping
-  const y = input.axes.find((a) => a.name === lat && a.size > 1)
-  const x = input.axes.find((a) => a.name === lon && a.size > 1)
+  const y = input.axes.find((a) => a.name === lat && (a.size === null || a.size > 1))
+  const x = input.axes.find((a) => a.name === lon && (a.size === null || a.size > 1))
   if (!x || !y || x === y) return false
   if (op === 'spatial_smooth') return true
   if (op === 'weighted_mean' || op === 'weighted_std') return y.coordinate === 'numeric'
@@ -84,7 +84,7 @@ type Options = Record<string, string>
 interface FieldBase { key: string; label: string; initial: string }
 export type Field = FieldBase & (
   | { kind: 'select'; options: Options }
-  | { kind: 'number'; min?: number; max?: number; integer?: boolean }
+  | { kind: 'number'; min?: number; max?: number; integer?: boolean; optional?: boolean; placeholder?: string }
 )
 function select(key: string, label: string, initial: string, options: Options): Field {
   return { kind: 'select', key, label, initial, options }
@@ -92,15 +92,16 @@ function select(key: string, label: string, initial: string, options: Options): 
 function number(key: string, label: string, initial: number, min?: number, max?: number, integer = false): Field {
   return { kind: 'number', key, label, initial: String(initial), min, max, integer }
 }
-function parameterFields({ op, values }: Step, size: number): Field[] {
+function parameterFields({ op, values }: Step, size: number | null): Field[] {
+  const maxOrder = size === null ? undefined : size - 1
   switch (op) {
-    case 'detrend': return [number('order', '多项式阶数', 1, 0, size - 1, true)]
+    case 'detrend': return [number('order', '多项式阶数', 1, 0, maxOrder, true)]
     case 'standardize': {
       const method = values.method ?? 'zscore'
       const fields = [select('method', '标准化方法', method, {
         zscore: 'Z-score', minmax: '最小–最大', robust: '稳健标准化', mean: '均值标准化',
       })]
-      if (method === 'zscore') fields.push(number('ddof', '自由度修正', 1, 0, size - 1, true))
+      if (method === 'zscore') fields.push(number('ddof', '自由度修正', 1, 0, maxOrder, true))
       if (method === 'minmax') fields.push(number('rangeLow', '输出下限', 0), number('rangeHigh', '输出上限', 1))
       if (method === 'robust') fields.push(number('q_low', '下分位数', 0.25, 0, 1), number('q_high', '上分位数', 0.75, 0, 1))
       return fields
@@ -108,7 +109,7 @@ function parameterFields({ op, values }: Step, size: number): Field[] {
     case 'deseasonalize':
       return [select('cycle', '分组周期', 'month', { month: '月', season: '季节', dayofyear: '年内日', hour: '小时' })]
     case 'filter': {
-      const method = values.method ?? (size < 13 ? 'lanczos' : 'butter')
+      const method = values.method ?? (size !== null && size < 13 ? 'lanczos' : 'butter')
       const fields = [
         select('method', '滤波方法', method, { butter: 'Butterworth', lanczos: 'Lanczos' }),
         select('pass_type', '通带', 'low', { low: '低通', high: '高通', band: '带通' }),
@@ -116,11 +117,15 @@ function parameterFields({ op, values }: Step, size: number): Field[] {
       if (values.pass_type === 'band') fields.push(number('shortPeriod', '短截止周期', 6), number('longPeriod', '长截止周期', 12))
       else fields.push(number('period', '截止周期', 6))
       if (method === 'butter') fields.push(number('sampling_frequency', '采样频率', 1), number('order', '滤波阶数', 3, 1, undefined, true))
-      else fields.push(number('window_length', '窗口长度（奇数）', Math.min(21, size % 2 ? size : size - 1), 3, size, true))
+      else {
+        const windowLimit = Math.min(21, size ?? 21)
+        const window = windowLimit % 2 ? windowLimit : windowLimit - 1
+        fields.push(number('window_length', '窗口长度（奇数）', window, 3, size ?? undefined, true))
+      }
       return fields
     }
     case 'smooth': return [
-      number('window', '窗口长度', Math.min(3, size), 1, size, true),
+      number('window', '窗口长度', Math.min(3, size ?? 3), 1, size ?? undefined, true),
       select('center', '窗口对齐', 'true', { true: '居中', false: '右端' }),
     ]
     case 'interp': return [select('method', '插值方法', 'linear', { linear: '线性', nearest: '最近邻', cubic: '三次', quadratic: '二次' })]
@@ -146,9 +151,16 @@ function parameterFields({ op, values }: Step, size: number): Field[] {
 export function fieldsFor(step: Step, input: InputShape): Field[] {
   if (isSpatial(step.op)) return parameterFields(step, 0)
   const axes = eligibleAxes(step.op, input)
-  const size = axes.find((a) => a.name === step.values.dim)?.size ?? 0
-  const options = Object.fromEntries(axes.map(({ name, size }) => [name, `${name} (${size})`]))
-  return [select('dim', '计算维度', '', options), ...parameterFields(step, size)]
+  const axis = axes.find((a) => a.name === step.values.dim)
+  const options = Object.fromEntries(axes.map(({ name, size }) => [name, size === null ? name : `${name} (${size})`]))
+  const fields = [select('dim', '计算维度', '', options), ...parameterFields(step, axis ? axis.size : 0)]
+  if (step.op === 'interp' && axis?.coordinate === 'numeric') {
+    fields.push({
+      kind: 'number', key: 'coordinate_step', label: axis.name === input.mapping.time ? '时间步长（选填）' : '坐标步长（选填）',
+      initial: '', optional: true, placeholder: '按步长补齐缺失坐标',
+    })
+  }
+  return fields
 }
 
 function readOperation(step: Step, fields: Field[], input: InputShape, target?: RegridTarget): PreprocessOperation {
@@ -162,6 +174,7 @@ function readOperation(step: Step, fields: Field[], input: InputShape, target?: 
       params[field.key] = value
       continue
     }
+    if (field.optional && !value.trim()) continue
     const number = value.trim() ? Number(value) : NaN
     if (!Number.isFinite(number)) throw new Error(`请填写有效的${field.label}。`)
     if ((field.min !== undefined && number < field.min) || (field.max !== undefined && number > field.max)) {
@@ -169,6 +182,9 @@ function readOperation(step: Step, fields: Field[], input: InputShape, target?: 
     }
     if (field.integer && !Number.isInteger(number)) throw new Error(`${field.label}须为整数。`)
     params[field.key] = number
+  }
+  if (typeof params.coordinate_step === 'number' && params.coordinate_step <= 0) {
+    throw new Error('补齐坐标的步长须大于 0。')
   }
 
   function ascendingPair(low: string, high: string, target: string, message: string) {
@@ -192,7 +208,7 @@ function readOperation(step: Step, fields: Field[], input: InputShape, target?: 
       const poles = Number(params.order) * (params.pass_type === 'band' ? 2 : 1)
       const required = 3 * (poles + 1) + 1
       const axis = input.axes.find((a) => a.name === params.dim)!
-      if (axis.size < required) throw new Error(`该阶数的 Butterworth 滤波至少需要 ${required} 个样本。`)
+      if (axis.size !== null && axis.size < required) throw new Error(`该阶数的 Butterworth 滤波至少需要 ${required} 个样本。`)
     }
   }
   if (params.method === 'rectangular' && Number(params.n) % 2 === 0) throw new Error('矩形窗口长度须为奇数。')
@@ -229,6 +245,8 @@ function outputShape(input: InputShape, { op, params }: PreprocessOperation): In
       const target = a.name === params.lat_dim ? params.target_lat : a.name === params.lon_dim ? params.target_lon : null
       return Array.isArray(target) ? { ...a, size: target.length } : a
     })
+  } else if (op === 'interp' && params.coordinate_step !== undefined) {
+    axes = axes.map((a) => a.name === params.dim ? { ...a, size: null } : a)
   }
   return { ...input, axes }
 }
