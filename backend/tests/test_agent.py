@@ -1,6 +1,7 @@
 """在 HTTP 传输边界模拟模型，执行真实的数据工具。"""
 
 import json
+import sqlite3
 from collections import deque
 from functools import partial
 from threading import Event
@@ -583,7 +584,7 @@ def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id)
     assert history["turns"][0]["response"]["results"] == [result]
     followup = client.post(CHAT, json={**payload, "message": "有效样本有多少？"})
     assert followup.status_code == 200, followup.text
-    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
+    assert json.loads(requests[2]["messages"][-3]["content"])["historical_results"] == [model_summary]
 
 
 @pytest.mark.parametrize("options, first_component", [
@@ -640,7 +641,7 @@ def test_chat_streams_emd_decomposition_with_variance_and_preserves_history(
     assert history["turns"][0]["response"]["results"] == [result]
     followup = client.post(CHAT, json={**payload, "message": "解释上一轮的方差贡献。"})
     assert followup.status_code == 200, followup.text
-    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
+    assert json.loads(requests[2]["messages"][-3]["content"])["historical_results"] == [model_summary]
 
 
 @pytest.fixture
@@ -733,7 +734,7 @@ def test_spatial_analysis_streams_eof_and_preserves_history(agent_client, spatia
     assert client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]["response"]["results"] == [result]
     followup = client.post(CHAT, json={**payload, "message": "第一模态解释的方差是多少？"})
     assert followup.status_code == 200, followup.text
-    assert json.loads(requests[-1]["messages"][-2]["content"])["historical_results"] == [summary]
+    assert json.loads(requests[-1]["messages"][-3]["content"])["historical_results"] == [summary]
 
 
 def test_spatial_analysis_uses_cross_file_context_and_same_file_reference(agent_client, spatial_dataset, store):
@@ -934,7 +935,7 @@ def test_chat_reuses_workbench_analysis_and_preprocessing_services(agent_client,
     history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
     assert history["turns"][0]["response"] == body
     assert client.post(CHAT, json={**payload, "message": "小波图在哪里？"}).status_code == 200
-    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == summaries
+    assert json.loads(requests[2]["messages"][-3]["content"])["historical_results"] == summaries
 
 
 def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_client, store):
@@ -1050,7 +1051,7 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
     valid_times = np.isfinite(preprocessed_values).all(axis=1)
     np.testing.assert_allclose(emd["data"]["input"], preprocessed_values[valid_times].mean(axis=1))
     assert emd["data"]["time"] == np.asarray(preview["data"]["coordinates"]["year"])[valid_times].tolist()
-    assert preview["result_id"] in requests[3]["messages"][-2]["content"]
+    assert preview["result_id"] in requests[3]["messages"][-3]["content"]
 
     other = client.post(CHAT, json={**payload, "conversation_id": str(uuid4()), "create_conversation": True})
     assert other.status_code == 200, other.text
@@ -1197,7 +1198,7 @@ def test_chat_plots_selected_grid_and_restores_both_charts(agent_client, store):
     assert history["turns"][0]["response"] == body
 
     assert client.post(CHAT, json={**payload, "message": "刚才的空间场怎么计算？"}).status_code == 200
-    evidence = json.loads(requests[2]["messages"][-2]["content"])["historical_results"]
+    evidence = json.loads(requests[2]["messages"][-3]["content"])["historical_results"]
     assert [item["tool"] for item in evidence] == ["plot_time_series", "plot_spatial_field"]
     assert all("values" not in item for item in evidence)
 
@@ -1785,7 +1786,7 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
 
     首轮用满 MAX_TOOL_CALLS（多个 inspect 加一次 identify_period）并落库，
     第二轮仅调用一个工具，断言模型消息序列为 system/user/assistant/user 且
-    assistant 内容中的历史摘要含约 32 的周期与显著性结论；随后按 limit 与
+    历史用户消息中的工具摘要含约 32 的周期与显著性结论；随后按 limit 与
     before 分页读取轮次，核对旧轮次的 context、filename 与完整响应，
     以及会话列表标题取首条消息。重新打开 ConversationStore 确认两轮已持久化，
     并断言新建独立会话时消息只有 system 与 user，不混入其他会话历史。
@@ -1823,7 +1824,8 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
     assert [result["tool"] for result in second.json()["results"]] == ["inspect_dataset"]
     followup = requests[2]["messages"]
     assert [message["role"] for message in followup] == ["system", "user", "assistant", "user"]
-    evidence = json.loads(followup[2]["content"])["historical_results"][-1]
+    assert followup[2]["content"] == first.json()["answer"]
+    evidence = json.loads(followup[1]["content"])["historical_results"][-1]
     assert evidence["period"] == pytest.approx(32)
     assert evidence["significance"]["significant"] is True
 
@@ -1845,6 +1847,82 @@ def test_persisted_history_grounding_paging_and_per_turn_budget(agent_client, da
         **payload, "conversation_id": other, "create_conversation": True,
     }).status_code == 200
     assert [message["role"] for message in requests[-1]["messages"]] == ["system", "user"]
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_chat_unwraps_history_echo_before_streaming_or_saving(agent_client, tmp_path, fenced):
+    client, replies, _ = agent_client
+    answer = "这是正文。\n\n**这里是解释。**"
+    envelope = json.dumps({"answer": answer, "historical_results": [{"private_history_marker": "旧摘要"}]}, ensure_ascii=False)
+    if fenced:
+        envelope = f"```json\n{envelope}\n```"
+    replies.append(stream_reply([{"role": "assistant", "content": chunk} for chunk in (
+        envelope[:2], envelope[2:21], envelope[21:43], envelope[43:],
+    )]))
+    conversation = str(uuid4())
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "chat", "request": {
+            "message": "解释一下", "conversation_id": conversation, "create_conversation": True,
+        }})
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json() == {"type": "answer_delta", "text": answer}
+        completed = socket.receive_json()
+    assert completed["response"]["answer"] == answer
+    response = completed["response"]
+    response["answer"] = envelope
+    with sqlite3.connect(tmp_path / "history.sqlite3") as connection:
+        connection.execute(
+            "UPDATE conversation_turns SET response = ? WHERE conversation_id = ?",
+            (json.dumps(response), conversation),
+        )
+    assert client.get(f"{CONVERSATIONS}/{conversation}/turns").json()["turns"][0]["response"]["answer"] == answer
+
+
+@pytest.mark.parametrize(("units", "followup"), [
+    ("year", "把刚才的范围改成 [10, 100] 年。"),
+    (None, "功率谱范围限制在 10-100 年。"),
+])
+def test_spectrum_range_update_calls_tool_instead_of_reusing_history(agent_client, store, units, followup):
+    client, replies, requests = agent_client
+    time = np.arange(256) * 2
+    signal = 4 * np.sin(2 * np.pi * time / 8) + np.sin(2 * np.pi * time / 32)
+    attrs = {"units": units} if units else {}
+    dataset = xr.Dataset({"signal": ("year", signal)}, coords={"year": ("year", time, attrs)})
+    dataset_id = store.save_derived_dataset(dataset, "spectrum.nc").dataset_id
+    conversation = str(uuid4())
+    payload = {**chat_input(dataset_id), "message": "计算功率谱", "conversation_id": conversation}
+    replies.extend([
+        {"tool_calls": [tool_call("original", "power_spectrum", '{"period_range":[5,16],"iwin":"hanning"}')]},
+        {"content": "已计算 5–16 范围。"},
+    ])
+    original = client.post(CHAT, json={**payload, "create_conversation": True})
+    assert original.status_code == 200, original.text
+
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "chat", "request": {**payload, "message": followup}})
+        started = socket.receive_json()
+        assert started["type"] == "tool_started"
+        assert started["call"]["name"] == "power_spectrum"
+        assert started["call"]["arguments"]["period_range"] == [10, 100]
+        assert started["call"]["arguments"]["iwin"] == "hanning"
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished"
+        result = finished["result"]
+        assert result["period_range"] == [10, 100]
+        assert result["data"]["cache_key"] != original.json()["results"][0]["data"]["cache_key"]
+        assert result["data"]["time_unit"] == (units or "coordinate")
+        assert all(10 <= 1 / frequency <= 100 for frequency in result["data"]["freq"])
+        delta = socket.receive_json()
+        assert delta["type"] == "answer_delta"
+        completed = socket.receive_json()
+    answer = completed["response"]["answer"]
+    assert answer == delta["text"]
+    assert "32" in answer
+    if units is None:
+        assert "年" not in answer and "坐标单位" in answer
+    else:
+        assert "10–100年" in answer
+    assert len(requests) == 2
 
 
 def test_failed_turn_is_readable_and_unknown_conversation_does_not_call_model(agent_client):

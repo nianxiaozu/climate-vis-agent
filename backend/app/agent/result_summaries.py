@@ -137,8 +137,15 @@ def analysis_summary(
             dimensions=spectrum.dims, monte_carlo=spectrum.mctest,
         )
         if len(spectrum.dims) == 1 and isinstance(spectrum.power, list):
+            frequency_range = (
+                (1 / result.period_range[1], 1 / result.period_range[0]) if result.period_range else (0, np.inf)
+            )
             strongest = max(
-                (index for index, value in enumerate(spectrum.power) if isinstance(value, (int, float))),
+                (
+                    index for index, (frequency, value) in enumerate(zip(spectrum.freq, spectrum.power))
+                    if 0 < frequency and frequency_range[0] <= frequency <= frequency_range[1]
+                    and isinstance(value, (int, float))
+                ),
                 key=spectrum.power.__getitem__, default=None,
             )
             if strongest is not None:

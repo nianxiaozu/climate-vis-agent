@@ -1,10 +1,11 @@
 """Agent 聊天请求、工具记录与历史结果。"""
 
+import json
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from app.core.errors import ErrorDetail
 from app.schemas.analysis import EmdResponse, PeriodResponse, PowerSpectrumResponse, SummaryResponse, WaveletResponse
@@ -14,6 +15,27 @@ from app.schemas.spatial_statistics import SpatialReference, SpatialStatisticsRe
 
 
 PlotTool = Literal["plot_time_series", "plot_spatial_field"]
+
+
+def unwrap_history_answer(text: str) -> str:
+    """读取旧版历史信封里的正文，其他 Markdown 和 JSON 保持原样。"""
+    candidate = text.strip()
+    header, _, body = candidate.partition("\n")
+    if header.startswith("```") and header[3:].strip().lower() in ("", "json") and body.endswith("```"):
+        candidate = body[:-3].strip()
+    if not candidate.startswith("{"):
+        return text
+    try:
+        value = json.loads(candidate)
+    except ValueError:
+        return text
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("answer"), str)
+        and isinstance(value.get("historical_results"), list)
+    ):
+        return value["answer"]
+    return text
 
 
 class ChatReferenceDataset(BaseModel):
@@ -174,7 +196,7 @@ ToolResult = Annotated[
 
 class ChatTimelineReply(BaseModel):
     type: Literal["reply"] = "reply"
-    text: str
+    text: Annotated[str, AfterValidator(unwrap_history_answer)]
 
 
 class ChatTimelineTool(BaseModel):
@@ -187,7 +209,7 @@ ChatTimelineEntry = Annotated[ChatTimelineReply | ChatTimelineTool, Field(discri
 
 class ChatResponse(BaseModel):
     status: Literal["completed", "limit_reached", "awaiting_mapping"]
-    answer: str
+    answer: Annotated[str, AfterValidator(unwrap_history_answer)]
     reasoning_summary: str | None = None
     timeline: list[ChatTimelineEntry] = Field(default_factory=list)
     tool_calls: list[ToolCallRecord]

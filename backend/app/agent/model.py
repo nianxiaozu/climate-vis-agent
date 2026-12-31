@@ -14,6 +14,7 @@ from openai import APITimeoutError, Omit, OpenAIError
 from pydantic import SecretStr
 
 from app.core.config import BACKEND_DIR
+from app.schemas.agent import unwrap_history_answer
 from app.schemas.agent_stream import PublishProgress, TextDelta
 
 
@@ -114,7 +115,7 @@ def visible_answer(message: BaseMessage) -> str:
         str: 去除思考内容后的最终答复文本。
     """
     answer = _VisibleAnswer()
-    return answer.feed(message.text) + answer.finish()
+    return unwrap_history_answer(answer.feed(message.text) + answer.finish())
 
 
 def create_chat_model() -> ChatOpenAI | None:
@@ -224,22 +225,46 @@ def _stream_chat_model(
     merged: AIMessageChunk | None = None
     previous_part = None
     answer = _VisibleAnswer()
+    candidate: str | None = ""
+
+    def publish_answer(text: str) -> None:
+        nonlocal candidate
+        if candidate is not None:
+            candidate += text
+            prefix = candidate.lstrip().lower().replace("\r", "\n")
+            # 等到可能的 JSON 信封完整后再解析，避免分片进入聊天气泡。
+            header, newline, _ = prefix.partition("\n")
+            language = header[3:].strip()
+            json_fence = header.startswith("```") and (
+                language in ("", "json") or (not newline and "json".startswith(language))
+            )
+            if prefix.startswith("{") or "```".startswith(prefix) or json_fence:
+                return
+            text, candidate = candidate, None
+        if text:
+            publish(TextDelta(type="answer_delta", text=text))
+
     for chunk in model.stream(messages):
         for part, text in _summary_parts(chunk):
             separator = "\n\n" if previous_part is not None and previous_part != part else ""
             publish(TextDelta(type="reasoning_delta", text=separator + text))
             previous_part = part
-        if text := answer.feed(chunk.text):
-            publish(TextDelta(type="answer_delta", text=text))
+        publish_answer(answer.feed(chunk.text))
         if not isinstance(chunk, AIMessageChunk):
             # LangChain may fall back to a complete message.
-            if text := answer.finish():
-                publish(TextDelta(type="answer_delta", text=text))
-            return chunk
+            final = chunk
+            break
         merged = chunk if merged is None else merged + chunk
-    if text := answer.finish():
+    else:
+        final = message_chunk_to_message(merged) if merged is not None else None
+    publish_answer(answer.finish())
+    if (
+        candidate and final is not None
+        and final.response_metadata.get("finish_reason") not in {"length", "content_filter"}
+        and (text := unwrap_history_answer(candidate))
+    ):
         publish(TextDelta(type="answer_delta", text=text))
-    return message_chunk_to_message(merged) if merged is not None else None
+    return final
 
 
 def invoke_chat_model(
