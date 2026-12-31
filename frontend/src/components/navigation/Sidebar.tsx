@@ -2,13 +2,15 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from '@ant-design/icons'
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import styles from './navigation.module.css'
+import { useSidebarResize } from './useSidebarResize'
 
 const DEFAULT_WIDTH = 240
 const MIN_WIDTH = 200
 const MAX_WIDTH = 600
+const COLLAPSE_DISTANCE = 72
 const WIDTH_STORAGE_KEY = 'workspace-sidebar-width'
 
 interface SidebarProps {
@@ -24,7 +26,6 @@ function shouldStartCollapsed(): boolean {
     window.matchMedia('(max-width: 1120px)').matches
   )
 }
-
 function loadStoredWidth(): number {
   if (typeof window === 'undefined') return DEFAULT_WIDTH
   const raw = window.localStorage.getItem(WIDTH_STORAGE_KEY)
@@ -39,30 +40,27 @@ function clamp(value: number): number {
 export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(shouldStartCollapsed)
   const [width, setWidth] = useState(loadStoredWidth)
-  const [resizing, setResizing] = useState(false)
-  const drag = useRef<{ startX: number; startWidth: number; latest: number } | null>(null)
+  const resizeHandle = useSidebarResize((event) => {
+    if (collapsed) return undefined
+    const bounds = event.currentTarget.closest('aside')?.getBoundingClientRect()
+    const left = bounds?.left ?? 0
+    const startWidth = bounds?.width || width
+    const startX = event.clientX
+    let latestWidth: number | undefined
 
-  function onResizeStart(event: PointerEvent<HTMLDivElement>) {
-    if (collapsed) return
-    drag.current = { startX: event.clientX, startWidth: width, latest: width }
-    setResizing(true)
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  function onResizeMove(event: PointerEvent<HTMLDivElement>) {
-    if (!drag.current) return
-    // 始终以按下时的初始宽度 + 相对起点的位移计算，保证跟手；不要累加 startWidth。
-    const next = clamp(drag.current.startWidth + event.clientX - drag.current.startX)
-    drag.current.latest = next
-    setWidth(next)
-  }
-
-  function onResizeEnd() {
-    if (!drag.current) return
-    window.localStorage.setItem(WIDTH_STORAGE_KEY, String(drag.current.latest))
-    drag.current = null
-    setResizing(false)
-  }
+    return {
+      move(event) {
+        const snap = event.clientX - left <= COLLAPSE_DISTANCE
+        latestWidth = snap ? undefined : clamp(startWidth + event.clientX - startX)
+        setCollapsed(snap)
+        setWidth(latestWidth ?? width)
+      },
+      finish() {
+        if (latestWidth !== undefined) localStorage.setItem(WIDTH_STORAGE_KEY, String(latestWidth))
+      },
+    }
+  })
+  const resizing = resizeHandle['data-sidebar-resizing']
 
   return (
     <aside
@@ -89,16 +87,13 @@ export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
       ) : (
         <div className={styles.sidebarContent}>{children}</div>
       )}
-      {!collapsed && (
+      {(!collapsed || resizing) && (
         <div
           className={styles.sidebarResize}
           role="separator"
           aria-orientation="vertical"
           aria-label="拖动调整侧栏宽度"
-          onPointerDown={onResizeStart}
-          onPointerMove={onResizeMove}
-          onPointerUp={onResizeEnd}
-          onPointerCancel={onResizeEnd}
+          {...resizeHandle}
         />
       )}
     </aside>

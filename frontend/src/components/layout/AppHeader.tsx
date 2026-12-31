@@ -11,6 +11,8 @@ import styles from './layout.module.css'
 export function AppHeader({ children }: { children: ReactNode }) {
   const location = useLocation()
   const isChat = location.pathname.startsWith('/chat')
+  const workspaceSearch = typeof location.state?.workspaceSearch === 'string' ? location.state.workspaceSearch : ''
+  const agentAction = isChat ? '切换到工作区' : '切换到 Agent'
 
   return (
     <header className={styles.header}>
@@ -38,11 +40,12 @@ export function AppHeader({ children }: { children: ReactNode }) {
         </span>
         <ApiStatusBadge />
         <Link
-          to="/chat"
+          to={isChat ? { pathname: '/workspace', search: workspaceSearch } : '/chat'}
+          state={isChat ? undefined : { workspaceSearch: location.search }}
           className={`${styles.agentLink} ${isChat ? styles.agentLinkActive : ''}`}
           aria-label="Climate Agent"
-          aria-current={isChat ? 'page' : undefined}
-          title="Climate Agent"
+          aria-description={agentAction}
+          title={agentAction}
         >
           <RobotOutlined aria-hidden="true" />
           <span className={styles.agentLabel}>Climate Agent</span>

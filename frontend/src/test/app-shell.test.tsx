@@ -121,6 +121,7 @@ function renderAt(initialPath = '/workspace') {
 
 beforeEach(() => {
   sessionStorage.removeItem('agent-active-conversation')
+  localStorage.removeItem('workspace-sidebar-panel-height-ratio')
   mocks.getApiHealth.mockReset().mockResolvedValue({ status: 'ok' })
   mocks.getDatasetList.mockReset().mockResolvedValue([])
   mocks.uploadDataset.mockReset()
@@ -168,7 +169,7 @@ describe('Application shell', () => {
     }
     expect(within(toolbar).queryByRole('button', { name: '导出功能菜单' })).not.toBeInTheDocument()
 
-    for (const section of ['数据集', '变量选择', '时间范围', '空间范围']) {
+    for (const section of ['数据集目录', '当前数据集', '变量选择', '时间范围', '空间范围']) {
       expect(
         screen.getByRole('heading', { name: section, level: 2 }),
       ).toBeInTheDocument()
@@ -762,7 +763,7 @@ describe('Application shell', () => {
 
   it('navigates between workspace and chat while keeping the global shell', async () => {
     const user = userEvent.setup()
-    const { router } = renderAt('/workspace')
+    const { router } = renderAt('/workspace?view=chart')
     await screen.findByText('API 在线')
 
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
@@ -786,15 +787,13 @@ describe('Application shell', () => {
       screen.getByRole('textbox', { name: '消息输入' }),
     ).toBeEnabled()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
-    expect(screen.getByRole('link', { name: 'Climate Agent' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    )
-
-    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+    expect(screen.queryByRole('button', { name: /返回工作[台区]/ })).not.toBeInTheDocument()
+    const agent = screen.getByRole('link', { name: 'Climate Agent' })
+    expect(agent).toHaveAttribute('href', '/workspace?view=chart')
+    await user.click(agent)
 
     expect(
-      await screen.findByRole('heading', { name: '数据视图', level: 1 }),
+      await screen.findByRole('heading', { name: '图表视图', level: 1 }),
     ).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/workspace')
   })
@@ -823,6 +822,17 @@ describe('Application shell', () => {
     await user.type(firstTime, '1900')
     await user.type(within(first).getByLabelText('时间范围结束'), '2000')
 
+    const contextToggle = sidebar.getByRole('button', { name: '当前数据上下文' })
+    expect(contextToggle).toHaveAttribute('aria-expanded', 'true')
+    await user.click(contextToggle)
+    expect(contextToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(firstTime).not.toBeVisible()
+    expect(sidebar.getByRole('button', { name: '新对话' })).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(contextToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(firstTime).toBeVisible()
+    expect(firstTime).toHaveValue('1900')
+
     await user.click(first.querySelector('summary')!)
     expect(firstTime).not.toBeVisible()
     await user.click(sidebar.getByRole('button', { name: '添加数据集' }))
@@ -850,7 +860,7 @@ describe('Application shell', () => {
       },
     }), expect.any(AbortSignal), expect.any(Function))
 
-    await user.click(sidebar.getByRole('button', { name: '返回工作台' }))
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
   })
 
@@ -862,13 +872,43 @@ describe('Application shell', () => {
     })
     renderAt('/chat')
     const draft = screen.getByRole('textbox', { name: '消息输入' })
-    await user.type(draft, '**选取变量**\n\n- temperature')
-    await user.click(screen.getByRole('button', { name: '发送' }))
+    await user.type(draft, '**选取变量**')
+    await user.keyboard('{Shift>}{Enter}{Enter}{/Shift}')
+    await user.type(draft, '- temperature')
+    expect(draft).toHaveValue('**选取变量**\n\n- temperature')
+    expect(agentSocket.chat).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
     const log = within(screen.getByRole('log', { name: '聊天消息' }))
     expect(log.getByText('选取变量', { selector: 'strong' })).toBeVisible()
     expect(log.getByText('temperature', { selector: 'li' })).toBeVisible()
     expect(await log.findByRole('heading', { name: '分析结果', level: 2 })).toBeVisible()
     expect(within(log.getByRole('table')).getByText('temperature', { selector: 'code' })).toBeVisible()
+  })
+
+  it('supports modifier send shortcuts and lets Enter confirm IME composition', async () => {
+    const user = userEvent.setup()
+    agentSocket.chat.mockResolvedValue({ status: 'completed', answer: '收到。', tool_calls: [], results: [] })
+    renderAt('/chat')
+    await screen.findByRole('heading', { name: '开始对话' })
+    const draft = screen.getByRole('textbox', { name: '消息输入' })
+    await user.type(draft, '当前变量')
+
+    fireEvent.compositionStart(draft)
+    fireEvent.keyDown(draft, { key: 'Enter' })
+    fireEvent.compositionEnd(draft)
+    fireEvent.keyDown(draft, { key: 'Enter', keyCode: 229 })
+    expect(agentSocket.chat).not.toHaveBeenCalled()
+    expect(draft).toHaveValue('当前变量')
+
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    await waitFor(() => expect(agentSocket.chat).toHaveBeenCalledTimes(1))
+    expect(agentSocket.chat.mock.calls[0][0].message).toBe('当前变量')
+    await screen.findByText('收到。')
+
+    await user.type(draft, '继续分析')
+    await user.keyboard('{Meta>}{Enter}{/Meta}')
+    await waitFor(() => expect(agentSocket.chat).toHaveBeenCalledTimes(2))
+    expect(agentSocket.chat.mock.calls[1][0].message).toBe('继续分析')
   })
 
   it('sends the current workspace selection and renders the tool record and period result', async () => {
@@ -902,9 +942,28 @@ describe('Application shell', () => {
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
     await screen.findByText('float32')
-    expect(screen.getByRole('combobox', { name: '变量选择' })).toBeEnabled()
-    await waitFor(() => expect(screen.getByLabelText('时间范围起始')).toBeEnabled())
-    await user.type(screen.getByLabelText('时间范围起始'), '2000')
+    const variableSelect = screen.getByRole('combobox', { name: '变量选择' })
+    expect(variableSelect).toBeEnabled()
+    const datasetToggle = screen.getByRole('button', { name: '当前数据集' })
+    const timeStart = screen.getByLabelText('时间范围起始')
+    const latMin = screen.getByLabelText('纬度范围最小值')
+    const timeDimension = screen.getByRole('combobox', { name: 'time 角色维度' })
+    await waitFor(() => expect(timeStart).toBeEnabled())
+    await user.type(timeStart, '2000')
+    await user.click(datasetToggle)
+    expect(datasetToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(variableSelect).not.toBeVisible()
+    expect(timeStart).not.toBeVisible()
+    expect(latMin).not.toBeVisible()
+    expect(timeDimension).not.toBeVisible()
+    expect(screen.getByRole('list', { name: '已上传数据集' })).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(datasetToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(variableSelect).toBeVisible()
+    expect(timeStart).toBeVisible()
+    expect(timeStart).toHaveValue('2000')
+    expect(latMin).toBeVisible()
+    expect(timeDimension).toBeVisible()
     await user.type(screen.getByLabelText('时间范围结束'), '2100')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(screen.queryByRole('checkbox', { name: /对 lat 等权平均/ })).not.toBeInTheDocument()
@@ -929,7 +988,7 @@ describe('Application shell', () => {
     expect(within(result).getByText('0.01')).toBeVisible()
     expect(screen.queryByRole('table', { name: '自相关峰值' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(await screen.findByLabelText('时间范围起始')).toHaveValue('2000')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(await screen.findByText(response.answer)).toBeVisible()
@@ -1324,7 +1383,7 @@ describe('Application shell', () => {
     await user.click(await screen.findByText('lat', { selector: '.ant-select-item-option-content' }))
     await user.click(within(editor).getByRole('button', { name: '保存并绘图' }))
     await waitFor(() => expect(screen.getByText('完成 · 12 ms').closest('details')).not.toHaveAttribute('open'))
-    await user.click(screen.getByRole('button', { name: '返回工作台' }))
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     const updatedTime = await screen.findByRole('combobox', { name: 'time 角色维度' })
     await waitFor(() => expect(updatedTime.closest('.ant-select')).toHaveTextContent('lat'))
     expect(mocks.getDimensionMapping).toHaveBeenLastCalledWith(DATASET_ID, 'temperature', expect.any(AbortSignal))
@@ -1508,40 +1567,93 @@ describe('Application shell', () => {
     ).toBeInTheDocument()
   })
 
-  it('resizes the dataset list within its height bounds and restores the chosen height', async () => {
+  it('prevents selection during width drags and snaps to the sidebar rail near the left edge', async () => {
     const user = userEvent.setup()
-    const heightKey = 'workspace-dataset-list-height'
-    window.localStorage.removeItem(heightKey)
-    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: 'sample_climate.nc' }])
+    const widthKey = 'workspace-sidebar-width'
+    localStorage.setItem(widthKey, '300')
 
     try {
       renderAt('/workspace')
-      const list = await screen.findByRole('list', { name: '已上传数据集' })
-      const handle = () => screen.getByRole('separator', { name: '调整数据集列表高度' })
-      vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 240, 108))
-      handle().setPointerCapture = vi.fn()
-      expect(handle()).toHaveAttribute('aria-orientation', 'horizontal')
+      await screen.findByText('API 在线')
+      const sidebar = screen.getByRole('complementary')
+      vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 44, 300, 800))
+      const handle = screen.getByRole('separator', { name: '拖动调整侧栏宽度' })
 
-      fireEvent.pointerDown(handle(), { pointerId: 1, isPrimary: true, button: 0, clientY: 200 })
-      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 250 })
-      expect(list).toHaveStyle({ height: '158px' })
-      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 220 })
-      expect(list).toHaveStyle({ height: '128px' })
-      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 0 })
-      expect(list).toHaveStyle({ height: '64px' })
-      fireEvent.pointerMove(handle(), { pointerId: 1, clientY: 900 })
-      expect(list).toHaveStyle({ height: '420px' })
-      fireEvent.pointerUp(handle(), { pointerId: 1 })
+      expect(fireEvent.pointerDown(handle, { pointerId: 1, isPrimary: true, button: 0, clientX: 298 })).toBe(false)
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 120 })
+      expect(sidebar).toHaveStyle({ width: '200px' })
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX: 60 })
+      expect(screen.getByRole('button', { name: '展开侧边栏' })).toBeVisible()
+      fireEvent.pointerUp(handle, { pointerId: 1 })
+      expect(screen.queryByRole('separator', { name: '拖动调整侧栏宽度' })).not.toBeInTheDocument()
 
-      await user.click(screen.getByRole('button', { name: '折叠侧边栏' }))
       await user.click(screen.getByRole('button', { name: '展开侧边栏' }))
-      const restored = screen.getByRole('list', { name: '已上传数据集' })
-      expect(restored).toHaveStyle({ height: '420px' })
-      handle().focus()
-      await user.keyboard('{Home}{ArrowDown}')
-      expect(restored).toHaveStyle({ height: '80px' })
+      expect(sidebar).toHaveStyle({ width: '300px' })
+      expect(localStorage.getItem(widthKey)).toBe('300')
     } finally {
-      window.localStorage.removeItem(heightKey)
+      localStorage.removeItem(widthKey)
     }
+  })
+
+  it.each([
+    ['/workspace', '当前数据集', 'heading', '变量选择'],
+    ['/chat', '当前数据上下文', 'button', '添加数据集'],
+  ])('resizes and snaps the docked sidebar section on %s', async (path, title, contentRole, contentName) => {
+    const user = userEvent.setup()
+    renderAt(path)
+    await screen.findByText('API 在线')
+    const sidebar = screen.getByRole('complementary')
+    const toggle = within(sidebar).getByRole('button', { name: title })
+    const section = toggle.closest('section')!
+    const handle = within(section).getByRole('separator', { name: `调整${title}高度` })
+    vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 44, 240, 800))
+    const sectionBounds = vi.spyOn(section, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 494, 240, 350))
+
+    fireEvent.pointerDown(handle, { pointerId: 1, isPrimary: true, button: 0, clientY: 498 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 150 })
+    expect(handle).toHaveAttribute('aria-valuenow', '75')
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 598 })
+    fireEvent.pointerUp(handle, { pointerId: 1 })
+    expect(handle).toHaveAttribute('aria-valuenow', '31')
+
+    sectionBounds.mockReturnValue(new DOMRect(0, 594, 240, 250))
+    fireEvent.pointerDown(handle, { pointerId: 1, isPrimary: true, button: 0, clientY: 598 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 800 })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(within(section).queryByRole(contentRole, { name: contentName })).not.toBeInTheDocument()
+    fireEvent.pointerUp(handle, { pointerId: 1 })
+
+    await user.click(toggle)
+    expect(within(section).getByRole(contentRole, { name: contentName })).toBeVisible()
+    expect(handle).toHaveAttribute('aria-valuenow', '31')
+  })
+
+  it('uses one keyboard-accessible divider for the workspace panels and restores its size', async () => {
+    const user = userEvent.setup()
+    mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: 'sample_climate.nc' }])
+
+    renderAt('/workspace')
+    const list = await screen.findByRole('list', { name: '已上传数据集' })
+    const handle = () => screen.getByRole('separator', { name: '调整当前数据集高度' })
+    const sidebar = screen.getByRole('complementary')
+    const toggle = within(sidebar).getByRole('button', { name: '当前数据集' })
+    vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 44, 240, 800))
+    vi.spyOn(toggle.closest('section')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 244, 240, 600))
+    expect(within(sidebar).getAllByRole('separator').filter((element) =>
+      element.getAttribute('aria-orientation') === 'horizontal')).toEqual([handle()])
+
+    handle().focus()
+    await user.keyboard('{End}{ArrowDown}')
+    expect(handle()).toHaveAttribute('aria-valuenow', '73')
+    await user.keyboard('{Home}')
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(list).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(handle()).toHaveAttribute('aria-valuenow', '73')
+
+    await user.click(screen.getByRole('button', { name: '折叠侧边栏' }))
+    await user.click(screen.getByRole('button', { name: '展开侧边栏' }))
+    expect(handle()).toHaveAttribute('aria-valuenow', '73')
   })
 })

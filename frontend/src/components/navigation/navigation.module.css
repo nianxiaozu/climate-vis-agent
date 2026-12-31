@@ -118,6 +118,7 @@
 /* Sidebar */
 
 .sidebar {
+  --sidebar-top-height: 36px;
   position: relative;
   display: flex;
   flex: 0 0 var(--sidebar-width);
@@ -142,6 +143,11 @@
   transition: none;
 }
 
+:global(html):has(.sidebar [data-sidebar-resizing='true']) * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .sidebarResize {
   position: absolute;
   top: 0;
@@ -154,7 +160,7 @@
 }
 
 .sidebarResize:hover,
-.sidebarResize:active {
+.sidebarResize[data-sidebar-resizing='true'] {
   background: color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
@@ -162,8 +168,8 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  height: 36px;
-  flex: 0 0 36px;
+  height: var(--sidebar-top-height);
+  flex: 0 0 var(--sidebar-top-height);
   padding: 0 var(--space-2);
   border-bottom: 1px solid var(--color-border);
 }
@@ -196,7 +202,7 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .sidebarRailIcon {
@@ -231,8 +237,122 @@
   letter-spacing: 0.01em;
 }
 
+.sidebarSectionHeading {
+  flex: 1;
+  min-width: 0;
+}
+
+.sidebarSectionToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 26px;
+  padding: var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+
+.sidebarSectionToggle:hover {
+  color: var(--color-text-primary);
+  background: var(--color-background-hover);
+}
+
+.sidebarSectionChevron {
+  flex: none;
+  font-size: 10px;
+}
+
+.sidebarSectionToggle[aria-expanded='false'] .sidebarSectionChevron {
+  transform: rotate(-90deg);
+}
+
 .sidebarSectionBody {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.sidebarSectionBody[hidden] {
+  display: none;
+}
+
+.sidebarSectionFill,
+.sidebarSectionDocked {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.sidebarSectionFill {
+  flex: 1;
+  padding: var(--space-3) 0 0;
+}
+
+.sidebarSectionFill > .sidebarSectionHeader {
+  flex: none;
+  padding-inline: var(--space-3);
+}
+
+.sidebarSectionDocked {
+  position: relative;
+  flex: none;
+  max-height: 100%;
+  padding: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.sidebarSectionResize {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  display: grid;
+  height: 8px;
+  place-items: center;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.sidebarSectionResize::after {
+  width: 24px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-border-strong);
+  content: '';
+}
+
+.sidebarSectionResize:hover,
+.sidebarSectionResize:focus-visible,
+.sidebarSectionResize[data-sidebar-resizing='true'] {
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+
+.sidebarSectionDocked > .sidebarSectionHeader {
+  flex: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.sidebarSectionFill > .sidebarSectionBody,
+.sidebarSectionDocked > .sidebarSectionBody {
+  flex: 1;
+  min-height: 0;
+  padding-inline: var(--space-3);
+  overflow-y: auto;
+}
+
+.sidebarSectionFill > .sidebarSectionBody > *,
+.sidebarSectionDocked > .sidebarSectionBody > * {
+  flex-shrink: 0;
+}
+
+.sidebarSectionDocked > .sidebarSectionBody {
+  padding-block-end: var(--space-3);
+}
+
+.sidebarSectionDocked > .sidebarSectionBody > .sidebarSection {
+  padding-inline: 0;
 }

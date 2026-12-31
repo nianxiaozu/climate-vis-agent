@@ -8,10 +8,11 @@ import { ROLE_KEYS, ROLE_LABELS } from './dimensionMapping'
 import type { DatasetAnalysisValue } from './WorkspaceAnalysisContext'
 import styles from './workspace.module.css'
 
-export function DatasetAnalysisControls({ analysis, metadata, disabled }: {
+export function DatasetAnalysisControls({ analysis, metadata, disabled, docked = false }: {
   analysis: DatasetAnalysisValue
   metadata: DatasetMetadata | null
   disabled: boolean
+  docked?: boolean
 }) {
   const id = useId()
   const {
@@ -50,7 +51,7 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled }: {
       }))
     : []
 
-  return (
+  const controls = (
     <>
       <SidebarSection title="变量选择">
         <Select
@@ -187,4 +188,14 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled }: {
       </SidebarSection>
     </>
   )
+
+  if (docked) {
+    return (
+      <SidebarSection title="当前数据集" docked heightStorageKey="workspace-sidebar-panel-height-ratio">
+        {controls}
+      </SidebarSection>
+    )
+  }
+
+  return controls
 }

@@ -1,5 +1,4 @@
 import {
-  ArrowLeftOutlined,
   CloseOutlined,
   DownOutlined,
   DeleteOutlined,
@@ -8,7 +7,6 @@ import {
 } from '@ant-design/icons'
 import { Modal, Spin } from 'antd'
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 
 import { ApiError } from '../../api/client'
 import type { AgentConversation, DatasetItem } from '../../api/types'
@@ -67,7 +65,6 @@ function ChatDatasetSettings({ dataset }: { dataset: DatasetItem }) {
 }
 
 export function ChatSidebar() {
-  const navigate = useNavigate()
   const { openDatasetPicker, phase, isDeleting } = useDatasetSession()
   const { entries } = useChatData()
   const {
@@ -94,7 +91,7 @@ export function ChatSidebar() {
 
   return (
     <>
-      <SidebarSection title="会话">
+      <SidebarSection title="会话" fill>
         <AppButton
           block
           size="small"
@@ -131,24 +128,13 @@ export function ChatSidebar() {
         )}
       </SidebarSection>
 
-      <SidebarSection title="当前数据上下文">
+      <SidebarSection title="当前数据上下文" docked>
         <AppButton block size="small" icon={<PlusOutlined />} onClick={openDatasetPicker}
           disabled={phase !== 'idle' || isDeleting}>添加数据集</AppButton>
         {entries.map(({ dataset }) => <ChatDatasetSettings key={dataset.dataset_id} dataset={dataset} />)}
         {entries.length === 0 && <p className={styles.sidebarHint}>尚未选择数据集</p>}
       </SidebarSection>
 
-      <div className={styles.sidebarBackArea}>
-        <AppButton
-          block
-          variant="text"
-          size="small"
-          icon={<ArrowLeftOutlined />}
-          onClick={() => navigate('/workspace')}
-        >
-          返回工作台
-        </AppButton>
-      </div>
       <Modal open={deleteTarget !== null} title="删除会话" okText="确认删除" cancelText="取消"
         confirmLoading={deleting} okButtonProps={{ danger: true, disabled: deleting }}
         cancelButtonProps={{ disabled: deleting }} closable={!deleting} keyboard={!deleting}

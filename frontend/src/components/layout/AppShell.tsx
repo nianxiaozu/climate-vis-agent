@@ -79,7 +79,11 @@ export function AppShell() {
     }
 
     if (feature.route) {
-      navigate(feature.route)
+      if (feature.id === 'agent.open') {
+        if (!inChat) navigate(feature.route, { state: { workspaceSearch: location.search } })
+      } else {
+        navigate(feature.route)
+      }
       return
     }
 
