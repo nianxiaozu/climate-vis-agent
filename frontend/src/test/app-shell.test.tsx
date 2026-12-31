@@ -15,6 +15,10 @@ import type { AgentChatResponse, AgentStreamProgress, DatasetMetadata, SavedDime
 
 const mocks = vi.hoisted(() => ({
   getApiHealth: vi.fn(),
+  getLlmSettings: vi.fn(),
+  saveLlmSettings: vi.fn(),
+  testLlmConnection: vi.fn(),
+  uploadUserAvatar: vi.fn(),
   getDatasetList: vi.fn(),
   uploadDataset: vi.fn(),
   getDatasetMetadata: vi.fn(),
@@ -55,9 +59,7 @@ const GROUP_NAMES = [
   '数据',
   '时序分析',
   '空间分析',
-  '高级分析',
   '对比分析',
-  'Agent',
 ]
 
 const METADATA: DatasetMetadata = {
@@ -142,11 +144,94 @@ beforeEach(() => {
 })
 
 describe('Application shell', () => {
+  it('opens the home page at the root and links to both analysis modes', async () => {
+    const user = userEvent.setup()
+    const { router } = renderAt('/')
+
+    expect(screen.getByRole('heading', { name: /古气候数据\s*分析与可视化/, level: 1 })).toBeVisible()
+    expect(screen.queryByRole('navigation', { name: '功能工具栏' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: '数据工作台' }))
+    expect(router.state.location.pathname).toBe('/workspace')
+    expect(screen.getByRole('heading', { name: '数据视图', level: 1 })).toBeVisible()
+
+    await user.click(screen.getByRole('link', { name: 'Cliemt Vis Agent 首页' }))
+    expect(router.state.location.pathname).toBe('/')
+    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    expect(router.state.location.pathname).toBe('/chat')
+    expect(screen.getByRole('heading', { name: 'Climate Agent', level: 1 })).toBeVisible()
+  })
+
+  it('opens LLM settings from the home avatar and keeps an existing key on ordinary edits', async () => {
+    const user = userEvent.setup()
+    const config = { model_name: 'first', base_url: 'https://example.com/v1', has_api_key: true, reasoning_summary: false }
+    mocks.getLlmSettings.mockResolvedValue(config)
+    mocks.saveLlmSettings.mockResolvedValue({ ...config, model_name: 'second' })
+    renderAt('/')
+    const avatar = screen.getByRole('link', { name: '用户设置' })
+    expect(avatar.querySelector('img')).toHaveAttribute('src', '/api/v1/settings/avatar')
+    fireEvent.error(avatar.querySelector('img')!)
+    expect(avatar.querySelector('img')).toHaveAttribute('src', '/user-icon.svg')
+    await user.click(avatar)
+    const model = await screen.findByLabelText('模型名称')
+    expect(model).toHaveValue('first')
+    expect(screen.getByLabelText('API 密钥')).toHaveValue('')
+    await user.clear(model)
+    await user.type(model, 'second')
+    await user.click(screen.getByRole('button', { name: '保存配置' }))
+    expect(mocks.saveLlmSettings).toHaveBeenCalledWith({
+      model_name: 'second', base_url: config.base_url, reasoning_summary: false,
+    })
+    expect(await screen.findByText(/已保存，下一条 Agent/)).toBeVisible()
+    await user.click(screen.getByRole('link', { name: '返回主页' }))
+    expect(screen.getByRole('link', { name: '用户设置' })).toBeVisible()
+  })
+
+  it('tests unsaved fields, shows the failure reason and retains the draft on retry', async () => {
+    const user = userEvent.setup()
+    mocks.saveLlmSettings.mockReset()
+    mocks.getLlmSettings.mockResolvedValue({ model_name: 'old', base_url: 'https://example.com/v1', has_api_key: true, reasoning_summary: false })
+    mocks.testLlmConnection.mockRejectedValueOnce(new Error('上游 HTTP 401：密钥无效。')).mockResolvedValueOnce({ message: '连接成功' })
+    renderAt('/settings')
+    const model = await screen.findByLabelText('模型名称')
+    await user.clear(model)
+    await user.type(model, 'draft')
+    await user.type(screen.getByLabelText('API 密钥'), 'draft-key')
+    await user.click(screen.getByRole('switch', { name: '推理摘要' }))
+    const test = screen.getByRole('button', { name: '测试连接' })
+    await user.click(test)
+    expect(await screen.findByText(/连接测试失败.*401/)).toBeVisible()
+    expect(mocks.testLlmConnection).toHaveBeenCalledWith({
+      model_name: 'draft', base_url: 'https://example.com/v1', api_key: 'draft-key', reasoning_summary: true,
+    })
+    await user.click(test)
+    expect(await screen.findByText('连接成功')).toBeVisible()
+    expect(screen.getByLabelText('API 密钥')).toHaveValue('draft-key')
+    expect(mocks.saveLlmSettings).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the avatar after upload and retains it if a replacement fails', async () => {
+    const user = userEvent.setup()
+    mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
+    mocks.uploadUserAvatar.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('无法读取图片。'))
+    renderAt('/settings')
+    const file = new File(['image data'], 'avatar.png', { type: 'image/png' })
+    const input = screen.getByLabelText('选择头像图片')
+    await user.upload(input, file)
+    expect(mocks.uploadUserAvatar).toHaveBeenCalledWith(file)
+    expect(await screen.findByText('头像已更新。')).toBeVisible()
+    const preview = screen.getByRole('img', { name: '当前头像' })
+    const updated = preview.getAttribute('src')
+    expect(updated).toMatch(/^\/api\/v1\/settings\/avatar\?v=/)
+    await user.upload(input, file)
+    expect(await screen.findByText('无法读取图片。')).toBeVisible()
+    expect(preview).toHaveAttribute('src', updated)
+  })
+
   it('renders the toolbar, workspace sidebar and current view name', async () => {
     renderAt('/workspace')
 
     const header = within(screen.getByRole('banner'))
-    const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 工作台' })
+    const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 首页' })
     const toolbar = header.getByRole('navigation', { name: '功能工具栏' })
     const workspace = header.getByText('工作区', { exact: true })
     const apiStatus = await header.findByRole('button', { name: 'API 在线，点击重新检查' })
@@ -167,7 +252,7 @@ describe('Application shell', () => {
         within(toolbar).getByRole('button', { name: `${groupName}功能菜单` }),
       ).toBeInTheDocument()
     }
-    expect(within(toolbar).queryByRole('button', { name: '导出功能菜单' })).not.toBeInTheDocument()
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(GROUP_NAMES.length)
 
     for (const section of ['数据集目录', '当前数据集', '变量选择', '时间范围', '空间范围']) {
       expect(

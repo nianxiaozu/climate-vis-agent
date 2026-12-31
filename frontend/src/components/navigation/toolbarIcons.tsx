@@ -2,11 +2,9 @@ import type { ComponentType } from 'react'
 import {
   ApartmentOutlined,
   DatabaseOutlined,
-  ExperimentOutlined,
   FolderOutlined,
   GlobalOutlined,
   LineChartOutlined,
-  RobotOutlined,
 } from '@ant-design/icons'
 
 import type { ToolbarGroupId } from '../../features/registry'
@@ -19,7 +17,5 @@ export const TOOLBAR_GROUP_ICONS: Record<
   data: DatabaseOutlined,
   timeseries: LineChartOutlined,
   spatial: GlobalOutlined,
-  advanced: ExperimentOutlined,
   compare: ApartmentOutlined,
-  agent: RobotOutlined,
 }

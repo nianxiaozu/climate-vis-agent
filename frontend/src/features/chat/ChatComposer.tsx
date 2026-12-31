@@ -1,4 +1,4 @@
-import { SendOutlined } from '@ant-design/icons'
+import { ArrowUpOutlined } from '@ant-design/icons'
 import { Input } from 'antd'
 import { useId, useRef } from 'react'
 
@@ -25,7 +25,7 @@ export function ChatComposer({ onSend, blockedReason }: { onSend: () => void; bl
       <div className={styles.composerBox}>
         <Input.TextArea
           className={styles.composerInput}
-          autoSize={{ minRows: 2, maxRows: 6 }}
+          autoSize={{ minRows: 1, maxRows: 6 }}
           variant="borderless"
           placeholder="输入消息…"
           aria-label="消息输入"
@@ -45,25 +45,20 @@ export function ChatComposer({ onSend, blockedReason }: { onSend: () => void; bl
             if (!event.repeat) submitDraft()
           }}
         />
-        <div className={styles.composerActions}>
-          <p className={styles.composerShortcuts} id={`${id}-shortcuts`}>
-            <span><kbd>Enter</kbd> 发送</span>
-            <span><kbd>Shift</kbd> + <kbd>Enter</kbd> 换行</span>
-          </p>
-          <AppButton
-            variant="primary"
-            icon={<SendOutlined />}
-            aria-label="发送"
-            aria-keyshortcuts="Enter Control+Enter Meta+Enter"
-            title="发送（Enter / Ctrl+Enter / ⌘+Enter）"
-            htmlType="submit"
-            loading={pending}
-            disabled={disabled}
-          >
-            发送
-          </AppButton>
-        </div>
+        <AppButton
+          variant="primary"
+          shape="circle"
+          size="large"
+          icon={<ArrowUpOutlined />}
+          aria-label="发送"
+          aria-keyshortcuts="Enter Control+Enter Meta+Enter"
+          title="发送（Enter / Ctrl+Enter / ⌘+Enter）"
+          htmlType="submit"
+          loading={pending}
+          disabled={disabled}
+        />
       </div>
+      <p className={styles.composerShortcuts} id={`${id}-shortcuts`}>Enter 发送 · Shift + Enter 换行</p>
     </form>
   )
 }

@@ -22,6 +22,7 @@ export function AppShell() {
   const session = useDatasetSession()
   const chatData = useChatData()
   const inChat = location.pathname === '/chat'
+  const currentRoute = location.pathname + location.search
   const [deleteTarget, setDeleteTarget] = useState<DatasetItem | null>(null)
   const hasDataset = session.dataset !== null
   const analysisAvailability = session.isDeleting
@@ -79,11 +80,8 @@ export function AppShell() {
     }
 
     if (feature.route) {
-      if (feature.id === 'agent.open') {
-        if (!inChat) navigate(feature.route, { state: { workspaceSearch: location.search } })
-      } else {
-        navigate(feature.route)
-      }
+      const currentWorkspaceView = location.pathname + (location.search || '?view=data')
+      navigate(feature.route, { viewTransition: !inChat && feature.route !== currentWorkspaceView })
       return
     }
 
@@ -121,7 +119,7 @@ export function AppShell() {
     <div className={styles.appShell}>
       <AppHeader>
         <Toolbar
-          currentRoute={location.pathname + location.search}
+          currentRoute={currentRoute}
           availabilityByFeature={availabilityByFeature}
           onFeatureSelect={handleFeatureSelect}
         />

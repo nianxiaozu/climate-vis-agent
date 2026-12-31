@@ -5,9 +5,7 @@ export type ToolbarGroupId =
   | 'data'
   | 'timeseries'
   | 'spatial'
-  | 'advanced'
   | 'compare'
-  | 'agent'
 
 export type FeatureAction =
   | 'file.upload'
@@ -26,7 +24,7 @@ export const SPATIAL_VIEW_TITLES = {
 } as const
 export type SpatialAnalysisView = keyof typeof SPATIAL_VIEW_TITLES
 export type WorkspaceView = 'data' | 'map' | 'chart' | 'preprocess' | TimeSeriesView | SpatialAnalysisView
-export type FeatureRoute = '/chat' | `/workspace?view=${WorkspaceView}`
+export type FeatureRoute = `/workspace?view=${WorkspaceView}`
 
 export interface FeatureDefinition {
   id: string
@@ -180,20 +178,6 @@ const FEATURES: FeatureDefinition[] = [
   },
   ...SPATIAL_FEATURES,
   {
-    id: 'advanced.abruptChange',
-    group: 'advanced',
-    label: '突变检测',
-    description: 'Mann-Kendall、滑动 t、Pettitt 等方法。',
-    status: 'planned',
-  },
-  {
-    id: 'advanced.crossSpectrum',
-    group: 'advanced',
-    label: '交叉谱',
-    description: '相干谱、相位谱和交叉谱分析。',
-    status: 'planned',
-  },
-  {
     id: 'compare.multiSeries',
     group: 'compare',
     label: '多序列对比',
@@ -206,14 +190,6 @@ const FEATURES: FeatureDefinition[] = [
     label: '跨文件相关',
     description: '按时间对齐后计算相关与滞后相关。',
     status: 'planned',
-  },
-  {
-    id: 'agent.open',
-    group: 'agent',
-    label: 'Climate Agent',
-    description: '打开独立的 Climate Agent 对话页面。',
-    status: 'active',
-    route: '/chat',
   },
 ]
 
@@ -257,22 +233,9 @@ export const TOOLBAR_GROUPS: readonly ToolbarGroupDefinition[] = [
     featureIds: SPATIAL_FEATURES.map(({ id }) => id),
   },
   {
-    id: 'advanced',
-    label: '高级分析',
-    featureIds: [
-      'advanced.abruptChange',
-      'advanced.crossSpectrum',
-    ],
-  },
-  {
     id: 'compare',
     label: '对比分析',
     featureIds: ['compare.multiSeries', 'compare.crossFile'],
-  },
-  {
-    id: 'agent',
-    label: 'Agent',
-    featureIds: ['agent.open'],
   },
 ]
 

@@ -2,9 +2,7 @@
 
 import re
 from collections.abc import Iterator, Sequence
-from os import getenv
 
-from dotenv import dotenv_values
 from langchain.messages import AIMessage
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.messages import AIMessageChunk, BaseMessage, message_chunk_to_message
@@ -13,7 +11,7 @@ from langchain_openai import ChatOpenAI
 from openai import APITimeoutError, Omit, OpenAIError
 from pydantic import SecretStr
 
-from app.core.config import BACKEND_DIR
+from app.agent.settings import DEFAULT_BASE_URL, ModelSettings
 from app.schemas.agent import unwrap_history_answer
 from app.schemas.agent_stream import PublishProgress, TextDelta
 
@@ -118,27 +116,15 @@ def visible_answer(message: BaseMessage) -> str:
     return unwrap_history_answer(answer.feed(message.text) + answer.finish())
 
 
-def create_chat_model() -> ChatOpenAI | None:
-    """
-    按环境变量构建并返回配置好的 OpenAI 兼容聊天模型。
-
-    配置优先取进程环境变量，缺失时回退到后端目录下的 .env 文件；模型名或 base_url/api_key 均缺失时返回 None，
-    表示不启用模型。LLM_REASONING_SUMMARY 为 auto 时改用 Responses API 并请求推理摘要，
-    同时设置 output_version、reasoning、store=False 和 include 等配套参数；
-    没有 api_key 时通过 extra_headers 传入 Authorization: Omit() 以访问无密钥的兼容服务。
-
-    Args:
-        无。
-
-    Returns:
-        ChatOpenAI | None: 配置完成的聊天模型；缺少必要配置时返回 None。
-    """
-    local_config = dotenv_values(BACKEND_DIR.parent / ".env")
-    model_name = getenv("LLM_MODEL_NAME", local_config.get("LLM_MODEL_NAME") or "").strip()
-    base_url = getenv("LLM_BASE_URL", local_config.get("LLM_BASE_URL") or "").strip()
-    api_key = getenv("LLM_API_KEY", local_config.get("LLM_API_KEY") or "").strip()
-    summary_setting = getenv("LLM_REASONING_SUMMARY", local_config.get("LLM_REASONING_SUMMARY") or "")
-    request_summary = summary_setting.strip() == "auto"
+def create_chat_model(
+    settings: ModelSettings | None = None, *, timeout: float = 60, max_retries: int = 3,
+) -> ChatOpenAI | None:
+    """按工作台配置构建模型，独立调用时沿用环境配置。"""
+    settings = settings or ModelSettings.from_environment()
+    model_name = settings.model_name
+    base_url = settings.base_url
+    api_key = settings.api_key.get_secret_value()
+    request_summary = settings.reasoning_summary
     if not model_name or not (base_url or api_key):
         return None
 
@@ -146,7 +132,7 @@ def create_chat_model() -> ChatOpenAI | None:
     request_options = {} if api_key else {"extra_headers": {"Authorization": Omit()}}
     return ChatOpenAI(
         model=model_name,
-        base_url=base_url or "https://api.openai.com/v1",
+        base_url=base_url or DEFAULT_BASE_URL,
         api_key=SecretStr(api_key) if api_key else lambda: "",
         model_kwargs=request_options,
         use_responses_api=request_summary,
@@ -155,8 +141,8 @@ def create_chat_model() -> ChatOpenAI | None:
         store=False if request_summary else None,
         include=["reasoning.encrypted_content"] if request_summary else None,
         http_socket_options=(),
-        timeout=60,
-        max_retries=3,
+        timeout=timeout,
+        max_retries=max_retries,
     )
 
 

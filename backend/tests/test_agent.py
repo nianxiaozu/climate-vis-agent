@@ -2011,3 +2011,37 @@ def test_delete_conversation_removes_its_turns_and_rejects_deleting_a_busy_sessi
     assert len(client.get(f"{CONVERSATIONS}/{other}/turns").json()["turns"]) == 1
     reopened = ConversationStore(tmp_path / "history.sqlite3")
     assert reopened.recent_answered(target, 10) == []
+
+
+def test_settings_update_applies_to_open_socket_and_survives_restart(agent_client, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    client, replies, _ = agent_client
+    endpoint = "/api/v1/settings/llm"
+    view = client.get(endpoint).json()
+    assert view.pop("has_api_key") and "api_key" not in view
+    monkeypatch.setattr(client.app.state, "climate_agent", None)
+    with client.websocket_connect(SOCKET) as socket:
+        command = {"type": "chat", "request": {"message": "检查配置"}}
+        socket.send_json(command)
+        assert socket.receive_json()["status"] == 503
+        assert client.put(endpoint, json=view).status_code == 200
+        replies.append(stream_reply([{"role": "assistant", "content": "配置已更新"}]))
+        socket.send_json(command)
+        while (event := socket.receive_json())["type"] != "completed":
+            assert event["type"] != "error", event
+        assert event["response"]["answer"] == "配置已更新"
+
+    changed = {**view, "base_url": "http://localhost:8080/v1", "model_name": "local"}
+    assert client.put(endpoint, json=changed).status_code == 422
+    assert client.get(endpoint).json()["model_name"] == view["model_name"]
+    response = client.put(endpoint, json={**changed, "api_key": ""})
+    assert response.json() == {**changed, "has_api_key": False}
+    with TestClient(client.app) as restarted:
+        assert restarted.get(endpoint).json() == response.json()
+
+
+def test_settings_validation_never_echoes_api_key(client):
+    response = client.put("/api/v1/settings/llm", json={"api_key": "private-test-value"})
+    assert response.status_code == 422
+    assert "private-test-value" not in response.text

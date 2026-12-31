@@ -436,3 +436,12 @@ export interface AgentConversationHistory {
   }[]
   next_before: number | null
 }
+
+export interface LlmSettings {
+  model_name: string
+  base_url: string
+  reasoning_summary: boolean
+  has_api_key: boolean
+}
+
+export type LlmSettingsUpdate = Omit<LlmSettings, 'has_api_key'> & { api_key?: string }

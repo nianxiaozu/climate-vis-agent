@@ -82,7 +82,7 @@ async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
 
 
 async def validation_error_handler(
-    _request: Request,
+    request: Request,
     exc: RequestValidationError,
 ) -> JSONResponse:
     """
@@ -93,17 +93,21 @@ async def validation_error_handler(
     最终以 422 状态码返回统一的 ErrorResponse 结构。
 
     Args:
-        _request (Request): 触发校验异常的请求，此处未使用。
+        request (Request): 触发校验异常的请求，此处未使用。
         exc (RequestValidationError): FastAPI 抛出的请求参数校验异常。
 
     Returns:
         JSONResponse: 状态码 422、含 VALIDATION_ERROR 详情的响应。
     """
+    errors = exc.errors()
+    if request.url.path in {"/api/v1/settings/llm", "/api/v1/settings/llm/test"}:
+        # 缺少字段时，Pydantic 的 input 可能包含整个带密钥的请求体。
+        errors = [{k: issue[k] for k in ("loc", "type", "msg")} for issue in errors]
     response = ErrorResponse(
         error=ErrorDetail(
             code="VALIDATION_ERROR",
             message="请求参数校验失败。",
-            details={"errors": jsonable_encoder(exc.errors())},
+            details={"errors": jsonable_encoder(errors)},
         )
     )
     return JSONResponse(

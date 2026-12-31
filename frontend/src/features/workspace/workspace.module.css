@@ -11,6 +11,10 @@
   background: var(--color-background);
 }
 
+.main[data-workspace-transition] {
+  view-transition-name: workspace-content;
+}
+
 .page {
   min-width: 0;
   padding: var(--space-4) var(--space-5) var(--space-5);

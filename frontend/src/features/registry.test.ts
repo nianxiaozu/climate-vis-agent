@@ -14,9 +14,7 @@ describe('Feature Registry', () => {
       '数据',
       '时序分析',
       '空间分析',
-      '高级分析',
       '对比分析',
-      'Agent',
     ])
     expect(TOOLBAR_GROUPS.every((group) => group.featureIds.length > 0)).toBe(
       true,
@@ -43,7 +41,6 @@ describe('Feature Registry', () => {
       .map((feature) => feature.id)
       .sort()
     expect(activeIds).toEqual([
-      'agent.open',
       'data.field',
       'data.list',
       'data.preprocess',

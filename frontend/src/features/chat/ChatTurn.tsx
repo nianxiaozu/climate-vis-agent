@@ -4,6 +4,7 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
 import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResult, ChatTimelineEntry } from '../../api/types'
+import { UserAvatar } from '../../components/common/UserAvatar'
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
 import { SpatialAnalysisResult } from '../workspace/spatial/SpatialAnalysisResult'
@@ -217,7 +218,7 @@ export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTur
   return (
     <li className={styles.turn}>
       <div className={`${styles.messageRow} ${styles.userMessage}`}>
-        <img className={styles.avatar} src={`${import.meta.env.BASE_URL}user-icon.svg`} alt="" />
+        <UserAvatar className={styles.avatar} />
         <div className={styles.messageContent}>
           <div className={styles.messageMeta}>
             <strong>你</strong>

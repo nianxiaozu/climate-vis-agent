@@ -8,12 +8,15 @@ from fastapi.exceptions import RequestValidationError
 
 from app.agent.model import create_chat_model
 from app.agent.runner import ClimateAgent
+from app.agent.settings import ModelSettings
 from app.api.agent import router as agent_router
 from app.api.analysis import analysis_error_handler
 from app.api.analysis import router as analysis_router
+from app.api.avatar import router as avatar_router
 from app.api.datasets import STORAGE_ERRORS, storage_error_handler
 from app.api.datasets import router as datasets_router
 from app.api.health import router as health_router
+from app.api.settings import router as settings_router
 from app.core.config import DATA_DIR
 from app.core.errors import (
     ApiError,
@@ -44,7 +47,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None, None]:
     Returns:
         AsyncGenerator[None, None]: 供 asynccontextmanager 使用的异步生成器，仅在 yield 处交出控制权，无产出值。
     """
-    model = create_chat_model()
+    application.state.settings_path = CHAT_DB_PATH.with_name("llm-settings.json")
+    application.state.model_settings = ModelSettings.load(application.state.settings_path)
+    model = create_chat_model(application.state.model_settings)
     application.state.climate_agent = ClimateAgent(model) if model else None
     application.state.conversation_store = ConversationStore(CHAT_DB_PATH)
     application.state.conversation_store.initialize()
@@ -68,6 +73,8 @@ app.add_exception_handler(RequestValidationError, validation_error_handler)
 for error_type in STORAGE_ERRORS:
     app.add_exception_handler(error_type, storage_error_handler)
 app.include_router(health_router)
+app.include_router(settings_router)
+app.include_router(avatar_router)
 app.include_router(datasets_router)
 app.include_router(analysis_router)
 app.include_router(agent_router)

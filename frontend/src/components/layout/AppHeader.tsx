@@ -17,9 +17,10 @@ export function AppHeader({ children }: { children: ReactNode }) {
   return (
     <header className={styles.header}>
       <Link
-        to="/workspace"
+        to="/"
+        viewTransition
         className={styles.brand}
-        aria-label="Cliemt Vis Agent 工作台"
+        aria-label="Cliemt Vis Agent 首页"
       >
         <img
           src="/favicon.svg"
@@ -42,6 +43,7 @@ export function AppHeader({ children }: { children: ReactNode }) {
         <Link
           to={isChat ? { pathname: '/workspace', search: workspaceSearch } : '/chat'}
           state={isChat ? undefined : { workspaceSearch: location.search }}
+          viewTransition
           className={`${styles.agentLink} ${isChat ? styles.agentLinkActive : ''}`}
           aria-label="Climate Agent"
           aria-description={agentAction}

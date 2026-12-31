@@ -10,6 +10,8 @@ import type {
   EmdResponse,
   HealthResponse,
   JsonValue,
+  LlmSettings,
+  LlmSettingsUpdate,
   PeriodRequest,
   PeriodResponse,
   PowerSpectrumRequest,
@@ -369,4 +371,31 @@ export function getAgentConversationHistory(
 ): Promise<AgentConversationHistory> {
   const path = `/agent/conversations/${encodeURIComponent(id)}/turns`
   return requestJson<AgentConversationHistory>(before === undefined ? path : `${path}?before=${before}`, { signal })
+}
+
+export function getLlmSettings(signal?: AbortSignal): Promise<LlmSettings> {
+  return requestJson('/settings/llm', { signal, cache: 'no-store' })
+}
+
+export function saveLlmSettings(body: LlmSettingsUpdate): Promise<LlmSettings> {
+  return requestJson('/settings/llm', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export function testLlmConnection(body: LlmSettingsUpdate): Promise<{ message: string }> {
+  return requestJson('/settings/llm/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export const userAvatarUrl = `${API_BASE}/settings/avatar`
+
+export async function uploadUserAvatar(file: File): Promise<void> {
+  const response = await fetchOrNetworkError(userAvatarUrl, { method: 'PUT', body: file })
+  if (!response.ok) throw await readApiError(response)
 }

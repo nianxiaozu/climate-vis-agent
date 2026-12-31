@@ -542,7 +542,7 @@ def _same_origin(websocket: WebSocket) -> bool:
 
 
 @router.websocket("/ws")
-async def agent_websocket(websocket: WebSocket, store: Store, conversations: Conversations, agent: Agent) -> None:
+async def agent_websocket(websocket: WebSocket, store: Store, conversations: Conversations) -> None:
     """
     处理 Agent WebSocket 连接并逐条执行命令。
 
@@ -554,7 +554,6 @@ async def agent_websocket(websocket: WebSocket, store: Store, conversations: Con
         websocket (WebSocket): 当前 WebSocket 连接。
         store (Store): 注入的数据集存储依赖。
         conversations (Conversations): 注入的会话存储依赖。
-        agent (Agent): 注入的 Agent 依赖，未配置模型时为 None。
 
     Returns:
         None: 无返回值。
@@ -575,6 +574,7 @@ async def agent_websocket(websocket: WebSocket, store: Store, conversations: Con
                     code="VALIDATION_ERROR", message="请求参数校验失败。",
                 )).model_dump_json())
                 continue
+            agent = get_climate_agent(websocket)
             if not await _stream_command(websocket, command, store, conversations, agent):
                 return
     except (WebSocketDisconnect, OSError):

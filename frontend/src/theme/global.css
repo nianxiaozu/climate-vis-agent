@@ -39,7 +39,7 @@
   --radius-md: 6px;
   --radius-lg: 8px;
 
-  --toolbar-height: 44px;
+  --toolbar-height: 48px;
   --sidebar-width: 240px;
   --sidebar-collapsed-width: 48px;
   --control-height: 32px;
@@ -136,6 +136,26 @@ kbd {
 :focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
+}
+
+:root:has([data-workspace-transition]) {
+  view-transition-name: none;
+  --app-header-view-transition: none;
+}
+
+::view-transition-group(root),
+::view-transition-group(app-header),
+::view-transition-group(workspace-content) {
+  animation-duration: 240ms;
+  animation-timing-function: ease-in-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none;
+  }
 }
 
 .sr-only {

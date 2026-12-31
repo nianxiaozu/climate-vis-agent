@@ -1,4 +1,4 @@
-import { Navigate, createBrowserRouter } from 'react-router-dom'
+import { Navigate, Outlet, createBrowserRouter, type RouteObject } from 'react-router-dom'
 
 import { AppShell } from './components/layout/AppShell'
 import { ChatDataProvider } from './features/chat/ChatDataContext'
@@ -8,39 +8,44 @@ import { DatasetSessionProvider } from './features/workspace/DatasetSessionConte
 import { WorkspaceAnalysisProvider } from './features/workspace/WorkspaceAnalysisContext'
 import { WorkspaceLayout } from './features/workspace/WorkspaceLayout'
 import { ChatPage } from './pages/ChatPage'
+import { HomePage } from './pages/HomePage'
+import { SettingsPage } from './pages/SettingsPage'
 import { WorkspacePage } from './pages/WorkspacePage'
 
-export const appRoutes = [
+export const appRoutes: RouteObject[] = [
   {
     element: (
       <DatasetSessionProvider>
         <WorkspaceAnalysisProvider>
           <ChatSessionProvider>
             <ChatDataProvider>
-              <AppShell />
+              <Outlet />
             </ChatDataProvider>
           </ChatSessionProvider>
         </WorkspaceAnalysisProvider>
       </DatasetSessionProvider>
     ),
     children: [
+      { index: true, element: <HomePage /> },
+      { path: 'settings', element: <SettingsPage /> },
       {
-        element: <WorkspaceLayout />,
-        children: [{ path: 'workspace', element: <WorkspacePage /> }],
-      },
-      {
-        element: <ChatLayout />,
-        children: [{ path: 'chat', element: <ChatPage /> }],
+        element: <AppShell />,
+        children: [
+          {
+            element: <WorkspaceLayout />,
+            children: [{ path: 'workspace', element: <WorkspacePage /> }],
+          },
+          {
+            element: <ChatLayout />,
+            children: [{ path: 'chat', element: <ChatPage /> }],
+          },
+        ],
       },
     ],
   },
   {
-    path: '/',
-    element: <Navigate to="/workspace" replace />,
-  },
-  {
     path: '*',
-    element: <Navigate to="/workspace" replace />,
+    element: <Navigate to="/" replace />,
   },
 ]
 
