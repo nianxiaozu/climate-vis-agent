@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 
 import type { SpatialAnalysisLayer, SpatialAnalysisResponse } from '../../../api/types'
+import { DataExportButton } from '../../../components/charts/ChartExport'
 import type { ChartData } from '../../../components/charts/chartData'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
@@ -37,6 +38,25 @@ function layerExport(result: SpatialAnalysisResponse, layer: SpatialAnalysisLaye
   }
   if (layer.significant) fields.push({ name: 'significant', values: layer.significant })
   return { ...data, fields }
+}
+
+function eofExport(result: SpatialAnalysisResponse): ChartData {
+  return {
+    filename: `${result.variable}-EOF-分解`,
+    axes: [
+      { name: 'mode', values: result.layers.map(({ key }) => Number(key.slice('eof-'.length))) },
+      { name: 'lat', values: result.lat, units: 'degrees_north' },
+      { name: 'lon', values: result.lon, units: 'degrees_east' },
+      { name: 'time', values: result.time, units: typeof result.time[0] === 'number' ? result.time_unit : null },
+    ],
+    fields: [
+      { name: 'EOF', values: result.layers.map(({ values }) => values), axes: [0, 1, 2], units: result.layers[0].units },
+      { name: 'PC', values: result.layers.map(({ coefficients }) => coefficients ?? []), axes: [0, 3], units: result.coefficient_units },
+      { name: 'explained_variance', values: result.layers.map(({ explained_variance }) => explained_variance), axes: [0] },
+      { name: 'explained_variance_ratio', values: result.layers.map(({ explained_variance_ratio }) => explained_variance_ratio), axes: [0], units: '1' },
+    ],
+    attributes: { source_variable: result.variable, method: result.method },
+  }
 }
 
 function SignificanceToggle({ level, checked, onChange }: {
@@ -194,6 +214,9 @@ export function SpatialAnalysisResult({ result }: { result: SpatialAnalysisRespo
         result.variable, result.reference_variable && `参考 ${result.reference_variable}`,
         result.time.length > 0 && `${result.time.length} 个时间步`,
       ].filter(Boolean).join(' · ')} />
+      {result.method === 'eof' && result.layers.length > 0 && (
+        <DataExportButton label="EOF 分解结果" data={eofExport(result)} />
+      )}
       {isPattern ? <PatternComparison result={result} />
         : galleryLabel ? <SpatialLayerGallery result={result} label={galleryLabel} />
           : <SpatialLayerView result={result} />}

@@ -40,6 +40,38 @@ export function buildHistogramOption({ edges, counts }: SummaryResponse['histogr
   }
 }
 
+export function buildVarianceContributionOption(
+  components: { label: string; normalizedRatio: number | null }[],
+): EChartsOption {
+  const axisLabel = { color: chartTokens.label, fontSize: 11, hideOverlap: true }
+  const percentage = (value: unknown) => typeof value === 'number' ? `${formatNumberValue(value, 2)}%` : '—'
+  return {
+    animation: false,
+    grid: { left: 16, right: 20, top: 42, bottom: 20, containLabel: true },
+    xAxis: {
+      type: 'category', data: components.map(({ label }) => label), axisLabel,
+      axisLine: { lineStyle: { color: chartTokens.axis } },
+      axisTick: { alignWithLabel: true },
+    },
+    yAxis: {
+      type: 'value', min: 0, name: '归一化方差占比（%）',
+      nameTextStyle: { align: 'left', color: chartTokens.label },
+      axisLabel, splitLine: { lineStyle: { color: chartTokens.grid } },
+    },
+    tooltip: {
+      trigger: 'axis', renderMode: 'richText', confine: true,
+      axisPointer: { type: 'shadow' }, valueFormatter: percentage,
+    },
+    series: [{
+      type: 'bar', name: '归一化方差占比', barMaxWidth: 72,
+      data: components.map(({ normalizedRatio }) => normalizedRatio === null ? null : normalizedRatio * 100),
+      itemStyle: { color: colors.primary },
+      label: { show: true, position: 'top', color: chartTokens.label, formatter: ({ value }) => percentage(value) },
+      labelLayout: { hideOverlap: true },
+    }],
+  }
+}
+
 function thresholdLine(xValues: number[], threshold: (number | null)[], name: string, color: string): LineSeriesOption {
   return {
     type: 'line', name,

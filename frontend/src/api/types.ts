@@ -276,12 +276,18 @@ export interface WaveletResponse extends TimeSeriesAnalysisResponse {
   global_signif?: number[]
 }
 
+export interface EmdVarianceContribution {
+  original_ratio: number | null
+  normalized_ratio: number | null
+}
+
 export interface EmdResponse extends TimeSeriesAnalysisResponse {
   method: EmdMethod
   time: RangeBound[]
   unit: string | null
   input: number[]
   components: Record<string, number[]>
+  variance_contributions: Record<string, EmdVarianceContribution>
   noise_width: number | null
 }
 

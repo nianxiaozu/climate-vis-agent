@@ -66,6 +66,39 @@ def _default_noise_width(values: np.ndarray) -> float:
     return width
 
 
+def _variance_ratio(numerator: float, denominator: float) -> float | None:
+    if denominator == 0:
+        return None
+    ratio = numerator / denominator
+    return ratio if np.isfinite(ratio) else None
+
+
+def _variance_contributions(
+    result: xr.Dataset, components: list[str],
+) -> dict[str, dict[str, float | None]]:
+    """计算已选分量的方差占比，归一化分母包含完整分解中的每个分量。"""
+    amplitudes = [float(np.abs(data.values).max()) for data in result.data_vars.values()]
+    if not np.isfinite(amplitudes).all():
+        raise SeriesError("INVALID_ANALYSIS_RESULT", "EMD 分解产生了非有限数值。")
+
+    # 使用同一二进制指数缩放所有序列，避免平方时溢出，且不改变方差之比。
+    exponent = int(np.frexp(max(amplitudes))[1])
+    variances = {}
+    for name, data in result.data_vars.items():
+        scaled = np.ldexp(data.values, -exponent)
+        variances[name] = float(np.var(scaled - scaled[0]))
+
+    original_variance = variances.pop("input")
+    total_variance = sum(variances.values())
+    return {
+        name: {
+            "original_ratio": _variance_ratio(variances[name], original_variance),
+            "normalized_ratio": _variance_ratio(variances[name], total_variance),
+        }
+        for name in components
+    }
+
+
 def decompose(series: Series, request: EmdRequest) -> xr.Dataset:
     """
     按 EMD 或 EEMD 分解一维序列，并返回原序列与按顺序列出的各分量。
@@ -75,15 +108,15 @@ def decompose(series: Series, request: EmdRequest) -> xr.Dataset:
     filter_emd 或 filter_eemd；全零序列且要求分离趋势时直接构造零趋势结果以绕开 PyEMD
     限制，底层 ValueError、FloatingPointError 与 IndexError 统一转为 EMD_CALCULATION_FAILED。
     之后收集除 input 外的分量，EEMD 分离趋势时把末个分量重命名为 trend，按 max_imf
-    截取 IMF 且始终保留趋势；最后恢复原始时间坐标与属性、校验结果有限性，并把分量顺序
-    和噪声宽度记录在 attrs 中供服务层组装响应。
+    截取 IMF 且始终保留趋势。按完整分解计算方差占比后恢复原始时间坐标，记录分量顺序、
+    方差占比和噪声宽度供服务层组装响应。
 
     Args:
         series (Series): 已准备好的一维序列，提供数值、原始时间坐标与 offsets。
         request (EmdRequest): 分解方法、时间步长、样条类型、IMF 数量、试验次数、趋势与噪声参数。
 
     Returns:
-        xr.Dataset: 含 input 与各分量的数据集，时间坐标恢复为原坐标，attrs 含 component_order 与 noise_width。
+        xr.Dataset: 含 input、保留的分量及其方差占比的数据集。
     """
     from easyclimate.filter import filter_eemd, filter_emd
 
@@ -133,10 +166,13 @@ def decompose(series: Series, request: EmdRequest) -> xr.Dataset:
         result = result.rename({trend: "trend"})
         components.append("trend")
 
+    contributions = _variance_contributions(result, components)
     result = result[["input", *components]].assign_coords(
         time=("time", series.time.values, series.time.attrs),
     )
-    if not all(np.isfinite(result[name].values).all() for name in result.data_vars):
-        raise SeriesError("INVALID_ANALYSIS_RESULT", "EMD 分解产生了非有限数值。")
-    result.attrs.update(component_order=components, noise_width=noise_width)
+    result.attrs.update(
+        component_order=components,
+        variance_contributions=contributions,
+        noise_width=noise_width,
+    )
     return result

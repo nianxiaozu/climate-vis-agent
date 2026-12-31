@@ -50,6 +50,7 @@ interface DatasetSessionValue {
   openFilePicker: () => void
   uploadFile: (file: File) => Promise<void>
   savePreprocessedDataset: (datasetId: string, body: PreprocessRequest) => Promise<DatasetItem>
+  saveExportedDataset: (file: File) => Promise<DatasetItem>
   selectDataset: (item: DatasetItem) => Promise<void>
   refreshMetadata: () => Promise<void>
   downloadDataset: () => Promise<void>
@@ -138,11 +139,18 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     fileInputRef.current?.click()
   }
 
-  async function savePreprocessedDataset(datasetId: string, body: PreprocessRequest) {
-    const item = await savePreprocess(datasetId, body)
+  function registerDataset(item: DatasetItem) {
     setDatasets((items) => [item, ...items.filter(({ dataset_id }) => dataset_id !== item.dataset_id)])
     void fetchDatasetList()
     return item
+  }
+
+  async function savePreprocessedDataset(datasetId: string, body: PreprocessRequest) {
+    return registerDataset(await savePreprocess(datasetId, body))
+  }
+
+  async function saveExportedDataset(file: File) {
+    return registerDataset(await uploadDataset(file))
   }
 
   function openDatasetPicker(): void {
@@ -280,6 +288,7 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     openFilePicker,
     uploadFile,
     savePreprocessedDataset,
+    saveExportedDataset,
     selectDataset,
     refreshMetadata,
     downloadDataset,
@@ -311,4 +320,8 @@ export function useDatasetSession(): DatasetSessionValue {
     )
   }
   return value
+}
+
+export function useWorkspaceDatasetExport() {
+  return useContext(DatasetSessionContext)?.saveExportedDataset
 }

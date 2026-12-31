@@ -163,12 +163,20 @@ class WaveletResponse(AnalysisResponse):
     global_signif: list[float]
 
 
+class EmdVarianceContribution(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    original_ratio: float | None = Field(description="分量方差除以原始序列方差")
+    normalized_ratio: float | None = Field(description="分量方差除以全部分量与趋势的方差和")
+
+
 class EmdResponse(AnalysisResponse):
     method: EmdMethod
     time: list[RangeBound]
     unit: str | None
     input: list[float]
     components: dict[str, list[float]]
+    variance_contributions: dict[str, EmdVarianceContribution]
     noise_width: float | None
 
 

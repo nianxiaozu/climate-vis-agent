@@ -1,5 +1,5 @@
 type Value = string | number | boolean | null
-type Values = readonly Value[] | readonly (readonly Value[])[]
+type Values = readonly (Value | Values)[]
 
 export interface ChartData {
   filename?: string
@@ -13,9 +13,33 @@ export interface ChartData {
   attributes?: Record<string, string | number>
 }
 
+function isValues(value: Value | Values | undefined): value is Values {
+  return Array.isArray(value)
+}
+
 function valueAt(values: Values, indices: readonly number[]): Value {
-  const first = values[indices[0]]
-  return (Array.isArray(first) ? first[indices[1]] : first) ?? null
+  let value: Value | Values | undefined = values
+  for (const index of indices) {
+    if (!isValues(value)) break
+    value = value[index]
+  }
+  return isValues(value) ? null : value ?? null
+}
+
+function hasText(values: Values): boolean {
+  return values.some((value) => isValues(value) ? hasText(value) : typeof value === 'string')
+}
+
+function* netcdfValues(values: Values, shape: number[], count: number): Generator<Value> {
+  const indices = shape.map(() => 0)
+  for (let i = 0; i < count; i++) {
+    yield valueAt(values, indices)
+    for (let dim = shape.length - 1; dim >= 0; dim--) {
+      indices[dim]++
+      if (indices[dim] < shape[dim]) break
+      indices[dim] = 0
+    }
+  }
 }
 
 function csvCell(value: Value) {
@@ -110,14 +134,10 @@ export function chartNetcdf({ axes, fields, attributes = {} }: ChartData): Blob 
   ].map(({ name, label, values, units, dims }) => {
     const dimsWithText = [...dims]
     const attrs: Record<string, string | number> = { ...(label !== name && { long_name: label }), ...(units && { units }) }
-    const rows = dimensions[dims[0]].size
-    const columns = dims.length > 1 ? dimensions[dims[1]].size : 1
-    const strings = values.some((value) => Array.isArray(value)
-      ? value.some((cell) => typeof cell === 'string') : typeof value === 'string')
-    const text = strings ? Array.from({ length: rows * columns }, (_, i) => {
-      const value = valueAt(values, [Math.floor(i / columns), i % columns])
-      return encoder.encode(value == null ? '' : String(value))
-    }) : null
+    const shape = dims.map((dim) => dimensions[dim].size)
+    const count = shape.reduce((size, length) => size * length, 1)
+    const text = hasText(values) ? Array.from(netcdfValues(values, shape, count),
+      (value) => encoder.encode(value === null ? '' : String(value))) : null
     let width = 8
     if (text) {
       width = text.reduce((max, value) => Math.max(max, value.length), 1)
@@ -127,7 +147,7 @@ export function chartNetcdf({ axes, fields, attributes = {} }: ChartData): Blob 
     } else {
       attrs._FillValue = NaN
     }
-    return { name, values, dims: dimsWithText, attrs, text, width, rows, columns, size: padded(rows * columns * width) }
+    return { name, values, dims: dimsWithText, attrs, text, width, shape, count, size: padded(count * width) }
   })
 
   const header = [67, 68, 70, 1] // CDF\x01
@@ -156,18 +176,15 @@ export function chartNetcdf({ axes, fields, attributes = {} }: ChartData): Blob 
   const bytes = new Uint8Array(buffer)
   const view = new DataView(buffer)
   bytes.set(header)
-  variables.forEach(({ values, text, width, rows, columns, size: byteCount }, i) => {
+  variables.forEach(({ values, text, width, shape, count, size: byteCount }, i) => {
     view.setUint32(offsets[i], begin)
-    for (let row = 0; row < rows; row++) {
-      for (let column = 0; column < columns; column++) {
-        const index = row * columns + column
-        const offset = begin + width * index
-        if (text) {
-          bytes.set(text[index], offset)
-        } else {
-          const value = valueAt(values, [row, column])
-          view.setFloat64(offset, value === null ? NaN : Number(value))
-        }
+    if (text) {
+      text.forEach((value, index) => bytes.set(value, begin + width * index))
+    } else {
+      let offset = begin
+      for (const value of netcdfValues(values, shape, count)) {
+        view.setFloat64(offset, value === null ? NaN : Number(value))
+        offset += width
       }
     }
     begin += byteCount

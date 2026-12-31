@@ -214,13 +214,27 @@ describe('spatial analysis workspace', () => {
       expect(within(panel).getByRole('img', { name: `${mode} 时间系数` })).toBeVisible()
       expect(within(panel).getByRole('button', { name: `导出 ${mode} 时间系数` })).toBeVisible()
     }
-    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-    const blobs = vi.spyOn(URL, 'createObjectURL')
+    const filenames: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+    const blobs = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chart')
     await user.click(within(panels[1]).getByRole('button', { name: '导出 EOF 2等值图' }))
     await user.click(await screen.findByRole('menuitem', { name: '导出为 CSV' }))
-    expect(download.mock.contexts[0].download).toBe('temperature-EOF 2.csv')
-    const [csv] = blobs.mock.lastCall!
+    expect(filenames).toEqual(['temperature-EOF 2.csv'])
+    const csv = blobs.mock.lastCall?.[0]
+    if (!(csv instanceof Blob)) throw new Error('Missing CSV export')
     expect(await csv.text()).toBe('lat,lon,eof-2\r\n10,100,-5\r\n10,110,-2\r\n20,100,0\r\n20,110,3\r\n')
+    await user.click(screen.getByRole('button', { name: '一键导出 EOF 分解结果' }))
+    const bulkMenu = within(await screen.findByRole('menu', { name: '一键导出 EOF 分解结果' }))
+    expect(bulkMenu.getByRole('menuitem', { name: '导出到工作区' })).toBeInTheDocument()
+    await user.click(bulkMenu.getByRole('menuitem', { name: '导出为 NetCDF' }))
+    expect(filenames).toEqual(['temperature-EOF 2.csv', 'temperature-EOF-分解.nc'])
+    const netcdf = blobs.mock.lastCall?.[0]
+    if (!(netcdf instanceof Blob)) throw new Error('Missing EOF export')
+    const bytes = await netcdf.arrayBuffer()
+    expect(new Uint8Array(bytes, 0, 4)).toEqual(new Uint8Array([67, 68, 70, 1]))
+    expect(new TextDecoder().decode(bytes)).toContain('explained_variance_ratio')
     expect(within(panels[1]).getByText('解释方差 1（20%）')).toBeVisible()
     const colorbar = screen.getByLabelText('色标', { exact: true })
     expect(within(colorbar).getByText('-5', { exact: true })).toBeVisible()
@@ -415,8 +429,16 @@ describe('time-series analysis workspace', () => {
     const user = userEvent.setup()
     const time = [2000, 2001]
     const result = { ...resultBase, time, unit: 'K', input: [8, 10] }
-    mocks.getEmd.mockResolvedValueOnce({ ...result, method: 'emd', components: { imf0: [-1, 1] }, noise_width: null })
-      .mockResolvedValueOnce({ ...result, method: 'eemd', components: { eimf0: [-1, 1], trend: [9, 9] }, noise_width: 0.125 })
+    mocks.getEmd.mockResolvedValueOnce({
+      ...result, method: 'emd', components: { imf0: [-1, 1] }, noise_width: null,
+      variance_contributions: { imf0: { original_ratio: 1, normalized_ratio: 1 } },
+    }).mockResolvedValueOnce({
+      ...result, method: 'eemd', components: { eimf0: [-1, 1], trend: [9, 9] }, noise_width: 0.125,
+      variance_contributions: {
+        eimf0: { original_ratio: 0.75, normalized_ratio: 0.6 },
+        trend: { original_ratio: 0.125, normalized_ratio: 0.1 },
+      },
+    })
     await openAnalysis(user, 'EMD 分解')
 
     const method = screen.getByLabelText('分解方法')
@@ -425,6 +447,9 @@ describe('time-series analysis workspace', () => {
     await user.click(run())
     expect(await screen.findByRole('img', { name: 'IMF 1' })).toBeVisible()
     expect(screen.getByRole('img', { name: '原序列' })).toBeVisible()
+    expect(chartMocks.chart.setOption).toHaveBeenCalledWith(expect.objectContaining({
+      series: [expect.objectContaining({ type: 'bar', data: [100] })],
+    }), expect.anything())
     const input = { selection: { ...selection, reduce_dims: ['latitude', 'longitude'] }, missing: 'error' }
     expect(mocks.getEmd).toHaveBeenNthCalledWith(1, DATASET_ID, {
       ...input, method: 'emd', time_step: 'Y', spline_kind: 'cubic', max_imf: -1,
@@ -444,16 +469,47 @@ describe('time-series analysis workspace', () => {
     fireEvent.change(maxImf, { target: { value: '1' } })
     await user.click(run())
 
-    expect(await screen.findByRole('img', { name: '独立趋势' })).toBeVisible()
+    const trendChart = await screen.findByRole('img', { name: '独立趋势' })
+    const varianceChart = screen.getByRole('img', { name: '方差贡献柱状图' })
+    expect(trendChart).toBeVisible()
+    expect(varianceChart.compareDocumentPosition(screen.getByRole('img', { name: '原序列' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(varianceChart.compareDocumentPosition(trendChart)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    const imf = within(screen.getByRole('article', { name: 'eIMF 1' }))
+    expect(imf.getByText('原始方差占比 75%')).toBeVisible()
+    expect(imf.getByText('归一化方差占比 60%')).toBeVisible()
+    const trend = within(screen.getByRole('article', { name: '独立趋势' }))
+    expect(trend.getByText('原始方差占比 12.5%')).toBeVisible()
+    expect(trend.getByText('归一化方差占比 10%')).toBeVisible()
     expect(screen.getByRole('img', { name: 'eIMF 1' })).toBeVisible()
     expect(screen.getByText('噪声宽度 0.125')).toBeVisible()
     expect(mocks.getEmd).toHaveBeenNthCalledWith(2, DATASET_ID, {
       ...input, method: 'eemd', time_step: 'M', spline_kind: 'akima', max_imf: 1,
       trials: 200, separate_trends: true, noise_width: null, noise_seed: null,
     }, expect.any(AbortSignal))
+    expect(chartMocks.chart.setOption).toHaveBeenCalledWith(expect.objectContaining({
+      xAxis: expect.objectContaining({ data: ['eIMF 1', '独立趋势'] }),
+      yAxis: expect.objectContaining({ nameTextStyle: expect.objectContaining({ align: 'left' }) }),
+      series: [expect.objectContaining({ type: 'bar', data: [60, 10] })],
+    }), expect.anything())
     expect(chartMocks.chart.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
       series: [expect.objectContaining({ data: [[2000, 9], [2001, 9]] })],
     }), expect.anything())
+
+    const exported = { dataset_id: 'b'.repeat(32), filename: 'temperature-EEMD-分解.nc' }
+    mocks.uploadDataset.mockResolvedValue(exported)
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, exported])
+    await user.click(screen.getByRole('button', { name: '一键导出 EEMD 分解结果' }))
+    await user.click(await screen.findByRole('menuitem', { name: '导出到工作区' }))
+    expect(await screen.findByText(`已导出到工作区 · ${exported.filename}`)).toBeVisible()
+    expect(await screen.findByRole('button', { name: /temperature-EEMD-分解\.nc/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /climate3d\.nc/ })).toHaveAttribute('aria-pressed', 'true')
+    const file: unknown = mocks.uploadDataset.mock.lastCall?.[0]
+    if (!(file instanceof File)) throw new Error('Missing workspace export')
+    expect(file.name).toBe(exported.filename)
+    const contents = new TextDecoder().decode(await file.arrayBuffer())
+    for (const name of ['input', 'eimf0', 'trend', 'original_ratio', 'normalized_ratio']) {
+      expect(contents).toContain(name)
+    }
   })
 
   it('runs descriptive statistics on the selected and reduced time series', async () => {
@@ -484,6 +540,15 @@ describe('time-series analysis workspace', () => {
       xAxis: expect.objectContaining({ data: ['[1, 2)', '[2, 3]'] }),
       series: [expect.objectContaining({ type: 'bar', data: [1, 1] })],
     }), expect.anything())
+    const exported = { dataset_id: 'b'.repeat(32), filename: 'temperature-直方图.nc' }
+    mocks.uploadDataset.mockResolvedValue(exported)
+    mocks.getDatasetList.mockResolvedValue([DATASET_ITEM, exported])
+    await user.click(screen.getByRole('button', { name: '导出 样本分布直方图' }))
+    await user.click(await screen.findByRole('menuitem', { name: '导出到工作区' }))
+    expect(await screen.findByText(`已导出到工作区 · ${exported.filename}`)).toBeVisible()
+    expect(mocks.uploadDataset).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ name: exported.filename, type: 'application/x-netcdf' }),
+    )
     fireEvent.change(bins, { target: { value: '3' } })
     expect(screen.queryByRole('img', { name: '样本分布直方图' })).not.toBeInTheDocument()
   })

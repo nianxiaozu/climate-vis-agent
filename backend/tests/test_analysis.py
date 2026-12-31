@@ -49,8 +49,13 @@ def test_emd_delegates_to_easyclimate_and_preserves_signal_level(client, store):
     assert result["unit"] == "K"
     assert result["noise_width"] is None
     assert list(result["components"]) == ["imf0", "imf1"]
+    component_variances = {name: float(expected[name].var()) for name in result["components"]}
     for name, values in result["components"].items():
         np.testing.assert_allclose(values, expected[name].values)
+        assert result["variance_contributions"][name] == pytest.approx({
+            "original_ratio": component_variances[name] / float(data.var()),
+            "normalized_ratio": component_variances[name] / sum(component_variances.values()),
+        })
     np.testing.assert_allclose(np.sum(list(result["components"].values()), axis=0), result["input"])
 
 
@@ -88,6 +93,14 @@ def test_eemd_matches_easyclimate_and_caps_imfs_with_trend(client, analysis_id):
     assert list(result["components"]) == ["eimf0", "trend"]
     np.testing.assert_allclose(result["components"]["eimf0"], expected["eimf0"].values)
     np.testing.assert_allclose(result["components"]["trend"], list(expected.data_vars.values())[-1].values)
+    variances = [float(component.var()) for name, component in expected.data_vars.items() if name != "input"]
+    assert set(result["variance_contributions"]) == {"eimf0", "trend"}
+    for name, variance in (("eimf0", variances[0]), ("trend", variances[-1])):
+        assert result["variance_contributions"][name] == pytest.approx({
+            "original_ratio": variance / float(series.var()),
+            "normalized_ratio": variance / sum(variances),
+        })
+    assert sum(item["normalized_ratio"] for item in result["variance_contributions"].values()) < 1
     cached = post(client, analysis_id, "emd", "signal", **options).json()
     assert cached == {**result, "cache_hit": True}
 
@@ -171,6 +184,9 @@ def test_eemd_preserves_zero_trend_for_constant_series(client, store):
     assert response.status_code == 200, response.text
     assert response.json()["noise_width"] == 0
     assert response.json()["components"] == {"trend": [0.0, 0.0]}
+    assert response.json()["variance_contributions"] == {
+        "trend": {"original_ratio": None, "normalized_ratio": None},
+    }
 
 
 @pytest.fixture

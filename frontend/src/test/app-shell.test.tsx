@@ -1162,12 +1162,16 @@ describe('Application shell', () => {
     expect(modes.getByRole('img', { name: 'EOF 1等值图' })).toBeVisible()
     expect(modes.getByRole('img', { name: 'EOF 1 时间系数' })).toBeVisible()
     expect(modes.getByText('解释方差 3（75%）')).toBeVisible()
-    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-    const blobs = vi.spyOn(URL, 'createObjectURL')
+    const filenames: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      filenames.push(this.download)
+    })
+    const blobs = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chart')
     await user.click(modes.getByRole('button', { name: '导出 EOF 1等值图' }))
     await user.click(await screen.findByRole('menuitem', { name: '导出为 NetCDF' }))
-    expect(download.mock.contexts[0].download).toBe('signal-EOF 1.nc')
-    const [netcdf] = blobs.mock.lastCall!
+    expect(filenames).toEqual(['signal-EOF 1.nc'])
+    const netcdf = blobs.mock.lastCall?.[0]
+    if (!(netcdf instanceof Blob)) throw new Error('Missing chart export')
     expect(Array.from(new Uint8Array(await netcdf.slice(0, 4).arrayBuffer()))).toEqual([67, 68, 70, 1])
     expect(screen.queryByRole('img', { name: '功率谱图' })).not.toBeInTheDocument()
     const spectrum = within(calls).getByText('计算功率谱')

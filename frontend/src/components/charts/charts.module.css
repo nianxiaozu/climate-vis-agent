@@ -14,9 +14,18 @@
   justify-content: flex-end;
 }
 
-.exportError {
+.exportError,
+.exportStatus {
   margin: 4px 0;
   text-align: end;
-  color: var(--color-danger);
   font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.exportError {
+  color: var(--color-danger);
+}
+
+.exportStatus {
+  color: var(--color-text-secondary);
 }

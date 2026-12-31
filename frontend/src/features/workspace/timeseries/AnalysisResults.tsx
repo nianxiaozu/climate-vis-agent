@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 
 import type { EmdResponse, PeriodResponse, PowerSpectrumResponse, SummaryResponse, TimeSeriesAnalysisResponse, WaveletResponse } from '../../../api/types'
+import { DataExportButton } from '../../../components/charts/ChartExport'
 import type { ChartData } from '../../../components/charts/chartData'
 import { EChartBox } from '../../../components/charts/EChartBox'
 import { EmptyState } from '../../../components/common/EmptyState'
 import { buildLineOption, formatNumberValue } from '../chartOptions'
 import { ResultHeader } from '../WorkspaceRequestFeedback'
 import workspaceStyles from '../workspace.module.css'
-import { buildHistogramOption, buildSpectrumOption, buildWaveletOption, timeUnit, waveletPlotData, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
+import { buildHistogramOption, buildSpectrumOption, buildVarianceContributionOption, buildWaveletOption, timeUnit, waveletPlotData, WAVELET_OUTLINE_COLOR, type PeriodScale } from './analysisCharts'
 import { globalWaveletSpectrum, spectrumAtPosition, type SpectrumData, type SpectrumPeak } from './spectrumData'
 import styles from './timeseries.module.css'
 
@@ -21,29 +22,75 @@ function AnalysisResultHeader({ title, result }: { title: string; result: TimeSe
   return <ResultHeader title={title} meta={details.join(' · ')} />
 }
 
+function formatVarianceRatio(ratio: number | null) {
+  return ratio === null ? '—' : `${formatNumberValue(ratio * 100, 2)}%`
+}
+
 export function EmdResult({ result }: { result: EmdResponse }) {
   const method = result.method.toUpperCase()
-  const components = Object.entries(result.components)
+  const components = Object.entries(result.components).map(([name, values], index) => ({
+    name,
+    values,
+    label: name === 'trend' ? '独立趋势' : `${result.method === 'emd' ? 'IMF' : 'eIMF'} ${index + 1}`,
+    contribution: result.variance_contributions[name],
+  }))
   const plots = [
-    { name: 'input', label: '原序列', values: result.input },
-    ...components.map(([name, values], index) => ({
-      name, values, label: name === 'trend' ? '独立趋势' : `${method === 'EMD' ? 'IMF' : 'eIMF'} ${index + 1}`,
-    })),
+    { name: 'input', label: '原序列', values: result.input, contribution: null },
+    ...components,
+  ]
+  const varianceFields = [
+    { name: 'original_ratio', values: components.map(({ contribution }) => contribution.original_ratio) },
+    { name: 'normalized_ratio', values: components.map(({ contribution }) => contribution.normalized_ratio) },
   ]
   return (
     <div className={workspaceStyles.chartPanel}>
       <AnalysisResultHeader title={`${method} 分解结果`} result={result} />
+      <DataExportButton label={`${method} 分解结果`} data={{
+        filename: `${result.variable}-${method}-分解`,
+        axes: [
+          { name: 'time', values: result.time, units: typeof result.time[0] === 'number' ? result.time_unit : null },
+          ...(components.length ? [{ name: 'component', values: components.map(({ name }) => name) }] : []),
+        ],
+        fields: [
+          ...plots.map(({ name, values }) => ({ name, values, units: result.unit, axes: [0] })),
+          ...(components.length ? varianceFields.map((field) => ({ ...field, axes: [1], units: '1' })) : []),
+        ],
+        attributes: {
+          source_variable: result.variable,
+          method: result.method,
+          ...(result.noise_width !== null && { noise_width: result.noise_width }),
+        },
+      }} />
       {result.noise_width !== null && <span className={styles.hint}>噪声宽度 {formatNumberValue(result.noise_width, 6)}</span>}
-      {!components.length && <span className={styles.hint}>所选序列没有可分解的分量。</span>}
-      {plots.map(({ name, label, values }) => (
-        <EChartBox key={name} ariaLabel={label} height={220} option={buildLineOption({
-          xValues: result.time, yValues: values, xName: '时间', seriesName: label, units: result.unit,
-        })} exportData={{
-          filename: `${result.variable}-${method}-${name}`,
-          axes: [{ name: 'time', values: result.time }],
-          fields: [{ name, values, units: result.unit }],
-          attributes: { source_variable: result.variable, method },
-        }} />
+      {components.length === 0
+        ? <span className={styles.hint}>所选序列没有可分解的分量。</span>
+        : <section>
+            <h3 className={workspaceStyles.resultTitle}>方差贡献</h3>
+            <EChartBox ariaLabel="方差贡献柱状图" height={280} option={buildVarianceContributionOption(
+              components.map(({ label, contribution }) => ({ label, normalizedRatio: contribution.normalized_ratio })),
+            )} exportData={{
+              filename: `${result.variable}-${method}-方差贡献`,
+              axes: [{ name: 'component', values: components.map(({ name }) => name) }],
+              fields: varianceFields,
+            }} />
+          </section>}
+      {plots.map(({ name, label, values, contribution }) => (
+        <article key={name} aria-label={label}>
+          {contribution && (
+            <div className={`${styles.hint} ${styles.componentVariance}`}>
+              <span>原始方差占比 {formatVarianceRatio(contribution.original_ratio)}</span>
+              <span>归一化方差占比 {formatVarianceRatio(contribution.normalized_ratio)}</span>
+            </div>
+          )}
+          <EChartBox ariaLabel={label} height={220} option={buildLineOption({
+            xValues: result.time, yValues: values, xName: '时间', seriesName: label, units: result.unit,
+          })} exportData={{
+            filename: `${result.variable}-${method}-${name}`,
+            axes: [{ name: 'time', values: result.time }],
+            fields: [{ name, values, units: result.unit }],
+            attributes: { source_variable: result.variable, method },
+          }} />
+        </article>
       ))}
     </div>
   )

@@ -43,6 +43,7 @@ class AnalysisSpec:
     libraries: tuple[str, ...] = ("scipy",)
     raw: bool = False
     center: bool = True
+    result_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,7 @@ def run_analysis(
                 extra_parameters={
                     "tool": spec.tool,
                     "analysis_version": ANALYSIS_VERSION,
+                    **({"result_version": spec.result_version} if spec.result_version is not None else {}),
                     "options": options,
                     "libraries": libraries,
                     **({"preprocess_key": preprocess_key} if preprocess_key is not None else {}),

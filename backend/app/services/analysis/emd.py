@@ -13,6 +13,7 @@ from app.services.dataset_store import DatasetStore
 MAX_EEMD_TRIAL_SAMPLES = 20_000_000
 EMD = AnalysisSpec(
     tool="emd",
+    result_version=1,
     estimate_result_values=lambda data: 2 * data.size,
     requires_regular_sampling=False,
     min_samples=2,
@@ -80,5 +81,6 @@ def get_emd(store: DatasetStore, dataset_id: str, request: EmdRequest) -> EmdRes
             unit=str(unit) if unit else None,
             input=source.values.tolist(),
             components={name: result[name].values.tolist() for name in result.attrs["component_order"]},
+            variance_contributions=result.attrs["variance_contributions"],
             noise_width=result.attrs["noise_width"],
         )

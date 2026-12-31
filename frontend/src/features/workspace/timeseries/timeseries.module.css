@@ -121,6 +121,13 @@
   text-align: left;
 }
 
+.componentVariance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
 .globalSpectrum {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
