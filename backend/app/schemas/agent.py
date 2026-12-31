@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 from app.core.errors import ErrorDetail
-from app.schemas.analysis import PeriodResponse, PowerSpectrumResponse, SummaryResponse, WaveletResponse
+from app.schemas.analysis import EmdResponse, PeriodResponse, PowerSpectrumResponse, SummaryResponse, WaveletResponse
 from app.schemas.datasets import DimensionMapping, DimensionRole, Selection, VariableDataRequest, VariableDataResponse
 from app.schemas.preprocess import PreprocessResponse
 from app.schemas.spatial_statistics import SpatialReference, SpatialStatisticsResponse
@@ -119,6 +119,11 @@ class WaveletResult(AnalysisResult):
     data: WaveletResponse
 
 
+class EmdResult(AnalysisResult):
+    tool: Literal["emd_decomposition"] = "emd_decomposition"
+    data: EmdResponse
+
+
 class SpatialResult(AnalysisResult):
     tool: Literal["spatial_analysis"] = "spatial_analysis"
     reference: SpatialReference | None = None
@@ -162,7 +167,7 @@ class ResumePlotRequest(BaseModel):
 
 ToolResult = Annotated[
     DatasetInspectionResult | PeriodResult | PlotResult | PowerSpectrumResult
-    | SpatialResult | SummaryResult | WaveletResult | PreprocessingResult,
+    | EmdResult | SpatialResult | SummaryResult | WaveletResult | PreprocessingResult,
     Field(discriminator="tool"),
 ]
 

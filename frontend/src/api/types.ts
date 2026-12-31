@@ -370,6 +370,7 @@ export type AgentToolResult = {
     }
     | { tool: 'power_spectrum'; period_range: [number, number] | null; data: PowerSpectrumResponse }
     | { tool: 'wavelet_analysis'; period_range: [number, number] | null; data: WaveletResponse }
+    | { tool: 'emd_decomposition'; data: EmdResponse }
   ))
   | { tool: 'preview_preprocessing'; selection: SelectionRequest; data: PreprocessResponse; result_id?: string | null }
   | AgentPlotResult

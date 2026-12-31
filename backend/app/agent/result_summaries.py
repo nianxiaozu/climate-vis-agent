@@ -3,7 +3,7 @@
 import numpy as np
 from pydantic import JsonValue
 
-from app.schemas.agent import PowerSpectrumResult, PreprocessingResult, SpatialResult, SummaryResult, WaveletResult
+from app.schemas.agent import EmdResult, PowerSpectrumResult, PreprocessingResult, SpatialResult, SummaryResult, WaveletResult
 
 
 def _spatial_summary(result: SpatialResult) -> dict[str, JsonValue]:
@@ -70,19 +70,19 @@ def _spatial_summary(result: SpatialResult) -> dict[str, JsonValue]:
 
 
 def analysis_summary(
-    result: PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult,
+    result: EmdResult | PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult,
 ) -> dict[str, JsonValue]:
     """
     为各类分析结果生成发给模型的精简统计摘要。
 
     统一写入 tool 与 variable，并按结果类型分支：预处理结果给出维度、形状、单位、操作列表及可选 result_id；
     其余结果补充引用编号与归约维度，描述统计排除缓存字段与直方图后仅报告分箱数，空间结果委托 _spatial_summary。
-    功率谱与小波分析共同写入样本数、时间单位、时间范围、采样间隔和请求周期范围，
+    分解摘要保留方法、噪声宽度与各分量的两种方差占比。功率谱与小波分析补充请求周期范围，
     再分别给出方法、频率数、维度、蒙特卡洛标志与最强功率周期，或母小波、尺度数、显著性水平与最强全局功率尺度；
     完整数组仍保留给前端与会话历史。
 
     Args:
-        result (PowerSpectrumResult | PreprocessingResult | SpatialResult | SummaryResult | WaveletResult): 待摘要的分析结果。
+        result: 待摘要的分析结果。
 
     Returns:
         dict[str, JsonValue]: 对应结果类型的可 JSON 序列化摘要字典。
@@ -116,8 +116,20 @@ def analysis_summary(
         time_unit=result.data.time_unit,
         time_range=list(result.data.time_range),
         sampling_interval=result.data.sampling_interval,
-        requested_period_range=list(result.period_range) if result.period_range else None,
     )
+    if isinstance(result, EmdResult):
+        summary.update(
+            method=result.data.method,
+            unit=result.data.unit,
+            noise_width=result.data.noise_width,
+            variance_contributions={
+                name: contribution.model_dump(mode="json")
+                for name, contribution in result.data.variance_contributions.items()
+            },
+        )
+        return summary
+
+    summary["requested_period_range"] = list(result.period_range) if result.period_range else None
     if isinstance(result, PowerSpectrumResult):
         spectrum = result.data
         summary.update(

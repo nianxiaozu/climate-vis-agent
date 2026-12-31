@@ -19,9 +19,8 @@ from app.agent.result_summaries import analysis_summary
 from app.agent.spatial import attached_datasets
 from app.agent.tools import TOOLS, ToolContext, publish_tool_result, record_tool_call, rejected_tool_call
 from app.schemas.agent import (
-    ChatContext, ChatRequest, ChatResponse, ChatTimelineEntry, ChatTimelineReply, ChatTimelineTool,
-    ConversationTurn, PeriodResult, PlotResult,
-    PowerSpectrumResult, PreprocessingResult, SpatialResult, SummaryResult, WaveletResult,
+    AnalysisResult, ChatContext, ChatRequest, ChatResponse, ChatTimelineEntry, ChatTimelineReply,
+    ChatTimelineTool, ConversationTurn, PeriodResult, PlotResult, PreprocessingResult,
 )
 from app.schemas.agent_stream import ModelStarted, PublishProgress
 from app.schemas.datasets import DimensionMapping
@@ -38,6 +37,7 @@ SYSTEM_PROMPT = """你是气候数据分析助手。根据用户的消息和当�
 即使当前只选了数据集，也可以直接调用绘图工具自动匹配唯一变量。有多个候选时请用户指定变量。
 绘图工具成功后，图会显示在聊天中。说明使用的变量及实际平均的维度。
 用 power_spectrum 计算周期图或 REDFIT 功率谱，用 wavelet_analysis 计算小波谱。小波分析和 REDFIT 需要一维序列。
+用 emd_decomposition 对一维序列执行 EMD（method=emd）或 EEMD（method=eemd）。日期坐标按采样精度设置 time_step，例如年资料用 Y、月资料用 M。原始占比的分母是输入序列方差，归一化占比的分母是完整分解的全部分量和趋势的方差之和。工具返回的小数占比可转换为百分比，空值表示无法计算。
 用 summarize_series 计算一维序列的样本数、均值、离散度、分位数和直方图。根据工具结果说明缺测数量和变量单位。
 用 spatial_analysis 执行 EOF（eof）、空间趋势与 MK 检验（trend）、线性回归（linear-regression）、Theil–Sen（theil-sen）、空间相关（correlation）、滞后相关（lag-correlation）、型态相关（pattern-correlation）、偏度（skewness）和峰度（kurtosis）。
 空间分析默认沿用当前变量和范围。用户明确指定目标变量、时间或经纬度范围时可传 target。回归和相关需要参考时间序列，型态相关需要参考经纬度场。同文件比较传 reference；跨文件比较用 reference_dataset 指定已添加的文件名，省略 reference 时沿用该文件已选变量。两者都省略时仅在恰好有一个已选变量的参考文件时使用它。参考文件和维度不明确时询问用户。
@@ -224,7 +224,7 @@ def _history_messages(
                 })
             elif isinstance(result, PlotResult):
                 evidence.append(plot_summary(result))
-            elif isinstance(result, (PowerSpectrumResult, WaveletResult, PreprocessingResult, SpatialResult, SummaryResult)):
+            elif isinstance(result, (AnalysisResult, PreprocessingResult)):
                 summary = analysis_summary(result)
                 if result.dataset_id != current.dataset_id:
                     summary.pop("result_id", None)

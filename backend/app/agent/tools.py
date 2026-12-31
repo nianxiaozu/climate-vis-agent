@@ -23,6 +23,7 @@ from app.schemas.agent import (
     DatasetField,
     DatasetInspection,
     DatasetInspectionResult,
+    EmdResult,
     PeriodResult,
     PlotCheckpoint,
     PlotResult,
@@ -37,6 +38,8 @@ from app.schemas.agent import (
 )
 from app.schemas.analysis import (
     ConfidenceLevel,
+    EmdOptions,
+    EmdRequest,
     PeriodMethod,
     PeriodRange,
     PeriodRequest,
@@ -48,7 +51,7 @@ from app.schemas.agent_stream import PublishProgress, ToolFinished, ToolStarted
 from app.schemas.datasets import DimensionMapping, Selection, VariableDataRequest, VariableMetadata
 from app.schemas.preprocess import OperationSpec, PreprocessRequest
 from app.schemas.spatial_statistics import SpatialReference, SpatialStatisticsOptions, SpatialStatisticsRequest
-from app.services.analysis import AnalysisError, get_period, get_power_spectrum, get_summary, get_wavelet
+from app.services.analysis import AnalysisError, get_emd, get_period, get_power_spectrum, get_summary, get_wavelet
 from app.services.dataset_store import DatasetNotFoundError, DatasetStore
 from app.services.files import NetCDFReadError
 from app.services.nodes import DatasetNodeReadError, DatasetNodeWriteError
@@ -194,6 +197,10 @@ class WaveletArguments(AnalysisArguments):
         if value is not None and value[0] >= value[1]:
             raise ValueError("周期下限必须小于上限。")
         return value
+
+
+class EmdArguments(AnalysisArguments, EmdOptions):
+    pass
 
 
 class DetrendStep(DetrendParams):
@@ -643,6 +650,27 @@ def wavelet_analysis(
     return json.dumps(analysis_summary(result), ensure_ascii=False), result
 
 
+@tool(args_schema=EmdArguments, response_format="content_and_artifact")
+def emd_decomposition(
+    runtime: ToolRuntime[ToolContext, MessagesState],
+    input_result_id: str | None = None,
+    reduce_dims: list[str] | None = None,
+    **options: Any,
+) -> tuple[str, EmdResult]:
+    """分解一维序列为 EMD 或 EEMD 分量，返回各分量的原始方差占比和归一化方差占比。"""
+    assert runtime.tool_call_id is not None
+    context = runtime.context
+    dataset_id = context.require_dataset()
+    selection, preprocess_key = _analysis_input(runtime, input_result_id, reduce_dims, requires_1d=True)
+    request = EmdRequest(selection=selection, **options)
+    result = EmdResult(
+        tool_call_id=runtime.tool_call_id, dataset_id=dataset_id, selection=request.selection,
+        input_result_id=input_result_id,
+        data=get_emd(context.store, dataset_id, request, preprocess_key=preprocess_key),
+    )
+    return json.dumps(analysis_summary(result), ensure_ascii=False), result
+
+
 @tool(args_schema=PreprocessingArguments, response_format="content_and_artifact")
 def preview_preprocessing(
     runtime: ToolRuntime[ToolContext, MessagesState], operations: list[PreprocessStep]
@@ -757,7 +785,7 @@ def plot_spatial_field(
 
 TOOLS = (
     inspect_dataset, identify_period, plot_time_series, plot_spatial_field,
-    summarize_series, power_spectrum, wavelet_analysis, preview_preprocessing, spatial_analysis,
+    summarize_series, power_spectrum, wavelet_analysis, emd_decomposition, preview_preprocessing, spatial_analysis,
 )
 
 

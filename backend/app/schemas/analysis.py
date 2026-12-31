@@ -70,20 +70,27 @@ class RegularAnalysisRequest(AnalysisRequest):
     missing: Literal["error", "linear"] = "error"
 
 
-class EmdRequest(RegularAnalysisRequest):
+class EmdOptions(BaseModel):
     method: EmdMethod = "emd"
-    time_step: EmdTimeStep = "Y"
+    missing: Literal["error", "linear"] = Field(default="error", description="缺测处理方式，linear 表示线性插值。")
+    time_step: EmdTimeStep = Field(default="Y", description="日期坐标转换单位，例如 Y 为年、M 为月、D 为日。")
     spline_kind: EmdSpline = "cubic"
     max_imf: Annotated[int, Field(strict=True, gt=0)] | Literal[-1] = Field(
         default=-1,
         description="最大 IMF 数量，-1 表示全部。EEMD 计算后截取，单独提取的趋势始终保留。",
     )
-    trials: int = Field(default=200, strict=True, ge=1, description="执行的 EMD 分解次数。")
-    separate_trends: bool = False
+    trials: int = Field(default=200, strict=True, ge=1, description="EEMD 集合中的分解次数。")
+    separate_trends: bool = Field(default=False, description="EEMD 是否单独提取集合趋势。")
     noise_width: float | None = Field(
-        default=None, ge=0, description="留空时使用 0.2 × 标准差 ÷ 极差"
+        default=None, ge=0, description="EEMD 噪声宽度。留空时使用 0.2 × 标准差 ÷ 极差。"
     )
-    noise_seed: int | None = Field(default=None, strict=True, ge=0, le=2**32 - 1)
+    noise_seed: int | None = Field(
+        default=None, strict=True, ge=0, le=2**32 - 1, description="EEMD 噪声种子。留空时使用随机种子。"
+    )
+
+
+class EmdRequest(AnalysisRequest, EmdOptions):
+    pass
 
 
 class WaveletRequest(RegularAnalysisRequest):

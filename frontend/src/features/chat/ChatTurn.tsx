@@ -7,7 +7,7 @@ import type { AgentPlotResult, AgentPlotSelection, AgentToolCall, AgentToolResul
 import { AppButton } from '../../components/common/AppButton'
 import { PreprocessResult } from '../workspace/preprocess/PreprocessResult'
 import { SpatialAnalysisResult } from '../workspace/spatial/SpatialAnalysisResult'
-import { PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
+import { EmdResult, PeriodResult, PowerSpectrumResult, SummaryResult, WaveletResult } from '../workspace/timeseries/AnalysisResults'
 import { VariablePreviewPlot } from '../workspace/WorkspaceResultView'
 import workspaceStyles from '../workspace/workspace.module.css'
 import type { ChatTurn } from './ChatSessionContext'
@@ -22,6 +22,7 @@ const TOOL_LABELS: Record<string, string> = {
   spatial_analysis: '空间分析',
   power_spectrum: '计算功率谱',
   wavelet_analysis: '小波分析',
+  emd_decomposition: 'EMD/EEMD 分解',
   preview_preprocessing: '预处理预览',
   plot_time_series: '绘制时间序列',
   plot_spatial_field: '绘制空间场',
@@ -155,6 +156,8 @@ function ToolResultView({ result, turnId }: { result: AgentToolResult; turnId: n
       return <PowerSpectrumResult result={result.data} periodRange={result.period_range} />
     case 'wavelet_analysis':
       return <WaveletResult result={result.data} periodRange={result.period_range} />
+    case 'emd_decomposition':
+      return <EmdResult result={result.data} />
     case 'preview_preprocessing': {
       const { time = null, lat = null, lon = null } = result.data.dimensions
       return <PreprocessResult result={result.data} mapping={{ time, lat, lon }} numeric showOperations />

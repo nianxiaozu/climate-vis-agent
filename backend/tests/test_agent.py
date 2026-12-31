@@ -443,7 +443,7 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     让模型依次调用 inspect_dataset 与 identify_period（period_range [20, 80]），
     断言响应状态 completed、答案、工具调用记录无错误、参数被规范化为 [20.0, 80.0]，
     以及约 32 年周期、时间单位 year、显著性为真等结果字段；再检查三轮模型请求中的
-    9 个工具 schema、各工具参数属性、工具调用/结果消息回填与 dataset_id 不泄漏；
+    工具 schema、各工具参数属性、工具调用/结果消息回填与 dataset_id 不泄漏；
     最后直接调用工作台周期分析接口，确认代理结果未命中缓存而直接调用命中缓存。
 
     Args:
@@ -485,7 +485,8 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     schemas = {entry["function"]["name"]: entry["function"]["parameters"] for entry in first["tools"]}
     assert set(schemas) == {
         "inspect_dataset", "identify_period", "plot_time_series", "plot_spatial_field",
-        "summarize_series", "power_spectrum", "wavelet_analysis", "preview_preprocessing", "spatial_analysis",
+        "summarize_series", "power_spectrum", "wavelet_analysis", "emd_decomposition",
+        "preview_preprocessing", "spatial_analysis",
     }
     assert set(schemas["spatial_analysis"]["properties"]["method"]["enum"]) == {
         "eof", "trend", "linear-regression", "theil-sen", "correlation",
@@ -495,6 +496,12 @@ def test_chat_inspects_and_identifies_period_through_real_services(agent_client,
     assert schemas["inspect_dataset"]["properties"] == {}
     assert set(schemas["identify_period"]["properties"]) == {
         "method", "period_range", "significance_level", "input_result_id", "reduce_dims",
+    }
+    emd_properties = schemas["emd_decomposition"]["properties"]
+    assert emd_properties["method"]["enum"] == ["emd", "eemd"]
+    assert set(emd_properties) == {
+        "method", "missing", "time_step", "spline_kind", "max_imf", "trials", "separate_trends", "noise_width",
+        "noise_seed", "input_result_id", "reduce_dims",
     }
     assert set(schemas["plot_time_series"]["properties"]) == {"variable"}
     assert set(schemas["plot_spatial_field"]["properties"]) == {"variable"}
@@ -575,6 +582,63 @@ def test_chat_streams_summary_and_reuses_it_in_history(agent_client, dataset_id)
     history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
     assert history["turns"][0]["response"]["results"] == [result]
     followup = client.post(CHAT, json={**payload, "message": "有效样本有多少？"})
+    assert followup.status_code == 200, followup.text
+    assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
+
+
+@pytest.mark.parametrize("options, first_component", [
+    ({"method": "emd", "spline_kind": "linear", "max_imf": 1}, "imf0"),
+    ({"method": "eemd", "trials": 8, "noise_seed": 0, "separate_trends": True, "max_imf": 1}, "eimf0"),
+])
+def test_chat_streams_emd_decomposition_with_variance_and_preserves_history(
+    agent_client, dataset_id, options, first_component,
+):
+    """流式结果和历史保留完整分解，模型只收到方差贡献等摘要。"""
+    client, replies, requests = agent_client
+    call = tool_call("decomposition", "emd_decomposition", json.dumps(options))
+    replies.extend([
+        stream_reply([{"role": "assistant", "tool_calls": [{"index": 0, **call}]}], finish="tool_calls"),
+        stream_reply([{"role": "assistant", "content": "已计算分解和方差贡献。"}]),
+        {"content": "可以查看上一轮的方差贡献。"},
+    ])
+    conversation = str(uuid4())
+    payload = {
+        **chat_input(dataset_id), "message": f"做 {options['method'].upper()} 分解。",
+        "conversation_id": conversation,
+    }
+    with client.websocket_connect(SOCKET) as socket:
+        socket.send_json({"type": "chat", "request": {**payload, "create_conversation": True}})
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "tool_started"
+        finished = socket.receive_json()
+        assert finished["type"] == "tool_finished"
+        assert finished["call"]["error"] is None
+        assert socket.receive_json()["type"] == "model_started"
+        assert socket.receive_json()["type"] == "answer_delta"
+        assert socket.receive_json()["response"]["results"] == [finished["result"]]
+
+    result = finished["result"]
+    assert result["tool"] == "emd_decomposition"
+    data = result["data"]
+    assert data["method"] == options["method"]
+    assert len(data["components"][first_component]) == len(data["input"]) == data["sample_count"]
+    assert data["variance_contributions"][first_component]["normalized_ratio"] > 0
+    if options["method"] == "eemd":
+        assert list(data["components"]) == ["eimf0", "trend"]
+
+    direct = client.post(
+        f"/api/v1/datasets/{dataset_id}/analysis/emd",
+        json={"selection": payload["context"]["selection"], **options},
+    )
+    assert direct.status_code == 200, direct.text
+    assert direct.json() == {**data, "cache_hit": True}
+    model_summary = json.loads(requests[1]["messages"][-1]["content"])
+    assert model_summary["variance_contributions"] == data["variance_contributions"]
+    assert not {"components", "time", "input"}.intersection(model_summary)
+
+    history = client.get(f"{CONVERSATIONS}/{conversation}/turns").json()
+    assert history["turns"][0]["response"]["results"] == [result]
+    followup = client.post(CHAT, json={**payload, "message": "解释上一轮的方差贡献。"})
     assert followup.status_code == 200, followup.text
     assert json.loads(requests[2]["messages"][-2]["content"])["historical_results"] == [model_summary]
 
@@ -881,7 +945,7 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
     input_result_id 把预览结果接入小波分析，同时执行原数据降维小波与描述统计；
     断言链式与原始结果的 reduce_dims 相同、缓存键不同、样本数相差 3，
     回填摘要的主周期分别约为 24 与 4。第二轮验证沿用上一轮预处理结果时命中缓存、
-    不降维触发 ANALYSIS_REQUIRES_1D、请求上下文含 result_id，
+    不降维触发 ANALYSIS_REQUIRES_1D，并验证 EMD 使用同一预处理结果，
     而新会话引用该结果返回 INPUT_RESULT_NOT_FOUND。选择中的非格点时间端点
     用于验证链式分析不会对已切片的结果重新应用选择范围。
 
@@ -967,15 +1031,25 @@ def test_chat_can_chain_preprocessing_into_wavelet_and_compare_to_raw(agent_clie
             tool_call("no-average", "wavelet_analysis", json.dumps({
                 "input_result_id": preview["result_id"], "reduce_dims": [],
             })),
+            tool_call("decompose", "emd_decomposition", json.dumps({
+                "input_result_id": preview["result_id"], "missing": "linear", "max_imf": 1,
+            })),
         ]},
         {"content": "已沿用上一轮预处理结果。"},
         {"tool_calls": [tool_call("foreign", "wavelet_analysis", upstream)]},
         {"content": "当前对话找不到这个预处理结果。"},
     ])
-    followup = client.post(CHAT, json={**payload, "message": "用上一次的预处理结果再做小波"})
+    followup = client.post(CHAT, json={**payload, "message": "用上一次的预处理结果再做小波和 EMD"})
     assert followup.status_code == 200, followup.text
     assert followup.json()["results"][0]["data"] == {**chain["data"], "cache_hit": True}
     assert followup.json()["tool_calls"][1]["error"]["code"] == "ANALYSIS_REQUIRES_1D"
+    emd = followup.json()["results"][1]
+    assert emd["input_result_id"] == preview["result_id"]
+    assert emd["selection"]["reduce_dims"] == ["lat"]
+    preprocessed_values = np.asarray(preview["data"]["values"], dtype=float)
+    valid_times = np.isfinite(preprocessed_values).all(axis=1)
+    np.testing.assert_allclose(emd["data"]["input"], preprocessed_values[valid_times].mean(axis=1))
+    assert emd["data"]["time"] == np.asarray(preview["data"]["coordinates"]["year"])[valid_times].tolist()
     assert preview["result_id"] in requests[3]["messages"][-2]["content"]
 
     other = client.post(CHAT, json={**payload, "conversation_id": str(uuid4()), "create_conversation": True})

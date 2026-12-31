@@ -501,8 +501,9 @@ describe('Application shell', () => {
       within(dialog).getByRole('button', { name: /first_dataset\.nc/ }),
     )
 
-    expect(await screen.findByText('salinity')).toBeInTheDocument()
+    expect(await screen.findByText('salinity', { selector: 'strong' })).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /first_dataset\.nc/ })).toHaveAttribute('aria-pressed', 'true')
     expect(mocks.getDatasetMetadata).toHaveBeenCalledWith(
       firstDataset.dataset_id,
       expect.any(AbortSignal),
@@ -1092,6 +1093,7 @@ describe('Application shell', () => {
         { id: 'eof', name: 'spatial_analysis', arguments: { method: 'eof' }, duration_ms: 11, error: null },
         { id: 'power', name: 'power_spectrum', arguments: {}, duration_ms: 12, error: null },
         { id: 'wavelet', name: 'wavelet_analysis', arguments: {}, duration_ms: 13, error: null },
+        { id: 'eemd', name: 'emd_decomposition', arguments: { method: 'eemd' }, duration_ms: 14, error: null },
         { id: 'preview', name: 'preview_preprocessing', arguments: {}, duration_ms: 14, error: null },
       ],
       results: [
@@ -1130,6 +1132,17 @@ describe('Application shell', () => {
             ...base, time, period: [2, 4, 8], power: [[1, 1, 2], [1, 6, 1], [1, 1, 1]],
             significance: [[0, 0, 1], [0, 2, 0], [0, 0, 0]], coi: [0, 5, 0], mother: 'morlet',
             significance_level: 0.95, lag1: 0.1, global_ws: [1, 4, 1], global_signif: [2, 3, 2],
+          },
+        },
+        {
+          tool: 'emd_decomposition', tool_call_id: 'eemd', dataset_id: DATASET_ID, selection,
+          data: {
+            ...base, method: 'eemd', time, unit: 'K', input: [8, 10, 11],
+            components: { eimf0: [-1, 1, 0], trend: [9, 9, 11] }, noise_width: 0.12,
+            variance_contributions: {
+              eimf0: { original_ratio: 0.5, normalized_ratio: 0.4 },
+              trend: { original_ratio: 0.75, normalized_ratio: 0.6 },
+            },
           },
         },
         {
@@ -1186,6 +1199,14 @@ describe('Application shell', () => {
     expect(details.getByText(/对 lat 等权平均/)).toBeVisible()
     await user.click(wavelet)
     expect(details.getByRole('img', { name: '全局小波谱图', hidden: true })).not.toBeVisible()
+    const emd = within(calls).getByText('EMD/EEMD 分解')
+    await user.click(emd)
+    const emdResult = within(emd.closest('details')!)
+    expect(emdResult.getByRole('img', { name: '方差贡献柱状图' })).toBeVisible()
+    expect(emdResult.getByRole('img', { name: '独立趋势' })).toBeVisible()
+    expect(emdResult.getByText('原始方差占比 50%')).toBeVisible()
+    expect(emdResult.getByText('归一化方差占比 40%')).toBeVisible()
+    expect(emdResult.getByRole('button', { name: '一键导出 EEMD 分解结果' })).toBeVisible()
     const previewCall = within(calls).getByText('预处理预览')
     await user.click(previewCall)
     const preview = await within(previewCall.closest('details')!).findByRole('region', { name: '预处理结果' })

@@ -22,7 +22,9 @@ EMD = AnalysisSpec(
 )
 
 
-def get_emd(store: DatasetStore, dataset_id: str, request: EmdRequest) -> EmdResponse:
+def get_emd(
+    store: DatasetStore, dataset_id: str, request: EmdRequest, *, preprocess_key: str | None = None,
+) -> EmdResponse:
     """
     执行 EMD 或 EEMD 分解并组装时序分析响应。
 
@@ -36,6 +38,7 @@ def get_emd(store: DatasetStore, dataset_id: str, request: EmdRequest) -> EmdRes
         store (DatasetStore): 数据集存储，提供带锁的打开与缓存节点目录。
         dataset_id (str): 待分解的数据集 ID。
         request (EmdRequest): 变量选择、分解方法、试验次数、噪声种子等请求参数。
+        preprocess_key (str | None): 输入预处理结果的缓存键。
 
     Returns:
         EmdResponse: 分解方法、时间轴、单位、原序列、各分量与噪声宽度。
@@ -69,6 +72,7 @@ def get_emd(store: DatasetStore, dataset_id: str, request: EmdRequest) -> EmdRes
         spec=EMD,
         missing=request.missing,
         calculate=calculate,
+        preprocess_key=preprocess_key,
         use_cache=request.method == "emd" or request.noise_seed is not None,
     ) as run:
         result = run.result
