@@ -118,7 +118,6 @@
 /* Sidebar */
 
 .sidebar {
-  --sidebar-top-height: 36px;
   position: relative;
   display: flex;
   flex: 0 0 var(--sidebar-width);
@@ -168,14 +167,27 @@
   background: color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
-.sidebarTop {
+.sidebarHeader {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  height: var(--sidebar-top-height);
-  flex: 0 0 var(--sidebar-top-height);
+  justify-content: space-between;
+  gap: var(--space-1);
+  min-height: 32px;
+  flex: none;
   padding: 0 var(--space-2);
   background: var(--color-background-secondary);
+}
+
+.sidebarHeader h2,
+.sidebarSectionHeader h2 {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.sidebarCollapsed .sidebarHeader {
+  justify-content: center;
 }
 
 .sidebarToggle {
@@ -184,6 +196,7 @@
   justify-content: center;
   width: 26px;
   height: 26px;
+  flex: none;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -205,8 +218,14 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--space-1);
   min-height: 0;
-  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  overflow-y: auto;
+}
+
+.sidebarContent > * {
+  flex-shrink: 0;
 }
 
 .sidebarRailIcon {
@@ -218,7 +237,7 @@
 }
 
 .sidebarSection {
-  padding: var(--space-3) var(--space-3) var(--space-4);
+  padding: var(--space-1) var(--space-2);
 }
 
 .sidebarSection + .sidebarSection {
@@ -230,15 +249,18 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 20px;
-  margin-bottom: var(--space-2);
+  margin-bottom: var(--space-1);
 }
 
-.sidebarSectionHeader h2 {
-  color: var(--color-text-primary);
-  font-size: var(--font-size-md);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+.sidebarSectionInline {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.sidebarSectionInline > .sidebarSectionHeader {
+  margin-bottom: 0;
 }
 
 .sidebarSectionHeading {
@@ -277,34 +299,19 @@
 .sidebarSectionBody {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
 }
 
 .sidebarSectionBody[hidden] {
   display: none;
 }
 
-.sidebarSectionFill,
-.sidebarSectionDocked {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.sidebarSectionFill {
-  flex: 1;
-  padding: var(--space-3) 0 0;
-}
-
-.sidebarSectionFill > .sidebarSectionHeader {
-  flex: none;
-  padding-inline: var(--space-3);
-}
-
 .sidebarSectionDocked {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: none;
-  max-height: 100%;
+  min-height: 0;
   padding: 0;
   border-top: 1px solid var(--color-border);
 }
@@ -337,24 +344,18 @@
 .sidebarSectionDocked > .sidebarSectionHeader {
   flex: none;
   margin: 0;
-  padding: var(--space-2) var(--space-3);
+  padding: 6px var(--space-2) 2px;
 }
 
-.sidebarSectionFill > .sidebarSectionBody,
 .sidebarSectionDocked > .sidebarSectionBody {
   flex: 1;
   min-height: 0;
-  padding-inline: var(--space-3);
+  padding: 0 var(--space-2) var(--space-1);
   overflow-y: auto;
 }
 
-.sidebarSectionFill > .sidebarSectionBody > *,
 .sidebarSectionDocked > .sidebarSectionBody > * {
   flex-shrink: 0;
-}
-
-.sidebarSectionDocked > .sidebarSectionBody {
-  padding-block-end: var(--space-3);
 }
 
 .sidebarSectionDocked > .sidebarSectionBody > .sidebarSection {

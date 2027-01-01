@@ -1,12 +1,13 @@
 import { PlusOutlined } from '@ant-design/icons'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { AppButton } from '../components/common/AppButton'
 import { ChatComposer } from '../features/chat/ChatComposer'
 import { useChatData } from '../features/chat/ChatDataContext'
 import { ChatEmptyState } from '../features/chat/ChatEmptyState'
+import { ChatHistoryRail } from '../features/chat/ChatHistoryRail'
 import { useChatSession } from '../features/chat/ChatSessionContext'
-import { ChatTurnView } from '../features/chat/ChatTurn'
+import { ChatTurnView, chatTurnId } from '../features/chat/ChatTurn'
 import { useDatasetSession } from '../features/workspace/DatasetSessionContext'
 import styles from '../features/chat/chat.module.css'
 
@@ -22,7 +23,10 @@ export function ChatPage() {
     turns, send, pending, conversationId, listing,
     historyLoading, historyError, hasOlder, loadOlder, retryHistory,
   } = useChatSession()
+  const surface = useRef<HTMLElement>(null)
   const messages = useRef<HTMLDivElement>(null)
+  const turnList = useRef<HTMLOListElement>(null)
+  const composer = useRef<HTMLFormElement>(null)
   const stickToBottom = useRef(true)
   const blockedReason = phase !== 'idle' || isDeleting ? '请等待当前数据集操作完成。'
     : activeId && (!current || current.loading) ? '正在读取数据集结构。'
@@ -39,6 +43,23 @@ export function ChatPage() {
   useEffect(() => {
     if (stickToBottom.current && messages.current) messages.current.scrollTop = messages.current.scrollHeight
   }, [lastTurn])
+
+  useLayoutEffect(() => {
+    const panel = surface.current
+    const form = composer.current
+    const log = messages.current
+    if (!panel || !form || !log) return
+
+    const reserveSpace = () => {
+      panel.style.setProperty('--composer-height', `${form.offsetHeight}px`)
+      if (stickToBottom.current) log.scrollTop = log.scrollHeight
+    }
+
+    reserveSpace()
+    const observer = new ResizeObserver(reserveSpace)
+    observer.observe(form)
+    return () => observer.disconnect()
+  }, [])
 
   function sendMessage() {
     const references = entries.flatMap(({ dataset: item }) => {
@@ -78,6 +99,7 @@ export function ChatPage() {
 
       <section
         className={styles.chatSurface}
+        ref={surface}
         aria-label="Climate Agent 对话区域"
       >
         <div
@@ -102,13 +124,17 @@ export function ChatPage() {
             </AppButton>
           </div>}
           {turns.length > 0 ? (
-            <ol className={styles.turns}>
-              {turns.map((turn) => <ChatTurnView key={turn.localId ?? turn.id} turn={turn} />)}
+            <ol className={styles.turns} ref={turnList}>
+              {turns.map((turn) => <ChatTurnView key={chatTurnId(turn)} turn={turn} />)}
             </ol>
           ) : !historyLoading && !historyError && <ChatEmptyState hasDataset={Boolean(dataset)} />}
         </div>
 
-        <ChatComposer onSend={sendMessage} blockedReason={blockedReason} />
+        {turns.length > 0 && (
+          <ChatHistoryRail key={conversationId} turns={turns} messagesRef={messages} turnListRef={turnList}
+            hasOlder={hasOlder} loadingOlder={historyLoading === 'older'} onLoadOlder={loadOlder} />
+        )}
+        <ChatComposer ref={composer} onSend={sendMessage} blockedReason={blockedReason} />
       </section>
     </div>
   )

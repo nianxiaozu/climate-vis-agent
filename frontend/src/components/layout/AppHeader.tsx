@@ -1,6 +1,5 @@
 import {
   FolderOutlined,
-  MessageOutlined,
   RobotOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
@@ -37,10 +36,6 @@ export function AppHeader({ children }: { children: ReactNode }) {
       {children}
 
       <div className={styles.headerRight}>
-        <span className={styles.workspaceIdentity}>
-          {isChat ? <MessageOutlined aria-hidden="true" /> : <FolderOutlined aria-hidden="true" />}
-          <span>{isChat ? '对话' : '工作区'}</span>
-        </span>
         <ApiStatusBadge />
         <Link
           to={isChat ? { pathname: '/workspace', search: workspaceSearch } : '/chat'}

@@ -15,7 +15,7 @@ interface SidebarSectionProps {
   title: string
   status?: FeatureStatus
   docked?: boolean
-  fill?: boolean
+  inline?: boolean
   heightStorageKey?: string
   defaultHeightRatio?: number
   children: ReactNode
@@ -31,7 +31,7 @@ export function SidebarSection({
   title,
   status,
   docked = false,
-  fill = false,
+  inline = false,
   heightStorageKey,
   defaultHeightRatio = DEFAULT_HEIGHT_RATIO,
   children,
@@ -105,8 +105,8 @@ export function SidebarSection({
   return (
     <section
       ref={docked ? sectionRef : undefined}
-      className={`${styles.sidebarSection} ${fill ? styles.sidebarSectionFill : ''} ${docked ? styles.sidebarSectionDocked : ''}`}
-      style={docked && !collapsed ? { height: `calc((100% + var(--sidebar-top-height)) * ${heightRatio})` } : undefined}
+      className={`${styles.sidebarSection} ${docked ? styles.sidebarSectionDocked : ''} ${inline ? styles.sidebarSectionInline : ''}`}
+      style={docked && !collapsed ? { height: `${heightRatio * 100}%` } : undefined}
     >
       {docked && (
         <div

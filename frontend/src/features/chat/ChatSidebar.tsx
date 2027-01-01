@@ -3,6 +3,7 @@ import {
   DownOutlined,
   DeleteOutlined,
   FileOutlined,
+  MessageOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
 import { Modal, Spin } from 'antd'
@@ -11,6 +12,7 @@ import { useEffect, useState } from 'react'
 import { ApiError } from '../../api/client'
 import type { AgentConversation, DatasetItem } from '../../api/types'
 import { AppButton } from '../../components/common/AppButton'
+import { Sidebar } from '../../components/navigation/Sidebar'
 import { SidebarSection } from '../../components/navigation/SidebarSection'
 import { DatasetAnalysisControls } from '../workspace/DatasetAnalysisControls'
 import { useDatasetSession } from '../workspace/DatasetSessionContext'
@@ -91,7 +93,19 @@ export function ChatSidebar() {
 
   return (
     <>
-      <SidebarSection title="会话" fill>
+      <Sidebar
+        ariaLabel="对话侧栏"
+        title="会话"
+        railIcon={<MessageOutlined />}
+        dockedPanel={
+          <SidebarSection title="当前数据上下文" docked defaultHeightRatio={0.7}>
+            <AppButton block size="small" icon={<PlusOutlined />} onClick={openDatasetPicker}
+              disabled={phase !== 'idle' || isDeleting}>添加数据集</AppButton>
+            {entries.map(({ dataset }) => <ChatDatasetSettings key={dataset.dataset_id} dataset={dataset} />)}
+            {entries.length === 0 && <p className={styles.sidebarHint}>尚未选择数据集</p>}
+          </SidebarSection>
+        }
+      >
         <AppButton
           block
           size="small"
@@ -126,14 +140,7 @@ export function ChatSidebar() {
             ))}
           </ul>
         )}
-      </SidebarSection>
-
-      <SidebarSection title="当前数据上下文" docked>
-        <AppButton block size="small" icon={<PlusOutlined />} onClick={openDatasetPicker}
-          disabled={phase !== 'idle' || isDeleting}>添加数据集</AppButton>
-        {entries.map(({ dataset }) => <ChatDatasetSettings key={dataset.dataset_id} dataset={dataset} />)}
-        {entries.length === 0 && <p className={styles.sidebarHint}>尚未选择数据集</p>}
-      </SidebarSection>
+      </Sidebar>
 
       <Modal open={deleteTarget !== null} title="删除会话" okText="确认删除" cancelText="取消"
         confirmLoading={deleting} okButtonProps={{ danger: true, disabled: deleting }}

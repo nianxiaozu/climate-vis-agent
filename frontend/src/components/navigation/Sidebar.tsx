@@ -15,8 +15,10 @@ const WIDTH_STORAGE_KEY = 'workspace-sidebar-width'
 
 interface SidebarProps {
   ariaLabel: string
+  title: string
   railIcon: ReactNode
   children: ReactNode
+  dockedPanel: ReactNode
 }
 
 function shouldStartCollapsed(): boolean {
@@ -37,7 +39,7 @@ function clamp(value: number): number {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, value))
 }
 
-export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
+export function Sidebar({ ariaLabel, title, railIcon, children, dockedPanel }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(shouldStartCollapsed)
   const [width, setWidth] = useState(loadStoredWidth)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -70,7 +72,8 @@ export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
         style={collapsed ? undefined : { width, flexBasis: width }}
         aria-label={ariaLabel}
       >
-        <div className={styles.sidebarTop}>
+        <div className={styles.sidebarHeader}>
+          {!collapsed && <h2>{title}</h2>}
           <button
             ref={toggle}
             type="button"
@@ -88,7 +91,10 @@ export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
             {railIcon}
           </div>
         ) : (
-          <div className={styles.sidebarContent}>{children}</div>
+          <>
+            <div className={styles.sidebarContent}>{children}</div>
+            {dockedPanel}
+          </>
         )}
         {(!collapsed || resizing) && (
           <div

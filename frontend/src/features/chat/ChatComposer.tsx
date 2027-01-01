@@ -1,12 +1,16 @@
 import { ArrowUpOutlined } from '@ant-design/icons'
 import { Input } from 'antd'
-import { useId, useRef } from 'react'
+import { useId, useRef, type Ref } from 'react'
 
 import { AppButton } from '../../components/common/AppButton'
 import { MAX_MESSAGE_LENGTH, useChatSession } from './ChatSessionContext'
 import styles from './chat.module.css'
 
-export function ChatComposer({ onSend, blockedReason }: { onSend: () => void; blockedReason: string | null }) {
+export function ChatComposer({ ref, onSend, blockedReason }: {
+  ref: Ref<HTMLFormElement>
+  onSend: () => void
+  blockedReason: string | null
+}) {
   const { draft, setDraft, pending } = useChatSession()
   const disabled = pending || Boolean(blockedReason) || !draft.trim()
   const id = useId()
@@ -17,7 +21,7 @@ export function ChatComposer({ onSend, blockedReason }: { onSend: () => void; bl
   }
 
   return (
-    <form className={styles.composerArea} onSubmit={(event) => {
+    <form ref={ref} className={styles.composerArea} onSubmit={(event) => {
       event.preventDefault()
       submitDraft()
     }}>

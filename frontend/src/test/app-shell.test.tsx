@@ -364,14 +364,13 @@ describe('Application shell', () => {
     const header = within(screen.getByRole('banner'))
     const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 首页' })
     const toolbar = header.getByRole('navigation', { name: '功能工具栏' })
-    const workspace = header.getByText('工作区', { exact: true })
     const apiStatus = await header.findByRole('button', { name: 'API 在线，点击重新检查' })
     const agent = header.getByRole('link', { name: 'Climate Agent' })
 
     expect(brand.compareDocumentPosition(toolbar)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(toolbar.compareDocumentPosition(workspace)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(workspace.compareDocumentPosition(apiStatus)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(toolbar.compareDocumentPosition(apiStatus)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(apiStatus.compareDocumentPosition(agent)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(header.queryByText('工作区', { exact: true })).not.toBeInTheDocument()
     expect(header.queryByText('PaleoVis 2.0')).not.toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: '数据视图', level: 1 }),
@@ -987,10 +986,10 @@ describe('Application shell', () => {
       await screen.findByRole('heading', { name: 'Climate Agent', level: 1 }),
     ).toBeInTheDocument()
     expect(router.state.location.pathname).toBe('/chat')
-    expect(screen.getByRole('navigation', { name: '功能工具栏' })).toBeInTheDocument()
-    expect(
-      screen.getByRole('heading', { name: '会话', level: 2 }),
-    ).toBeInTheDocument()
+    const toolbar = screen.getByRole('navigation', { name: '功能工具栏' })
+    expect(within(toolbar.closest('header')!).queryByText('对话', { exact: true })).not.toBeInTheDocument()
+    const sessionsHeading = screen.getByRole('heading', { name: '会话', level: 2 })
+    expect(sessionsHeading.parentElement).toContainElement(screen.getByRole('button', { name: '折叠侧边栏' }))
     expect(
       screen.getByRole('heading', { name: '当前数据上下文', level: 2 }),
     ).toBeInTheDocument()
@@ -1705,12 +1704,52 @@ describe('Application shell', () => {
     sessionStorage.setItem('agent-active-conversation', CONVERSATION.id)
     await renderAt('/chat')
     expect(await screen.findByText('已保存的回复')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: '加载更早消息' }))
+    expect(screen.getByRole('button', { name: '加载更早消息' })).toBeEnabled()
+    const history = screen.getByRole('button', { name: '历史提问导航' })
+    await user.click(history)
+    await user.click(await screen.findByRole('menuitem', { name: '加载更早提问' }))
     expect(await screen.findByText('更早的回复')).toBeVisible()
     expect(screen.getByText('已保存的回复')).toBeVisible()
+    await user.click(await screen.findByRole('menuitem', { name: '问题 1' }))
+    expect(history).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('更早的回复').closest('li')).toHaveFocus()
+
     await user.click(screen.getByRole('button', { name: OTHER_CONVERSATION.title }))
     expect(await screen.findByText('其他会话的回复')).toBeVisible()
     expect(screen.queryByText('已保存的回复')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '历史提问导航' }))
+    await waitFor(() => expect(screen.getByRole('menuitem', { name: '问题 3' })).toBeVisible())
+    expect(screen.queryByRole('menuitem', { name: '问题 1' })).not.toBeInTheDocument()
+  })
+
+  it('previews the hovered history marker, jumps on mouse click, and opens the list on tap', async () => {
+    const user = userEvent.setup()
+    mocks.getAgentConversations.mockResolvedValue([CONVERSATION])
+    mocks.getAgentConversationHistory.mockResolvedValue({
+      turns: [1, 2].map((id) => ({
+        id, message: `提问 ${id}`, filename: null, context: {},
+        response: { status: 'completed', answer: `回复 ${id}`, tool_calls: [], results: [] }, error: null,
+      })),
+      next_before: null,
+    })
+    await renderAt('/chat')
+
+    const rail = await screen.findByRole('button', { name: '历史提问导航' })
+    const first = rail.querySelector<HTMLElement>('[data-turn="chat-turn-1"]')!
+    const second = rail.querySelector<HTMLElement>('[data-turn="chat-turn-2"]')!
+    await user.hover(second)
+    expect(await screen.findByRole('menuitem', { name: '提问 2' })).toHaveClass('ant-dropdown-menu-item-selected')
+    await user.hover(first)
+    expect(screen.getByRole('menuitem', { name: '提问 1' })).toHaveClass('ant-dropdown-menu-item-selected')
+    await user.click(first)
+    expect(rail).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('回复 1').closest('li')).toHaveFocus()
+
+    await user.pointer([{ keys: '[TouchA>]', target: second }, { keys: '[/TouchA]', target: second }])
+    expect(rail).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('回复 2').closest('li')).not.toHaveFocus()
+    await user.click(await screen.findByRole('menuitem', { name: '提问 2' }))
+    expect(screen.getByText('回复 2').closest('li')).toHaveFocus()
   })
 
   it('creates a local draft on New and saves its conversation on the first send', async () => {
@@ -1769,12 +1808,14 @@ describe('Application shell', () => {
     expect(
       screen.getByRole('heading', { name: '变量选择', level: 2 }),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '折叠侧边栏' }))
+    const collapse = screen.getByRole('button', { name: '折叠侧边栏' })
+    const catalogHeading = screen.getByRole('heading', { name: '数据集目录', level: 2 })
+    expect(catalogHeading.parentElement).toContainElement(collapse)
+    await user.click(collapse)
 
-    expect(screen.getByRole('button', { name: '展开侧边栏' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    )
+    const expand = screen.getByRole('button', { name: '展开侧边栏' })
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    expect(expand).toHaveFocus()
     expect(
       screen.queryByRole('heading', { name: '变量选择', level: 2 }),
     ).not.toBeInTheDocument()
@@ -1782,7 +1823,7 @@ describe('Application shell', () => {
       screen.getByRole('heading', { name: '数据视图', level: 1 }),
     ).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '展开侧边栏' }))
+    await user.click(expand)
     expect(
       screen.getByRole('heading', { name: '变量选择', level: 2 }),
     ).toBeInTheDocument()

@@ -201,6 +201,10 @@ function StreamTextCard({ title, text, streaming }: { title: string; text: strin
   )
 }
 
+export function chatTurnId(turn: ChatTurn) {
+  return `chat-turn-${turn.localId ?? turn.id}`
+}
+
 export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTurn }) {
   const { request, outcome, progress, archive } = turn
   const { selection } = request.context
@@ -216,7 +220,7 @@ export const ChatTurnView = memo(function ChatTurnView({ turn }: { turn: ChatTur
   const cardRevision = `${outcome.status}-${turn.plotRevision ?? 0}`
 
   return (
-    <li className={styles.turn}>
+    <li className={styles.turn} id={chatTurnId(turn)} tabIndex={-1}>
       <div className={`${styles.messageRow} ${styles.userMessage}`}>
         <UserAvatar className={styles.avatar} />
         <div className={styles.messageContent}>

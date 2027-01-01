@@ -53,7 +53,7 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled, docked =
 
   const controls = (
     <>
-      <SidebarSection title="变量选择">
+      <SidebarSection title="变量选择" inline>
         <Select
           id={`${id}-variable`}
           className={styles.fullWidth}
@@ -73,7 +73,7 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled, docked =
         />
       </SidebarSection>
 
-      <SidebarSection title="时间范围">
+      <SidebarSection title="时间范围" inline>
         <div className={styles.rangeRow}>
           <Input
             size="small"

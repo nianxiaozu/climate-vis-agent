@@ -18,22 +18,21 @@
   width: 100%;
   height: 100%;
   min-width: 0;
-  max-width: 1520px;
-  margin-inline: auto;
-  padding: clamp(18px, 3.5vh, 36px) var(--page-gutter) var(--space-5);
+  padding: var(--space-2) var(--content-gutter);
 }
 
 .pageHeader {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-4);
-  margin-bottom: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-1);
 }
 
 .pageHeader h1 {
   color: var(--color-text-primary);
-  font-size: clamp(21px, 2.2vw, 28px);
+  font-size: var(--font-size-xl);
   font-weight: 680;
   line-height: 1.35;
   letter-spacing: -0.025em;
@@ -41,19 +40,20 @@
 
 .contextChips {
   display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--space-2);
-  min-width: 0;
+  gap: var(--space-1);
+  width: max-content;
+  max-width: calc(100% * 2 / 3);
 }
 
 .contextChip {
   display: inline-flex;
+  flex: 1 1 0px;
   align-items: center;
-  gap: var(--space-2);
-  max-width: 300px;
+  gap: var(--space-1);
   min-width: 0;
-  height: 28px;
+  max-width: max-content;
+  height: 24px;
   padding: 0 var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -74,6 +74,9 @@
 }
 
 .chatSurface {
+  --composer-inset: var(--space-3);
+  --history-rail-width: 32px;
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -86,10 +89,16 @@
 }
 
 .messages {
+  --message-gutter: var(--space-3);
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--space-5);
+  padding: var(--message-gutter);
+  padding-block-end: calc(var(--composer-height, 72px) + var(--composer-inset) + var(--message-gutter));
+}
+
+.chatSurface:has(.historyRail) .messages {
+  padding-inline-end: calc(var(--message-gutter) + var(--history-rail-width));
 }
 
 .messages:has(.emptyChat) {
@@ -501,10 +510,23 @@
 }
 
 .composerArea {
-  flex: 0 0 auto;
-  width: min(100%, 840px);
-  align-self: center;
-  padding: var(--space-3) var(--space-4) var(--space-2);
+  position: absolute;
+  inset-inline: var(--composer-inset);
+  inset-block-end: var(--composer-inset);
+  z-index: 1;
+  max-inline-size: 840px;
+  margin-inline: auto;
+  padding: var(--space-2) var(--space-2) var(--space-1) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  box-shadow: 0 3px 16px rgb(24 45 50 / 7%);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.composerArea:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-light);
 }
 
 .composerHint {
@@ -518,17 +540,6 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-xl);
-  background: var(--color-background);
-  box-shadow: 0 3px 16px rgb(24 45 50 / 7%);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.composerBox:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-light);
 }
 
 textarea.composerInput {
@@ -543,10 +554,80 @@ textarea.composerInput:focus {
 }
 
 .composerShortcuts {
-  margin-top: var(--space-2);
+  margin-top: var(--space-1);
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   text-align: center;
+}
+
+.historyRail {
+  position: absolute;
+  inset-block: 0 calc(var(--composer-height, 72px) + var(--composer-inset));
+  inset-inline-end: var(--space-4);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.historyTrigger {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  width: var(--history-rail-width);
+  min-height: var(--history-rail-width);
+  max-height: 100%;
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.historyTrigger:hover,
+.historyTrigger[aria-expanded='true'] {
+  background: var(--color-background-secondary);
+}
+
+.historyMark {
+  display: grid;
+  flex: 0 0 9px;
+  place-items: center;
+}
+
+.historyMark::after {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-text-disabled);
+  content: '';
+}
+
+.historyMark[data-highlighted]::after {
+  width: 20px;
+  background: var(--color-primary);
+}
+
+.historyMenu {
+  width: min(300px, calc(100vw - 80px));
+  max-height: min(360px, 65dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.historyItemContent {
+  min-width: 0;
+}
+
+.historyPrompt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Chat sidebar */
@@ -554,8 +635,8 @@ textarea.composerInput:focus {
 .conversationList {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-1);
-  margin: var(--space-2) 0 0;
+  gap: 2px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -570,8 +651,8 @@ textarea.composerInput:focus {
 .conversationItem {
   display: block;
   width: 100%;
-  padding: var(--space-1) var(--space-2);
-  min-height: 30px;
+  padding: 2px 6px;
+  min-height: 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -606,7 +687,6 @@ textarea.composerInput:focus {
 }
 
 .sessionStatus {
-  margin-top: var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
@@ -631,9 +711,9 @@ textarea.composerInput:focus {
 .contextSummary {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   min-width: 0;
-  padding: 7px 8px;
+  padding: var(--space-1) 6px;
   border-radius: inherit;
   background: var(--color-background-secondary);
   cursor: pointer;
@@ -674,7 +754,7 @@ textarea.composerInput:focus {
 }
 
 .contextSettings > section {
-  padding: var(--space-2) var(--space-2) var(--space-3);
+  padding-inline: 6px;
 }
 
 .contextActions {
@@ -682,7 +762,7 @@ textarea.composerInput:focus {
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 2px 6px;
   border-bottom: 1px solid var(--color-border);
 }
 
@@ -691,7 +771,7 @@ textarea.composerInput:focus {
 }
 
 .contextStatus {
-  padding: var(--space-2);
+  padding: var(--space-1) 6px;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
@@ -701,9 +781,9 @@ textarea.composerInput:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  flex: 0 0 26px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
   border-radius: var(--radius-sm);
   color: var(--color-primary);
   background: var(--color-primary-light);
@@ -714,8 +794,8 @@ textarea.composerInput:focus {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
+  line-height: 1.25;
 }
 
 .contextFileName {
@@ -737,33 +817,20 @@ textarea.composerInput:focus {
 }
 
 @media (max-width: 800px) {
-  .composerArea {
-    padding-inline: var(--space-2);
-  }
-
-  .page {
-    padding: var(--space-3);
-  }
-
-  .pageHeader {
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-
-  .pageHeader h1 {
-    font-size: 20px;
-  }
-
-  .contextChip {
-    max-width: 100%;
-  }
-
   .contextChips {
     justify-content: flex-start;
   }
 
+  .contextChip {
+    padding-inline: var(--space-1);
+  }
+
+  .chatSurface {
+    --composer-inset: var(--space-2);
+  }
+
   .messages {
-    padding: var(--space-3);
+    --message-gutter: var(--space-2);
   }
 
   .messageRow {
