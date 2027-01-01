@@ -105,10 +105,11 @@ const REGIONAL = {
   cache_hit: false,
 }
 
-function renderAtWorkspace() {
+async function renderAtWorkspace() {
   const router = createMemoryRouter(appRoutes, {
     initialEntries: ['/workspace'],
   })
+  await waitFor(() => expect(router.state.initialized).toBe(true))
   return { router, ...render(<RouterProvider router={router} />) }
 }
 
@@ -137,7 +138,7 @@ async function openDataset(
   user: ReturnType<typeof userEvent.setup>,
   variableName: string,
 ) {
-  renderAtWorkspace()
+  await renderAtWorkspace()
   await screen.findByText('API 在线')
   await user.click(
     await screen.findByRole('button', { name: /climate3d\.nc/ }),
@@ -266,7 +267,7 @@ describe('spatial analysis workspace', () => {
         significant: [[true, false], [false, true]],
       })),
     })
-    renderAtWorkspace()
+    await renderAtWorkspace()
     await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
     await openAnalysis(user, '空间相关')
     await user.selectOptions(screen.getByLabelText('方法'), 'lag-correlation')
@@ -299,7 +300,7 @@ describe('spatial analysis workspace', () => {
     mocks.getSpatialAnalysis.mockResolvedValue({
       ...response, method, reference_variable: 'temperature', layers: [{ ...field, key, label }],
     })
-    renderAtWorkspace()
+    await renderAtWorkspace()
     await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
     await openAnalysis(user, view)
 
@@ -340,7 +341,7 @@ describe('spatial analysis workspace', () => {
         name: 'region', dimensions: ['region', 'latitude', 'longitude'], shape: [2, 2, 2], dtype: 'float64', attributes: {},
       }],
     })
-    renderAtWorkspace()
+    await renderAtWorkspace()
     await user.click(await screen.findByRole('button', { name: /climate3d\.nc/ }))
     await openAnalysis(user, '空间相关')
 
@@ -1226,7 +1227,7 @@ describe('workspace ECharts views with real API requests', () => {
     ])
   })
 
-  it('switches field types beside the colorbar settings and uses a separate baseline for differences', async () => {
+  it('switches field types above the map and uses a separate baseline for differences', async () => {
     const user = userEvent.setup()
     let finishStd!: (data: typeof CLIMATOLOGY) => void
     mocks.getSpatialField.mockResolvedValueOnce(CLIMATOLOGY)
@@ -1244,7 +1245,9 @@ describe('workspace ECharts views with real API requests', () => {
     expect(method).toHaveValue('climatology')
     expect(within(map).getByLabelText('色标')).toBeVisible()
     const appearance = screen.getByRole('form', { name: '空间场绘图设置' })
-    expect(appearance.nextElementSibling).toContainElement(method)
+    expect(screen.getByRole('group', { name: '空间场计算' })).toContainElement(method)
+    expect(method.compareDocumentPosition(map)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(map.compareDocumentPosition(appearance)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     await user.selectOptions(method, 'std')
     const selection = {
       variable: 'temperature',

@@ -44,29 +44,33 @@ export function EmdResult({ result }: { result: EmdResponse }) {
   ]
   return (
     <div className={workspaceStyles.chartPanel}>
-      <AnalysisResultHeader title={`${method} 分解结果`} result={result} />
-      <DataExportButton label={`${method} 分解结果`} data={{
-        filename: `${result.variable}-${method}-分解`,
-        axes: [
-          { name: 'time', values: result.time, units: typeof result.time[0] === 'number' ? result.time_unit : null },
-          ...(components.length ? [{ name: 'component', values: components.map(({ name }) => name) }] : []),
-        ],
-        fields: [
-          ...plots.map(({ name, values }) => ({ name, values, units: result.unit, axes: [0] })),
-          ...(components.length ? varianceFields.map((field) => ({ ...field, axes: [1], units: '1' })) : []),
-        ],
-        attributes: {
-          source_variable: result.variable,
-          method: result.method,
-          ...(result.noise_width !== null && { noise_width: result.noise_width }),
-        },
-      }} />
+      <div className={styles.resultHeader}>
+        <AnalysisResultHeader title={`${method} 分解结果`} result={result} />
+        <div className={styles.resultActions}>
+          <DataExportButton label={`${method} 分解结果`} data={{
+            filename: `${result.variable}-${method}-分解`,
+            axes: [
+              { name: 'time', values: result.time, units: typeof result.time[0] === 'number' ? result.time_unit : null },
+              ...(components.length ? [{ name: 'component', values: components.map(({ name }) => name) }] : []),
+            ],
+            fields: [
+              ...plots.map(({ name, values }) => ({ name, values, units: result.unit, axes: [0] })),
+              ...(components.length ? varianceFields.map((field) => ({ ...field, axes: [1], units: '1' })) : []),
+            ],
+            attributes: {
+              source_variable: result.variable,
+              method: result.method,
+              ...(result.noise_width !== null && { noise_width: result.noise_width }),
+            },
+          }} />
+        </div>
+      </div>
       {result.noise_width !== null && <span className={styles.hint}>噪声宽度 {formatNumberValue(result.noise_width, 6)}</span>}
       {components.length === 0
         ? <span className={styles.hint}>所选序列没有可分解的分量。</span>
-        : <section>
-            <h3 className={workspaceStyles.resultTitle}>方差贡献</h3>
-            <EChartBox ariaLabel="方差贡献柱状图" height={280} option={buildVarianceContributionOption(
+        : <section className={styles.componentPanel}>
+            <EChartBox heading={<h4 className={styles.componentTitle}>方差贡献</h4>}
+              ariaLabel="方差贡献柱状图" height={280} option={buildVarianceContributionOption(
               components.map(({ label, contribution }) => ({ label, normalizedRatio: contribution.normalized_ratio })),
             )} exportData={{
               filename: `${result.variable}-${method}-方差贡献`,
@@ -75,14 +79,18 @@ export function EmdResult({ result }: { result: EmdResponse }) {
             }} />
           </section>}
       {plots.map(({ name, label, values, contribution }) => (
-        <article key={name} aria-label={label}>
-          {contribution && (
-            <div className={`${styles.hint} ${styles.componentVariance}`}>
-              <span>原始方差占比 {formatVarianceRatio(contribution.original_ratio)}</span>
-              <span>归一化方差占比 {formatVarianceRatio(contribution.normalized_ratio)}</span>
-            </div>
-          )}
-          <EChartBox ariaLabel={label} height={220} option={buildLineOption({
+        <article className={styles.componentPanel} key={name} aria-label={label}>
+          <EChartBox heading={(
+            <header>
+              <h4 className={styles.componentTitle}>{label}</h4>
+              {contribution && (
+                <div className={styles.componentVariance}>
+                  <span>原始方差占比 {formatVarianceRatio(contribution.original_ratio)}</span>
+                  <span>归一化方差占比 {formatVarianceRatio(contribution.normalized_ratio)}</span>
+                </div>
+              )}
+            </header>
+          )} ariaLabel={label} height={220} option={buildLineOption({
             xValues: result.time, yValues: values, xName: '时间', seriesName: label, units: result.unit,
           })} exportData={{
             filename: `${result.variable}-${method}-${name}`,
@@ -114,8 +122,8 @@ export function SummaryResult({ result }: { result: SummaryResponse }) {
   ]
   return (
     <div className={workspaceStyles.chartPanel}>
-      <AnalysisResultHeader title="描述统计结果" result={result} />
-      <EChartBox option={option} height={280} ariaLabel="样本分布直方图" exportData={{
+      <EChartBox heading={<AnalysisResultHeader title="描述统计结果" result={result} />}
+        option={option} height={280} ariaLabel="样本分布直方图" exportData={{
         filename: `${result.variable}-直方图`,
         axes: [{ name: 'bin', values: result.histogram.counts.map((_, index) => index + 1) }],
         fields: [
@@ -180,7 +188,7 @@ function SpectrumPeaksTable({ peaks, unit, powerLabel, levelLabel, minimumLevel 
   peaks: SpectrumPeak[]; unit: string; powerLabel: string; levelLabel: string; minimumLevel: string
 }) {
   return (
-    <div className={styles.peakTableWrap}>
+    <div className={styles.peakTableWrap} role="region" aria-label="显著性峰值表格" tabIndex={0}>
       <table className={styles.peakTable}>
         <caption>显著性峰值</caption>
         <thead>
@@ -334,9 +342,12 @@ export function PeriodResult({ result }: { result: PeriodResponse }) {
       <AnalysisResultHeader title="周期识别结果" result={result} />
       <p className={styles.hint}>目标周期 {formatNumberValue(min, 6)} – {formatNumberValue(max, 6)} {unit} · 置信水平 {confidence}%</p>
       {result.period !== null && result.significance && (
-        <p className={styles.hint}>
-          最强候选周期 {formatNumberValue(result.period, 6)} {unit} · p 值 {formatNumberValue(result.significance.p_value, 6)}
-          {' · '}{result.significance.significant ? '达到显著性阈值' : '未达到显著性阈值'}
+        <p className={styles.periodFinding}>
+          <strong>最强候选周期 {formatNumberValue(result.period, 6)} {unit}</strong>
+          <span>p 值 {formatNumberValue(result.significance.p_value, 6)}</span>
+          <span data-significant={result.significance.significant}>
+            {result.significance.significant ? '达到显著性阈值' : '未达到显著性阈值'}
+          </span>
         </p>
       )}
       <div className={styles.periodTables}>

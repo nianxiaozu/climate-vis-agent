@@ -1,3 +1,4 @@
+import { PlusOutlined } from '@ant-design/icons'
 import { useEffect, useRef } from 'react'
 
 import { AppButton } from '../components/common/AppButton'
@@ -10,7 +11,7 @@ import { useDatasetSession } from '../features/workspace/DatasetSessionContext'
 import styles from '../features/chat/chat.module.css'
 
 export function ChatPage() {
-  const { phase, isDeleting } = useDatasetSession()
+  const { phase, isDeleting, openDatasetPicker } = useDatasetSession()
   const { activeId, entries, controls } = useChatData()
   const dataset = entries.find((entry) => entry.dataset.dataset_id === activeId)?.dataset
   const current = activeId ? controls[activeId] : undefined
@@ -59,10 +60,15 @@ export function ChatPage() {
       <header className={styles.pageHeader}>
         <h1>Climate Agent</h1>
         <div className={styles.contextChips}>
-          <div className={styles.contextChip}>
-            <span className={styles.contextChipLabel}>当前数据集</span>
-            <span className={styles.contextChipValue} title={dataset?.filename}>{dataset?.filename ?? '未选择'}</span>
-          </div>
+          {dataset ? (
+            <div className={styles.contextChip}>
+              <span className={styles.contextChipLabel}>当前数据集</span>
+              <span className={styles.contextChipValue} title={dataset.filename}>{dataset.filename}</span>
+            </div>
+          ) : (
+            <AppButton size="small" icon={<PlusOutlined />} aria-haspopup="dialog"
+              disabled={phase !== 'idle' || isDeleting} onClick={openDatasetPicker}>选择数据集</AppButton>
+          )}
           {dataset && <div className={styles.contextChip}>
             <span className={styles.contextChipLabel}>当前变量</span>
             <span className={styles.contextChipValue} title={selectedVariable?.name}>{selectedVariable?.name ?? '未选择'}</span>
@@ -99,7 +105,7 @@ export function ChatPage() {
             <ol className={styles.turns}>
               {turns.map((turn) => <ChatTurnView key={turn.localId ?? turn.id} turn={turn} />)}
             </ol>
-          ) : !historyLoading && !historyError && <ChatEmptyState />}
+          ) : !historyLoading && !historyError && <ChatEmptyState hasDataset={Boolean(dataset)} />}
         </div>
 
         <ChatComposer onSend={sendMessage} blockedReason={blockedReason} />

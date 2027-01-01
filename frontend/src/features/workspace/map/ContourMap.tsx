@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import { ChartExport } from '../../../components/charts/ChartExport'
 import type { ChartData } from '../../../components/charts/chartData'
@@ -121,13 +121,14 @@ function MapPlot({ grid, scale, units, significant, formatValue, showColorbar = 
   )
 }
 
-export function ContourMap({ label, exportData, getSharedColorbar, ...options }: MapOptions & {
+export function ContourMap({ label, exportData, heading, getSharedColorbar, ...options }: MapOptions & {
   label: string
   exportData: ChartData
+  heading?: ReactNode
   getSharedColorbar?: () => HTMLElement | null
 }) {
   return (
-    <ChartExport label={label} data={exportData} getSharedColorbar={getSharedColorbar}>
+    <ChartExport label={label} data={exportData} heading={heading} getSharedColorbar={getSharedColorbar}>
       <div role="img" aria-label={label}><MapPlot {...options} /></div>
     </ChartExport>
   )

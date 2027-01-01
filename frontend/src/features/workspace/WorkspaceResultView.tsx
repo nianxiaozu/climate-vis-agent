@@ -59,7 +59,11 @@ type LoadedResult = Awaited<ReturnType<typeof loadResult>>
 
 interface SpatialPlot {
   range: ColorRange
-  render: (scale: ColorScale) => ReactNode
+  render: (scale: ColorScale, heading: ReactNode) => ReactNode
+}
+
+function emptySpatialPlot(heading: ReactNode) {
+  return <>{heading}<EmptyState title="没有可绘制的数值" /></>
 }
 
 function prepareMap(field: SpatialField, label: string, exportData: ChartData): SpatialPlot | null {
@@ -67,7 +71,8 @@ function prepareMap(field: SpatialField, label: string, exportData: ChartData): 
   if (!grid) return null
   return {
     range: { min: grid.min, max: grid.max },
-    render: (scale) => <ContourMap grid={grid} scale={scale} label={label} units={field.units} exportData={exportData} />,
+    render: (scale, heading) => <ContourMap grid={grid} scale={scale} label={label} units={field.units}
+      exportData={exportData} heading={heading} />,
   }
 }
 
@@ -119,7 +124,7 @@ function prepareSpatialPlot(
 
   return {
     range,
-    render: (scale) => dense ? (
+    render: (scale, heading) => dense ? (
       <DenseMatrixPlot
         x={{ name: xName, coordinates: xValues }}
         y={{ name: yName, coordinates: yValues }}
@@ -127,6 +132,7 @@ function prepareSpatialPlot(
         units={units}
         scale={scale}
         exportData={exportData}
+        heading={heading}
       />
     ) : (
       <EChartBox
@@ -134,6 +140,7 @@ function prepareSpatialPlot(
         height={370}
         ariaLabel="二维空间场 ECharts 图"
         exportData={exportData}
+        heading={heading}
         footer={<FieldColorbar scale={scale} />}
       />
     ),
@@ -144,13 +151,13 @@ function ResultPlot({
   result,
   variable,
   mapping,
-  spatialPlot,
+  renderSpatialPlot,
   plotLabel,
 }: {
   result: LoadedResult
   variable: string
   mapping: Record<RoleKey, string | null>
-  spatialPlot?: ReactNode
+  renderSpatialPlot?: (heading: ReactNode) => ReactNode
   plotLabel?: string
 }) {
   const title = result.data.long_name || variable
@@ -159,40 +166,32 @@ function ResultPlot({
   switch (result.kind) {
     case 'spatial-field': {
       const baseline = result.data.baseline_time_range
-      return (
-        <>
-          <ResultHeader title={title} meta={[
-            FIELD_LABELS[result.method],
-            `时间步 ${result.data.time_count}`,
-            baseline && `当前时段均值减去基准时段均值（${baseline.join(' – ')}）`,
-          ].filter(Boolean).join(' · ') + unit} />
-          {spatialPlot}
-        </>
-      )
+      const heading = <ResultHeader title={title} meta={[
+        FIELD_LABELS[result.method],
+        `时间步 ${result.data.time_count}`,
+        baseline && `当前时段均值减去基准时段均值（${baseline.join(' – ')}）`,
+      ].filter(Boolean).join(' · ') + unit} />
+      return renderSpatialPlot ? renderSpatialPlot(heading) : heading
     }
     case 'regional-mean': {
       const data = result.data
       const valueUnit = data.units ? ` ${data.units}` : ''
       return (
-        <>
-          <ResultHeader
-            title={title}
-            meta={`区域平均 · 整体均值 ${formatNumberValue(data.overall_mean)}${valueUnit} · ${data.time.length} 个时间步`}
-          />
-          <EChartBox
-            option={buildLineOption({
-              xValues: data.time,
-              yValues: data.values,
-              xName: 'time',
-              seriesName: variable,
-              units: data.units,
-            })}
-            height={380}
-            ariaLabel="区域平均序列 ECharts 图"
-            exportData={{ filename: `${variable}-区域平均`, axes: [{ name: 'time', values: data.time }],
-              fields: [{ name: variable, values: data.values, units: data.units }] }}
-          />
-        </>
+        <EChartBox
+          heading={<ResultHeader title={title}
+            meta={`区域平均 · 整体均值 ${formatNumberValue(data.overall_mean)}${valueUnit} · ${data.time.length} 个时间步`} />}
+          option={buildLineOption({
+            xValues: data.time,
+            yValues: data.values,
+            xName: 'time',
+            seriesName: variable,
+            units: data.units,
+          })}
+          height={380}
+          ariaLabel="区域平均序列 ECharts 图"
+          exportData={{ filename: `${variable}-区域平均`, axes: [{ name: 'time', values: data.time }],
+            fields: [{ name: variable, values: data.values, units: data.units }] }}
+        />
       )
     }
     case 'variable': {
@@ -201,27 +200,25 @@ function ResultPlot({
       const summary = reduceDims.length
         ? `对 ${reduceDims.join('、')} 求平均 · 形状 ${shape}`
         : `形状 ${shape}`
+      const heading = <ResultHeader title={title} meta={[plotLabel, summary + unit].filter(Boolean).join(' · ')} />
+      if (renderSpatialPlot) return renderSpatialPlot(heading)
       const xValues = getVariableCoordinate(data, data.dims[0])
       const yValues = asNumericVector(data.values)
       return (
-        <>
-          <ResultHeader title={title} meta={[plotLabel, summary + unit].filter(Boolean).join(' · ')} />
-          {spatialPlot ?? (
-            <EChartBox
-              option={buildLineOption({
-                xValues,
-                yValues,
-                xName: dimensionLabel(mapping, data.dims[0]),
-                seriesName: data.variable,
-                units: data.units,
-              })}
-              height={380}
-              ariaLabel="变量序列 ECharts 图"
-              exportData={{ filename: `${variable}-序列`, axes: [{ name: data.dims[0], values: xValues }],
-                fields: [{ name: data.variable, values: yValues, units: data.units }] }}
-            />
-          )}
-        </>
+        <EChartBox
+          heading={heading}
+          option={buildLineOption({
+            xValues,
+            yValues,
+            xName: dimensionLabel(mapping, data.dims[0]),
+            seriesName: data.variable,
+            units: data.units,
+          })}
+          height={380}
+          ariaLabel="变量序列 ECharts 图"
+          exportData={{ filename: `${variable}-序列`, axes: [{ name: data.dims[0], values: xValues }],
+            fields: [{ name: data.variable, values: yValues, units: data.units }] }}
+        />
       )
     }
   }
@@ -243,11 +240,11 @@ export function VariablePreviewPlot({ data, mapping, reduceDims, plotLabel }: {
     return <ResultPlot result={result} mapping={mapping} variable={data.variable} plotLabel={plotLabel} />
   }
   if (!spatial) return <ResultPlot result={result} mapping={mapping} variable={data.variable}
-    plotLabel={plotLabel} spatialPlot={<EmptyState title="没有可绘制的数值" />} />
+    plotLabel={plotLabel} renderSpatialPlot={emptySpatialPlot} />
   return (
     <FieldAppearance range={spatial.range}>
       {(scale) => <ResultPlot result={result} mapping={mapping} variable={data.variable} plotLabel={plotLabel}
-        spatialPlot={scale && spatial.render(scale)} />}
+        renderSpatialPlot={scale ? (heading) => spatial.render(scale, heading) : emptySpatialPlot} />}
     </FieldAppearance>
   )
 }
@@ -305,23 +302,19 @@ function WorkspaceVariableResult({ view, datasetId, analysis }: {
     if (query.error) return <RequestError {...query.error} onRetry={query.reload} />
     if (!query.data) return null
 
-    const plot = view === 'map'
-      ? spatialPlot && scale ? spatialPlot.render(scale) : <EmptyState title="没有可绘制的数值" />
-      : undefined
-    return <ResultPlot result={query.data} variable={variable} mapping={roleMapping} spatialPlot={plot} />
+    const renderSpatialPlot = view === 'map' ? (heading: ReactNode) => (
+      spatialPlot && scale ? spatialPlot.render(scale, heading) : emptySpatialPlot(heading)
+    ) : undefined
+    return <ResultPlot result={query.data} variable={variable} mapping={roleMapping} renderSpatialPlot={renderSpatialPlot} />
   }
 
   return (
     <div className={styles.chartPanel}>
+      {view === 'map' && plan.kind === 'spatial-field' && (
+        <SpatialFieldControls method={method} onMethod={setMethod} onBaseline={setBaseline} />
+      )}
       {view === 'map' ? (
-        <FieldAppearance
-          range={spatialPlot?.range ?? null}
-          controls={plan.kind === 'spatial-field' && (
-            <SpatialFieldControls method={method} onMethod={setMethod} onBaseline={setBaseline} />
-          )}
-        >
-          {renderResult}
-        </FieldAppearance>
+        <FieldAppearance range={spatialPlot?.range ?? null}>{renderResult}</FieldAppearance>
       ) : renderResult()}
     </div>
   )

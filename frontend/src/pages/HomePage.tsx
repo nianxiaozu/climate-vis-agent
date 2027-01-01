@@ -3,16 +3,11 @@ import { Link } from 'react-router-dom'
 
 import { AvatarCircle, UserAvatar } from '../components/common/UserAvatar'
 import { ApiStatusBadge } from '../components/layout/ApiStatusBadge'
-import { HomePointerTrail } from './HomePointerTrail'
 import styles from './home.module.css'
 
 export function HomePage() {
   return (
     <div className={styles.home}>
-      <div className={styles.backdrop} aria-hidden="true">
-        <img src="/home-glacier.jpg" alt="" width={1672} height={941} fetchPriority="high" />
-      </div>
-      <HomePointerTrail />
       <header className={styles.header}>
         <div className={styles.headerInner}>
           <div className={styles.brand}>
@@ -30,8 +25,13 @@ export function HomePage() {
 
       <main className={styles.main}>
         <section className={styles.hero} aria-labelledby="home-title">
-          <h1 id="home-title">古气候数据 <span>分析与可视化</span></h1>
-          <p>面向 NetCDF 气候数据的交互式研究平台。</p>
+          <div className={styles.heroCopy}>
+            <h1 id="home-title">古气候数据 <span>分析与可视化</span></h1>
+            <p>导入 NetCDF 气候数据，探索时间序列与空间场，或用自然语言发起分析。</p>
+          </div>
+          <div className={styles.heroPhoto}>
+            <img src="/home-glacier.jpg" alt="" width={1672} height={941} fetchPriority="high" />
+          </div>
         </section>
 
         <nav className={styles.destinations} aria-label="选择分析方式">
@@ -39,7 +39,7 @@ export function HomePage() {
             <span className={styles.destinationIcon}><LineChartOutlined aria-hidden="true" /></span>
             <div className={styles.destinationCopy}>
               <h2 id="home-workspace-title">数据工作台</h2>
-              <p id="home-workspace-description">导入数据集，查看变量、时间序列和空间场。</p>
+              <p id="home-workspace-description">查看变量、绘制图表并执行时空分析。</p>
             </div>
             <ArrowRightOutlined className={styles.destinationArrow} aria-hidden="true" />
           </Link>
@@ -47,7 +47,7 @@ export function HomePage() {
             <span className={`${styles.destinationIcon} ${styles.agentIcon}`}><MessageOutlined aria-hidden="true" /></span>
             <div className={styles.destinationCopy}>
               <h2 id="home-agent-title">Climate Agent</h2>
-              <p id="home-agent-description">用自然语言发起分析，查看计算过程和生成的图表。</p>
+              <p id="home-agent-description">跟踪分析过程，查看结果和图表。</p>
             </div>
             <ArrowRightOutlined className={styles.destinationArrow} aria-hidden="true" />
           </Link>

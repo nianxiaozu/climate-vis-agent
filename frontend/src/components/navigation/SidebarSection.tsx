@@ -17,13 +17,14 @@ interface SidebarSectionProps {
   docked?: boolean
   fill?: boolean
   heightStorageKey?: string
+  defaultHeightRatio?: number
   children: ReactNode
 }
 
-function loadHeightRatio(storageKey?: string) {
-  if (!storageKey || typeof window === 'undefined') return DEFAULT_HEIGHT_RATIO
+function loadHeightRatio(defaultRatio: number, storageKey?: string) {
+  if (!storageKey || typeof window === 'undefined') return defaultRatio
   const storedRatio = Number(window.localStorage.getItem(storageKey))
-  return storedRatio > 0 && storedRatio <= MAX_HEIGHT_RATIO ? storedRatio : DEFAULT_HEIGHT_RATIO
+  return storedRatio > 0 && storedRatio <= MAX_HEIGHT_RATIO ? storedRatio : defaultRatio
 }
 
 export function SidebarSection({
@@ -32,10 +33,11 @@ export function SidebarSection({
   docked = false,
   fill = false,
   heightStorageKey,
+  defaultHeightRatio = DEFAULT_HEIGHT_RATIO,
   children,
 }: SidebarSectionProps) {
   const [expanded, setExpanded] = useState(true)
-  const [heightRatio, setHeightRatio] = useState(() => loadHeightRatio(heightStorageKey))
+  const [heightRatio, setHeightRatio] = useState(() => loadHeightRatio(defaultHeightRatio, heightStorageKey))
   const sectionRef = useRef<HTMLElement>(null)
   const bodyId = useId()
   const collapsed = docked && !expanded

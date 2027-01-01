@@ -16,12 +16,19 @@ import styles from './navigation.module.css'
 const TOOLBAR_GAP = 2
 type ToolbarMenuId = ToolbarGroupId | 'more'
 
-export function Toolbar(menuContext: FeatureMenuContext) {
+export function Toolbar({ onFeatureSelect, ...menuState }: FeatureMenuContext) {
   const [visibleCount, setVisibleCount] = useState(TOOLBAR_GROUPS.length)
   const [openMenu, setOpenMenu] = useState<ToolbarMenuId | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const moreMeasureRef = useRef<HTMLSpanElement>(null)
+  const menuContext: FeatureMenuContext = {
+    ...menuState,
+    onFeatureSelect(feature) {
+      setOpenMenu(null)
+      onFeatureSelect(feature)
+    },
+  }
 
   useLayoutEffect(() => {
     const row = rowRef.current

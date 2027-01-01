@@ -8,6 +8,7 @@ import {
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ConfigProvider } from 'antd'
+import type { ReactNode } from 'react'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -48,7 +49,7 @@ vi.mock('../api/client', async (importOriginal) => {
 })
 
 vi.mock('../components/charts/EChartBox', () => ({
-  EChartBox: ({ ariaLabel }: { ariaLabel: string }) => <div role="img" aria-label={ariaLabel} />,
+  EChartBox: ({ ariaLabel, heading }: { ariaLabel: string; heading?: ReactNode }) => <>{heading}<div role="img" aria-label={ariaLabel} /></>,
 }))
 
 import { ApiError } from '../api/client'
@@ -112,8 +113,9 @@ function chooseFile(container: HTMLElement, file: File): void {
   fireEvent.change(input, { target: { files: [file] } })
 }
 
-function renderAt(initialPath = '/workspace') {
+async function renderAt(initialPath = '/workspace') {
   const router = createMemoryRouter(appRoutes, { initialEntries: [initialPath] })
+  await waitFor(() => expect(router.state.initialized).toBe(true))
   return {
     router,
     ...render(
@@ -153,19 +155,22 @@ beforeEach(() => {
 describe('Application shell', () => {
   it('opens the home page at the root and links to both analysis modes', async () => {
     const user = userEvent.setup()
-    const { router } = renderAt('/')
+    const { router } = await renderAt('/')
 
     expect(screen.getByRole('heading', { name: /古气候数据\s*分析与可视化/, level: 1 })).toBeVisible()
     expect(screen.queryByRole('navigation', { name: '功能工具栏' })).not.toBeInTheDocument()
+    expect(mocks.getDatasetList).not.toHaveBeenCalled()
     await user.click(screen.getByRole('link', { name: '数据工作台' }))
+    expect(await screen.findByRole('heading', { name: '数据视图', level: 1 })).toBeVisible()
     expect(router.state.location.pathname).toBe('/workspace')
-    expect(screen.getByRole('heading', { name: '数据视图', level: 1 })).toBeVisible()
+    expect(mocks.getDatasetList).toHaveBeenCalledTimes(1)
 
     await user.click(screen.getByRole('link', { name: 'Cliemt Vis Agent 首页' }))
     expect(router.state.location.pathname).toBe('/')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    expect(await screen.findByRole('heading', { name: 'Climate Agent', level: 1 })).toBeVisible()
     expect(router.state.location.pathname).toBe('/chat')
-    expect(screen.getByRole('heading', { name: 'Climate Agent', level: 1 })).toBeVisible()
+    expect(mocks.getDatasetList).toHaveBeenCalledTimes(1)
   })
 
   it('opens LLM settings from the home avatar and keeps an existing key on ordinary edits', async () => {
@@ -173,7 +178,7 @@ describe('Application shell', () => {
     const config = { model_name: 'first', base_url: 'https://example.com/v1', has_api_key: true, reasoning_summary: false }
     mocks.getLlmSettings.mockResolvedValue(config)
     mocks.saveLlmSettings.mockResolvedValue({ ...config, model_name: 'second' })
-    renderAt('/')
+    await renderAt('/')
     const avatar = screen.getByRole('link', { name: '用户设置' })
     expect(avatar.querySelector('img')).toHaveAttribute('src', '/api/v1/settings/avatar')
     fireEvent.error(avatar.querySelector('img')!)
@@ -198,7 +203,7 @@ describe('Application shell', () => {
     mocks.saveLlmSettings.mockReset()
     mocks.getLlmSettings.mockResolvedValue({ model_name: 'old', base_url: 'https://example.com/v1', has_api_key: true, reasoning_summary: false })
     mocks.testLlmConnection.mockRejectedValueOnce(new Error('上游 HTTP 401：密钥无效。')).mockResolvedValueOnce({ message: '连接成功' })
-    renderAt('/settings')
+    await renderAt('/settings')
     const model = await screen.findByLabelText('模型名称')
     await user.clear(model)
     await user.type(model, 'draft')
@@ -221,7 +226,7 @@ describe('Application shell', () => {
     mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
     mocks.getUserAvatarSelection.mockResolvedValueOnce({ preset: 3 }).mockResolvedValue({ preset: null })
     mocks.uploadUserAvatar.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('无法读取图片。'))
-    renderAt('/settings')
+    await renderAt('/settings')
     expect(await screen.findByRole('button', { name: '预设头像 3', pressed: true })).toBeVisible()
     const file = new File(['image data'], 'avatar.png', { type: 'image/png' })
     const input = screen.getByLabelText('选择头像图片')
@@ -243,7 +248,7 @@ describe('Application shell', () => {
     let savedPreset = 1
     mocks.getUserAvatarSelection.mockImplementation(async () => ({ preset: savedPreset }))
     mocks.selectUserAvatar.mockImplementation(async (preset: number) => { savedPreset = preset })
-    const { unmount } = renderAt('/settings')
+    const { unmount } = await renderAt('/settings')
 
     const presets = within(screen.getByRole('group', { name: '预设头像' })).getAllByRole('button')
     expect(presets.map(button => button.querySelector('img')?.getAttribute('src'))).toEqual([
@@ -264,7 +269,7 @@ describe('Application shell', () => {
     expect(screen.getByRole('link', { name: '用户设置' }).querySelector('img')).toHaveAttribute('src', updated)
 
     unmount()
-    renderAt('/settings')
+    await renderAt('/settings')
     expect(await screen.findByRole('button', { name: '预设头像 7', pressed: true })).toBeVisible()
   })
 
@@ -285,7 +290,7 @@ describe('Application shell', () => {
     try {
       mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
       mocks.uploadUserAvatar.mockResolvedValue(undefined)
-      renderAt('/settings')
+      await renderAt('/settings')
       const input = screen.getByLabelText('选择头像图片')
       const file = new File(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 64"/>'], 'avatar.svg')
       await user.upload(input, file)
@@ -311,7 +316,7 @@ describe('Application shell', () => {
     vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 1024, height: 1025, close }))
     try {
       mocks.getLlmSettings.mockResolvedValue({ model_name: '', base_url: '', has_api_key: false, reasoning_summary: false })
-      renderAt('/settings')
+      await renderAt('/settings')
       const file = new File(['image data'], 'avatar.png', { type: 'image/png' })
       await user.upload(screen.getByLabelText('选择头像图片'), file)
       expect(await screen.findByRole('alert')).toHaveTextContent('图片宽度和高度均不能超过 1024 像素。')
@@ -332,7 +337,7 @@ describe('Application shell', () => {
       next_before: null,
     })
     mocks.resetUserAvatar.mockRejectedValueOnce(new Error('无法恢复默认头像。')).mockResolvedValueOnce(undefined)
-    renderAt('/settings')
+    await renderAt('/settings')
     expect(await screen.findByRole('button', { name: '预设头像 5', pressed: true })).toBeVisible()
     const reset = screen.getByRole('button', { name: '恢复默认头像' })
     const preview = screen.getByRole('img', { name: '当前头像' })
@@ -354,7 +359,7 @@ describe('Application shell', () => {
   })
 
   it('renders the toolbar, workspace sidebar and current view name', async () => {
-    renderAt('/workspace')
+    await renderAt('/workspace')
 
     const header = within(screen.getByRole('banner'))
     const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 首页' })
@@ -386,6 +391,7 @@ describe('Application shell', () => {
       ).toBeInTheDocument()
     }
     expect(await screen.findByText('尚未上传数据集')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '上传 NetCDF 文件' })).toBeEnabled()
     expect(
       screen.queryByRole('button', { name: '选择 NetCDF 文件' }),
     ).not.toBeInTheDocument()
@@ -401,7 +407,7 @@ describe('Application shell', () => {
 
   it('marks planned toolbar entries as disabled and keeps active entries distinct', async () => {
     const user = userEvent.setup()
-    renderAt('/workspace')
+    await renderAt('/workspace')
     await screen.findByText('API 在线')
 
     await user.click(screen.getByRole('button', { name: '文件功能菜单' }))
@@ -434,7 +440,7 @@ describe('Application shell', () => {
 
   it('switches toolbar menus on hover after a click and exits on dismissal', async () => {
     const user = userEvent.setup()
-    renderAt('/workspace')
+    await renderAt('/workspace')
     await screen.findByText('API 在线')
     const file = screen.getByRole('button', { name: '文件功能菜单' })
     const data = screen.getByRole('button', { name: '数据功能菜单' })
@@ -489,7 +495,7 @@ describe('Application shell', () => {
     })
 
     const user = userEvent.setup()
-    renderAt('/workspace')
+    await renderAt('/workspace')
     await screen.findByText('API 在线')
     const file = screen.getByRole('button', { name: '文件功能菜单' })
     const data = screen.getByRole('button', { name: '数据功能菜单' })
@@ -515,7 +521,7 @@ describe('Application shell', () => {
 
   it('keeps direct view links usable and returns to data through the toolbar', async () => {
     const user = userEvent.setup()
-    const { router } = renderAt('/workspace?view=chart')
+    const { router } = await renderAt('/workspace?view=chart')
     await screen.findByText('API 在线')
 
     expect(screen.getByRole('heading', { name: '图表视图', level: 1 })).toBeVisible()
@@ -550,7 +556,7 @@ describe('Application shell', () => {
       secondDataset,
     ])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
-    renderAt('/workspace')
+    await renderAt('/workspace')
 
     await waitFor(() => expect(mocks.getDatasetList).toHaveBeenCalledTimes(1))
     expect(
@@ -560,10 +566,7 @@ describe('Application shell', () => {
       name: /sample_climate\.nc/,
     })
     expect(sampleButton).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByText('从侧边栏选择数据集')).toBeInTheDocument()
-    expect(
-      screen.getByText(/已加载 2 个已上传数据集/),
-    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '打开已有数据集' })).toBeEnabled()
     expect(mocks.getDatasetMetadata).not.toHaveBeenCalled()
 
     await user.click(sampleButton)
@@ -596,7 +599,7 @@ describe('Application shell', () => {
       coordinates: { lat: [0, 1] },
       values: [1, 2],
     })
-    renderAt()
+    await renderAt()
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
     expect(await screen.findByText('xarray.Dataset')).toBeInTheDocument()
     expect(screen.getByText(/Coordinates/)).toBeInTheDocument()
@@ -636,7 +639,7 @@ describe('Application shell', () => {
     mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
     mocks.getDatasetMetadata.mockResolvedValue({ ...METADATA, variables: [variable, ...METADATA.variables] })
     mocks.getVariablePreview.mockResolvedValue({ shape: variable.shape, values: [[[270, 271]], [[290, 291]]] })
-    renderAt()
+    await renderAt()
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
     await user.click(await screen.findByRole('button', { name: 'TS 属性与大小' }))
@@ -684,7 +687,7 @@ describe('Application shell', () => {
         datasetId === DATASET_ID ? METADATA : otherMetadata,
       ),
     )
-    renderAt('/workspace')
+    await renderAt('/workspace')
 
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
@@ -733,7 +736,7 @@ describe('Application shell', () => {
       { dataset_id: DATASET_ID, filename: 'sample_climate.nc' },
     ])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
-    const { router } = renderAt('/workspace?view=chart')
+    const { router } = await renderAt('/workspace?view=chart')
     await screen.findByRole('button', { name: /sample_climate\.nc/ })
 
     await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
@@ -764,7 +767,7 @@ describe('Application shell', () => {
       .mockResolvedValueOnce([dataset])
       .mockResolvedValueOnce([])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
-    renderAt('/workspace')
+    await renderAt('/workspace')
 
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
@@ -817,7 +820,7 @@ describe('Application shell', () => {
         code: 'DELETE_FAILED',
       }),
     )
-    renderAt('/workspace')
+    await renderAt('/workspace')
 
     await user.click(
       await screen.findByRole('button', { name: /sample_climate\.nc/ }),
@@ -866,7 +869,7 @@ describe('Application shell', () => {
     const anchorClick = vi
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined)
-    const { container } = renderAt('/workspace')
+    const { container } = await renderAt('/workspace')
     await screen.findByText('API 在线')
 
     chooseFile(container, file)
@@ -909,7 +912,7 @@ describe('Application shell', () => {
     mocks.getDatasetMetadata
       .mockReturnValueOnce(new Promise<DatasetMetadata>((resolve) => { finishFirst = resolve }))
       .mockResolvedValueOnce(METADATA)
-    const { container } = renderAt()
+    const { container } = await renderAt()
     chooseFile(container, netcdfFile('old.nc'))
     await screen.findByText('正在读取数据集结构')
     const signal = mocks.getDatasetMetadata.mock.calls[0][1] as AbortSignal
@@ -935,7 +938,7 @@ describe('Application shell', () => {
         }),
       )
       .mockResolvedValueOnce(METADATA)
-    const { container } = renderAt('/workspace')
+    const { container } = await renderAt('/workspace')
     await screen.findByText('API 在线')
 
     chooseFile(container, file)
@@ -958,7 +961,7 @@ describe('Application shell', () => {
   })
 
   it('rejects an unsupported file locally before calling upload', async () => {
-    const { container } = renderAt('/workspace')
+    const { container } = await renderAt('/workspace')
     await screen.findByText('API 在线')
 
     chooseFile(
@@ -975,7 +978,7 @@ describe('Application shell', () => {
 
   it('navigates between workspace and chat while keeping the global shell', async () => {
     const user = userEvent.setup()
-    const { router } = renderAt('/workspace?view=chart')
+    const { router } = await renderAt('/workspace?view=chart')
     await screen.findByText('API 在线')
 
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
@@ -999,10 +1002,16 @@ describe('Application shell', () => {
       screen.getByRole('textbox', { name: '消息输入' }),
     ).toBeEnabled()
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '选择数据集' })).toBeEnabled()
+    const example = '如何用 NetCDF 数据开始分析？'
+    await user.click(screen.getByRole('button', { name: example }))
+    expect(screen.getByRole('button', { name: example, pressed: true })).toBeVisible()
+    expect(screen.getByRole('textbox', { name: '消息输入' })).toHaveValue(example)
+    expect(agentSocket.chat).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: /返回工作[台区]/ })).not.toBeInTheDocument()
-    const agent = screen.getByRole('link', { name: 'Climate Agent' })
-    expect(agent).toHaveAttribute('href', '/workspace?view=chart')
-    await user.click(agent)
+    const workspace = screen.getByRole('link', { name: '数据工作台' })
+    expect(workspace).toHaveAttribute('href', '/workspace?view=chart')
+    await user.click(workspace)
 
     expect(
       await screen.findByRole('heading', { name: '图表视图', level: 1 }),
@@ -1018,7 +1027,7 @@ describe('Application shell', () => {
       ...METADATA, filename: other.filename, variables: [{ ...METADATA.variables[0], name: 'precipitation' }],
     })
     agentSocket.chat.mockResolvedValue({ status: 'completed', answer: '已读取数据。', tool_calls: [], results: [] })
-    const { router } = renderAt('/chat')
+    const { router } = await renderAt('/chat')
     const sidebar = within(screen.getByRole('complementary', { name: '对话侧栏' }))
 
     await user.click(screen.getByRole('button', { name: '数据功能菜单' }))
@@ -1072,7 +1081,7 @@ describe('Application shell', () => {
       },
     }), expect.any(AbortSignal), expect.any(Function))
 
-    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    await user.click(screen.getByRole('link', { name: '数据工作台' }))
     expect(screen.getByRole('combobox', { name: '变量选择' })).toBeDisabled()
   })
 
@@ -1082,7 +1091,7 @@ describe('Application shell', () => {
       status: 'completed', tool_calls: [], results: [],
       answer: '## 分析结果\n\n| 变量 | 单位 |\n| --- | --- |\n| `temperature` | K |',
     })
-    renderAt('/chat')
+    await renderAt('/chat')
     const draft = screen.getByRole('textbox', { name: '消息输入' })
     await user.type(draft, '**选取变量**')
     await user.keyboard('{Shift>}{Enter}{Enter}{/Shift}')
@@ -1100,7 +1109,7 @@ describe('Application shell', () => {
   it('supports modifier send shortcuts and lets Enter confirm IME composition', async () => {
     const user = userEvent.setup()
     agentSocket.chat.mockResolvedValue({ status: 'completed', answer: '收到。', tool_calls: [], results: [] })
-    renderAt('/chat')
+    await renderAt('/chat')
     await screen.findByRole('heading', { name: '开始对话' })
     const draft = screen.getByRole('textbox', { name: '消息输入' })
     await user.type(draft, '当前变量')
@@ -1150,7 +1159,7 @@ describe('Application shell', () => {
     mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: METADATA.filename }])
     mocks.getDatasetMetadata.mockResolvedValue(METADATA)
     agentSocket.chat.mockResolvedValue(response)
-    renderAt('/workspace')
+    await renderAt('/workspace')
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
 
     await screen.findByText('float32')
@@ -1200,7 +1209,7 @@ describe('Application shell', () => {
     expect(within(result).getByText('0.01')).toBeVisible()
     expect(screen.queryByRole('table', { name: '自相关峰值' })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    await user.click(screen.getByRole('link', { name: '数据工作台' }))
     expect(await screen.findByLabelText('时间范围起始')).toHaveValue('2000')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(await screen.findByText(response.answer)).toBeVisible()
@@ -1214,7 +1223,7 @@ describe('Application shell', () => {
       .mockReturnValueOnce(new Promise<AgentChatResponse>((resolve) => { finish = resolve }))
     mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION, CONVERSATION])
     sessionStorage.setItem('agent-active-conversation', CONVERSATION.id)
-    renderAt('/chat')
+    await renderAt('/chat')
     const input = screen.getByRole('textbox', { name: '消息输入' })
 
     await waitFor(() => expect(mocks.getAgentConversationHistory).toHaveBeenCalled())
@@ -1256,7 +1265,7 @@ describe('Application shell', () => {
       },
     }
     mocks.getAgentConversations.mockResolvedValue([CONVERSATION, OTHER_CONVERSATION])
-    const { unmount } = renderAt('/chat')
+    const { unmount } = await renderAt('/chat')
     await user.type(screen.getByRole('textbox', { name: '消息输入' }), '绘制时间序列')
     await user.click(screen.getByRole('button', { name: '发送' }))
 
@@ -1337,7 +1346,7 @@ describe('Application shell', () => {
       next_before: null,
     }))
     unmount()
-    renderAt('/chat')
+    await renderAt('/chat')
     const [restored] = await screen.findAllByText('中间回复')
     expect(timelineLabels()).toEqual(expectedOrder)
     expect(screen.getByText('执行过程').closest('details')).toHaveAttribute('open')
@@ -1434,7 +1443,7 @@ describe('Application shell', () => {
       }],
       next_before: null,
     })
-    renderAt('/chat')
+    await renderAt('/chat')
 
     const calls = await screen.findByRole('region', { name: '执行过程' })
     expect(within(calls).getAllByText(/使用预处理结果/)).toHaveLength(1)
@@ -1522,7 +1531,7 @@ describe('Application shell', () => {
       }],
       next_before: null,
     })
-    renderAt('/chat')
+    await renderAt('/chat')
 
     const lineCall = await screen.findByText('绘制时间序列')
     await user.click(lineCall)
@@ -1567,7 +1576,7 @@ describe('Application shell', () => {
       saved = { dimensions: { ...saved.dimensions, ...body.dimensions } }
       return buildPlot()
     })
-    renderAt()
+    await renderAt()
     await user.click(await screen.findByRole('button', { name: /sample_climate\.nc/ }))
     const mapping = (await screen.findByRole('heading', { name: '维度角色映射' })).closest('section')!
     const time = within(mapping).getByRole('combobox', { name: 'time 角色维度' })
@@ -1595,7 +1604,7 @@ describe('Application shell', () => {
     await user.click(await screen.findByText('lat', { selector: '.ant-select-item-option-content' }))
     await user.click(within(editor).getByRole('button', { name: '保存并绘图' }))
     await waitFor(() => expect(screen.getByText('完成 · 12 ms').closest('details')).not.toHaveAttribute('open'))
-    await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
+    await user.click(screen.getByRole('link', { name: '数据工作台' }))
     const updatedTime = await screen.findByRole('combobox', { name: 'time 角色维度' })
     await waitFor(() => expect(updatedTime.closest('.ant-select')).toHaveTextContent('lat'))
     expect(mocks.getDimensionMapping).toHaveBeenLastCalledWith(DATASET_ID, 'temperature', expect.any(AbortSignal))
@@ -1639,7 +1648,7 @@ describe('Application shell', () => {
     agentSocket.resumePlot
       .mockRejectedValueOnce(new ApiError('绘图暂时失败。', { status: 500, code: 'DATASET_UNAVAILABLE' }))
       .mockResolvedValueOnce(completed)
-    renderAt('/chat')
+    await renderAt('/chat')
 
     const awaitingCard = await screen.findByText('绘制空间场', { selector: 'summary span' })
     expect(awaitingCard.closest('details')).not.toHaveAttribute('open')
@@ -1694,7 +1703,7 @@ describe('Application shell', () => {
       return { turns: [turn(2, '已保存的回复')], next_before: 2 }
     })
     sessionStorage.setItem('agent-active-conversation', CONVERSATION.id)
-    renderAt('/chat')
+    await renderAt('/chat')
     expect(await screen.findByText('已保存的回复')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '加载更早消息' }))
     expect(await screen.findByText('更早的回复')).toBeVisible()
@@ -1712,7 +1721,7 @@ describe('Application shell', () => {
       if (request.create_conversation) saved.unshift({ ...OTHER_CONVERSATION, id: request.conversation_id })
       return { status: 'completed', answer: '收到。', tool_calls: [], results: [] }
     })
-    renderAt('/chat')
+    await renderAt('/chat')
     await screen.findByRole('button', { name: CONVERSATION.title })
     await user.click(screen.getByRole('button', { name: '新对话' }))
     await user.click(screen.getByRole('button', { name: '新对话' }))
@@ -1738,7 +1747,7 @@ describe('Application shell', () => {
     mocks.deleteAgentConversation.mockImplementationOnce(async () => {
       mocks.getAgentConversations.mockResolvedValue([OTHER_CONVERSATION])
     })
-    renderAt('/chat')
+    await renderAt('/chat')
     const deleteButton = await screen.findByRole('button', { name: `删除会话 ${CONVERSATION.title}` })
     await user.click(deleteButton)
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /取\s*消/ }))
@@ -1754,7 +1763,7 @@ describe('Application shell', () => {
 
   it('collapses and expands the sidebar without removing the route layout', async () => {
     const user = userEvent.setup()
-    renderAt('/workspace')
+    await renderAt('/workspace')
     await screen.findByText('API 在线')
 
     expect(
@@ -1785,7 +1794,7 @@ describe('Application shell', () => {
     localStorage.setItem(widthKey, '300')
 
     try {
-      renderAt('/workspace')
+      await renderAt('/workspace')
       await screen.findByText('API 在线')
       const sidebar = screen.getByRole('complementary')
       vi.spyOn(sidebar, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 44, 300, 800))
@@ -1812,7 +1821,7 @@ describe('Application shell', () => {
     ['/chat', '当前数据上下文', 'button', '添加数据集'],
   ])('resizes and snaps the docked sidebar section on %s', async (path, title, contentRole, contentName) => {
     const user = userEvent.setup()
-    renderAt(path)
+    await renderAt(path)
     await screen.findByText('API 在线')
     const sidebar = screen.getByRole('complementary')
     const toggle = within(sidebar).getByRole('button', { name: title })
@@ -1845,7 +1854,7 @@ describe('Application shell', () => {
     const user = userEvent.setup()
     mocks.getDatasetList.mockResolvedValue([{ dataset_id: DATASET_ID, filename: 'sample_climate.nc' }])
 
-    renderAt('/workspace')
+    await renderAt('/workspace')
     const list = await screen.findByRole('list', { name: '已上传数据集' })
     const handle = () => screen.getByRole('separator', { name: '调整当前数据集高度' })
     const sidebar = screen.getByRole('complementary')

@@ -32,6 +32,7 @@ interface EChartBoxProps {
   height?: number
   ariaLabel?: string
   exportData?: ChartData
+  heading?: ReactNode
   footer?: ReactNode
 }
 
@@ -40,6 +41,7 @@ export function EChartBox({
   height = 320,
   ariaLabel = 'ECharts 图表',
   exportData,
+  heading,
   footer,
 }: EChartBoxProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -81,7 +83,7 @@ export function EChartBox({
   }, [option])
 
   return (
-    <ChartExport label={ariaLabel} data={option ? exportData : undefined}>
+    <ChartExport label={ariaLabel} data={option ? exportData : undefined} heading={heading}>
       <div ref={containerRef} className={styles.chartBox} style={{ height }} role="img" aria-label={ariaLabel} />
       {footer}
     </ChartExport>

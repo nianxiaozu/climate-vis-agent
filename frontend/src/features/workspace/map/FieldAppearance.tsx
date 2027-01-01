@@ -16,12 +16,10 @@ type Appearance = { palette: ColorMap; levels: number; min: number | null; max: 
 export function FieldAppearance({
   range,
   children,
-  controls,
   settingsAbove = false,
 }: {
   range: ColorRange | null
   children: (scale: ColorScale | null) => ReactNode
-  controls?: ReactNode
   settingsAbove?: boolean
 }) {
   const [draft, setDraft] = useState(DEFAULT_DRAFT)
@@ -72,7 +70,7 @@ export function FieldAppearance({
   return (
     <>
       {!settingsAbove && plot}
-      <div className={styles.appearancePanel}>
+      <div className={styles.appearancePanel} data-position={settingsAbove ? 'above' : undefined}>
         <form className={styles.appearance} aria-label="空间场绘图设置" onSubmit={apply} noValidate>
           <label>
             <span>色标配色</span>
@@ -104,7 +102,6 @@ export function FieldAppearance({
           </div>
           {error && <p role="alert" className={styles.appearanceError}>{error}</p>}
         </form>
-        {controls}
       </div>
       {settingsAbove && plot}
     </>

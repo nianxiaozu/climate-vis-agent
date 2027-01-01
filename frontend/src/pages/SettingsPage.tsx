@@ -110,19 +110,23 @@ export function SettingsPage() {
   return (
     <div className={styles.page}>
       <header className={styles.header}>
-        <Link to="/" viewTransition><ArrowLeftOutlined aria-hidden="true" /> 返回主页</Link>
+        <div className={styles.headerInner}>
+          <Link to="/" viewTransition><ArrowLeftOutlined aria-hidden="true" /> 返回主页</Link>
+        </div>
       </header>
       <main className={styles.main}>
         <h1>用户设置</h1>
-        <AvatarSettings />
-        <section className={styles.card} aria-labelledby="llm-title">
-          <h2 id="llm-title">LLM 配置</h2>
-          <p>设置当前工作台的 Climate Agent 使用的模型服务。</p>
-          {saved ? <ModelForm saved={saved} onSave={setSaved} /> : error ? (
-            <Alert type="error" showIcon title={error}
-              action={<AppButton onClick={() => setAttempt(value => value + 1)}>重试</AppButton>} />
-          ) : <span role="status">正在读取配置…</span>}
-        </section>
+        <div className={styles.sections}>
+          <AvatarSettings />
+          <section className={styles.card} aria-labelledby="llm-title">
+            <h2 id="llm-title">LLM 配置</h2>
+            <p>设置当前工作台的 Climate Agent 使用的模型服务。</p>
+            {saved ? <ModelForm saved={saved} onSave={setSaved} /> : error ? (
+              <Alert type="error" showIcon title={error}
+                action={<AppButton onClick={() => setAttempt(value => value + 1)}>重试</AppButton>} />
+            ) : <span role="status">正在读取配置…</span>}
+          </section>
+        </div>
       </main>
     </div>
   )

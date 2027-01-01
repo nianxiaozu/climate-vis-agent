@@ -1,5 +1,6 @@
 import {
   FolderOutlined,
+  MessageOutlined,
   RobotOutlined,
 } from '@ant-design/icons'
 import type { ReactNode } from 'react'
@@ -13,6 +14,7 @@ export function AppHeader({ children }: { children: ReactNode }) {
   const isChat = location.pathname.startsWith('/chat')
   const workspaceSearch = typeof location.state?.workspaceSearch === 'string' ? location.state.workspaceSearch : ''
   const agentAction = isChat ? '切换到工作区' : '切换到 Agent'
+  const destination = isChat ? '数据工作台' : 'Climate Agent'
 
   return (
     <header className={styles.header}>
@@ -25,8 +27,8 @@ export function AppHeader({ children }: { children: ReactNode }) {
         <img
           src="/favicon.svg"
           alt=""
-          width={22}
-          height={22}
+          width={24}
+          height={24}
           className={styles.brandMark}
         />
         <span className={styles.brandName}>Cliemt Vis Agent</span>
@@ -36,21 +38,21 @@ export function AppHeader({ children }: { children: ReactNode }) {
 
       <div className={styles.headerRight}>
         <span className={styles.workspaceIdentity}>
-          <FolderOutlined aria-hidden="true" />
-          <span>工作区</span>
+          {isChat ? <MessageOutlined aria-hidden="true" /> : <FolderOutlined aria-hidden="true" />}
+          <span>{isChat ? '对话' : '工作区'}</span>
         </span>
         <ApiStatusBadge />
         <Link
           to={isChat ? { pathname: '/workspace', search: workspaceSearch } : '/chat'}
           state={isChat ? undefined : { workspaceSearch: location.search }}
           viewTransition
-          className={`${styles.agentLink} ${isChat ? styles.agentLinkActive : ''}`}
-          aria-label="Climate Agent"
+          className={styles.modeLink}
+          aria-label={destination}
           aria-description={agentAction}
           title={agentAction}
         >
-          <RobotOutlined aria-hidden="true" />
-          <span className={styles.agentLabel}>Climate Agent</span>
+          {isChat ? <FolderOutlined aria-hidden="true" /> : <RobotOutlined aria-hidden="true" />}
+          <span className={styles.modeLabel}>{destination}</span>
         </Link>
       </div>
     </header>

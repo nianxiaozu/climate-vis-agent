@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 import type { CoordinateValue } from '../../../api/types'
 import { ChartExport } from '../../../components/charts/ChartExport'
@@ -29,7 +29,7 @@ function ticks(axis: Axis, pixels: number, spacing: number) {
 }
 
 export function DenseMatrixPlot({
-  x, y, values, units, scale, exportData,
+  x, y, values, units, scale, exportData, heading,
 }: {
   x: Axis
   y: Axis
@@ -37,6 +37,7 @@ export function DenseMatrixPlot({
   units: string | null
   scale: ColorScale
   exportData: ChartData
+  heading?: ReactNode
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rasterRef = useRef<ReturnType<typeof rasterizeMatrix> | null>(null)
@@ -83,7 +84,7 @@ export function DenseMatrixPlot({
   const row = cursor ? Math.floor(cursor.sample / x.coordinates.length) : 0
 
   return (
-    <ChartExport label="二维空间场热图" data={exportData}>
+    <ChartExport label="二维空间场热图" data={exportData} heading={heading}>
       <div className={styles.figure} role="img" aria-label="二维空间场热图">
       <div className={`${styles.frame} ${styles.matrixFrame}`} data-chart-outline>
         <canvas ref={canvasRef} aria-hidden="true" onPointerMove={track} onPointerLeave={() => setCursor(null)} />

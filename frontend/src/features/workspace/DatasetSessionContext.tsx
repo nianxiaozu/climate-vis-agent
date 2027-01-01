@@ -7,6 +7,7 @@ import {
   type ChangeEvent,
   type ReactNode,
 } from 'react'
+import { useLocation } from 'react-router-dom'
 
 import {
   ApiError,
@@ -95,6 +96,8 @@ function useRequestController() {
 }
 
 export function DatasetSessionProvider({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  const showCatalog = /^\/(workspace|chat)\/?$/i.test(pathname)
   const [phase, setPhase] = useState<DatasetPhase>('idle')
   const [dataset, setDataset] = useState<DatasetItem | null>(null)
   const [datasets, setDatasets] = useState<DatasetItem[]>([])
@@ -107,14 +110,15 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
   const [isDatasetPickerOpen, setIsDatasetPickerOpen] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const catalogLoaded = useRef(false)
   const reading = useRequestController()
   const listing = useRequestController()
   const downloading = useRequestController()
   const deleting = useRequestController()
 
   useEffect(() => {
-    void fetchDatasetList()
-  }, [])
+    if (showCatalog && !catalogLoaded.current) void fetchDatasetList()
+  }, [showCatalog])
 
   function reportError(signal: AbortSignal, caught: unknown) {
     if (!signal.aborted && !isAbortError(caught)) {
@@ -127,7 +131,10 @@ export function DatasetSessionProvider({ children }: { children: ReactNode }) {
     setIsDatasetListLoading(true)
     try {
       const items = await getDatasetList(signal)
-      if (!signal.aborted) setDatasets(items)
+      if (!signal.aborted) {
+        setDatasets(items)
+        catalogLoaded.current = true
+      }
     } catch (caught) {
       reportError(signal, caught)
     } finally {

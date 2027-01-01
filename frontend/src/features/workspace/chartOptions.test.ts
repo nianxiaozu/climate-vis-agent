@@ -44,6 +44,7 @@ describe('chart options', () => {
     expect(option.title).toBeUndefined()
     expect(xAxis.type).toBe('value')
     expect(xAxis.name).toBe('year (time)')
+    expect((xAxis.axisLabel as { formatter: (value: number) => string }).formatter(2000)).toBe('2000')
     expect(yAxis.name).toBe('temperature (K)')
     expect(series.type).toBe('line')
     expect(series.data).toEqual([

@@ -1,7 +1,7 @@
 import type { EChartsOption, LineSeriesOption } from 'echarts'
 
 import type { CoordinateValue } from '../../api/types'
-import { chart as chartTokens, colors } from '../../theme/tokens'
+import { chart as chartTokens, colors, typography } from '../../theme/tokens'
 import type { ColorScale } from './map/colorScale'
 
 const AXIS_LABEL = { color: chartTokens.label, fontSize: 11, hideOverlap: true }
@@ -109,7 +109,8 @@ export function buildLineOption({
       ...axisBase(xName),
       type: numericX ? 'value' : 'time',
       scale: numericX,
-      splitLine: SPLIT_LINE,
+      splitLine: { lineStyle: { ...SPLIT_LINE.lineStyle, type: 'dashed' } },
+      ...(numericX && { axisLabel: { ...AXIS_LABEL, formatter: (value: number) => formatNumberValue(value, 5) } }),
     }
     data = xValues
       .map((xValue, index) => [xValue, yValues[index] ?? null])
@@ -127,11 +128,15 @@ export function buildLineOption({
   return {
     animation: false,
     backgroundColor: chartTokens.background,
+    textStyle: { fontFamily: typography.fontFamily },
     grid: { left: 12, right: 24, top: 40, bottom: 44, containLabel: true },
     tooltip: {
       trigger: 'axis',
       confine: true,
-      axisPointer: { type: 'line' },
+      backgroundColor: chartTokens.background,
+      borderColor: chartTokens.axis,
+      textStyle: { color: colors.textPrimary, fontSize: 12 },
+      axisPointer: { type: 'line', lineStyle: { color: chartTokens.label, type: 'dashed' } },
       valueFormatter: (value) =>
         formatNumberValue(Array.isArray(value) ? value.at(-1) : value, 6),
     },

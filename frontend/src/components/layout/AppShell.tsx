@@ -126,10 +126,10 @@ export function AppShell() {
             type="error"
             showIcon
             closable
-            title={session.error.message}
-            description={
-              <span>
-                错误码：<code>{session.error.code}</code>
+            title={
+              <span className={styles.alertText}>
+                <span>{session.error.message}</span>
+                <small>错误码 <code>{session.error.code}</code></small>
               </span>
             }
             onClose={session.dismissError}

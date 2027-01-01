@@ -191,7 +191,7 @@ export function DatasetAnalysisControls({ analysis, metadata, disabled, docked =
 
   if (docked) {
     return (
-      <SidebarSection title="当前数据集" docked heightStorageKey="workspace-sidebar-panel-height-ratio">
+      <SidebarSection title="当前数据集" docked defaultHeightRatio={0.56} heightStorageKey="workspace-sidebar-panel-height-ratio">
         {controls}
       </SidebarSection>
     )

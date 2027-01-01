@@ -3,6 +3,7 @@ import {
   FileTextOutlined,
   FolderOpenOutlined,
   ReloadOutlined,
+  UploadOutlined,
 } from '@ant-design/icons'
 import { Spin, Typography } from 'antd'
 
@@ -19,6 +20,8 @@ export function DatasetDataView() {
     datasets,
     metadata,
     pendingFileName,
+    isDeleting,
+    openFilePicker,
     openDatasetPicker,
     refreshMetadata,
   } = useDatasetSession()
@@ -100,25 +103,18 @@ export function DatasetDataView() {
     )
   }
 
-  if (datasets.length > 0) {
-    return (
-      <div className={styles.datasetEmptyWrap}>
-        <EmptyState
-          icon={<DatabaseOutlined />}
-          title="从侧边栏选择数据集"
-          description={`已加载 ${datasets.length} 个已上传数据集`}
-        />
-      </div>
-    )
-  }
-
+  const hasCatalog = datasets.length > 0
   return (
-    <div className={styles.datasetEmptyWrap}>
-      <EmptyState
-        icon={<DatabaseOutlined />}
-        title="加载 NetCDF 数据集"
-        description="文件 → 上传数据集（.nc / .nc4 / .cdf）"
-      />
-    </div>
+    <section className={styles.datasetWelcome} aria-labelledby="dataset-welcome-title">
+      <span className={styles.datasetWelcomeIcon} aria-hidden="true"><DatabaseOutlined /></span>
+      <h2 id="dataset-welcome-title">加载 NetCDF 数据集</h2>
+      <p>打开已有数据集，或上传 .nc、.nc4、.cdf 文件，开始查看变量和绘制图表。</p>
+      <div className={styles.datasetWelcomeActions}>
+        {hasCatalog && <AppButton variant="primary" icon={<FolderOpenOutlined />} aria-haspopup="dialog"
+          disabled={isDeleting} onClick={openDatasetPicker}>打开已有数据集</AppButton>}
+        <AppButton variant={hasCatalog ? 'default' : 'primary'} icon={<UploadOutlined />}
+          disabled={isDeleting} onClick={openFilePicker}>上传 NetCDF 文件</AppButton>
+      </div>
+    </section>
   )
 }

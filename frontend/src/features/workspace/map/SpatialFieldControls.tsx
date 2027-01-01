@@ -33,7 +33,7 @@ export function SpatialFieldControls({ method, onMethod, onBaseline }: {
   }
 
   return (
-    <>
+    <div className={styles.fieldControls} role="group" aria-label="空间场计算">
       <label className={styles.fieldMethod}>
         <span>空间场类型</span>
         <select value={method} onChange={(event) => onMethod(event.target.value as SpatialFieldMethod)}>
@@ -56,6 +56,6 @@ export function SpatialFieldControls({ method, onMethod, onBaseline }: {
           {error && <p className={styles.appearanceError} role="alert">{error}</p>}
         </form>
       )}
-    </>
+    </div>
   )
 }

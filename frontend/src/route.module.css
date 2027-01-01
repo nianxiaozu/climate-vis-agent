@@ -1,0 +1,84 @@
+.progress {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1100;
+  height: 3px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: reveal 0s 160ms forwards;
+}
+
+.progress::after {
+  display: block;
+  width: 32%;
+  height: 100%;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  content: '';
+  animation: slide 1s ease-in-out infinite;
+}
+
+@keyframes reveal {
+  to { opacity: 1; }
+}
+
+@keyframes slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(315%); }
+}
+
+.screen {
+  display: grid;
+  min-height: 100dvh;
+  padding: var(--page-gutter);
+  place-items: center;
+  background: var(--color-background-secondary);
+  color: var(--color-text-secondary);
+}
+
+.error {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-4);
+  padding: clamp(20px, 5vw, 40px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  background: var(--color-background);
+  color: var(--color-text-primary);
+}
+
+.error h1 {
+  font-size: var(--font-size-page-title);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  color: var(--color-primary);
+}
+
+.actions button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-background);
+  cursor: pointer;
+}
+
+.actions button:hover {
+  background: var(--color-primary-light);
+}
+
+.actions a:hover {
+  text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress::after {
+    width: 100%;
+    animation: none;
+  }
+}

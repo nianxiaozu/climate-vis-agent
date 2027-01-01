@@ -68,16 +68,26 @@ export function DataExportButton({ label, data, getPlot, getSharedColorbar }: {
   )
 }
 
-export function ChartExport({ label, data, children, getSharedColorbar }: {
+export function ChartExport({ label, data, children, heading, getSharedColorbar }: {
   label: string
   data?: ChartData
   children: ReactNode
+  heading?: ReactNode
   getSharedColorbar?: () => HTMLElement | null
 }) {
   const plot = useRef<HTMLDivElement>(null)
   return (
     <div className={styles.exportableChart}>
-      {data && <DataExportButton label={label} data={data} getPlot={() => plot.current} getSharedColorbar={getSharedColorbar} />}
+      {(heading || data) && (
+        <div className={styles.chartHeader}>
+          {heading && <div className={styles.chartHeading}>{heading}</div>}
+          {data && (
+            <div className={styles.chartActions}>
+              <DataExportButton label={label} data={data} getPlot={() => plot.current} getSharedColorbar={getSharedColorbar} />
+            </div>
+          )}
+        </div>
+      )}
       <div ref={plot}>{children}</div>
     </div>
   )

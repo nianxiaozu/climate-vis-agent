@@ -1,18 +1,19 @@
 export const colors = {
-  primary: '#6864D9',
-  primaryHover: '#5652C4',
-  primaryLight: '#E9E8FF',
+  primary: '#116354',
+  primaryHover: '#0D4C41',
+  primaryLight: '#E2F2EC',
   background: '#FFFFFF',
-  backgroundSecondary: '#F7F8FA',
-  backgroundHover: '#F1F2F6',
-  border: '#E8EAF0',
-  borderStrong: '#D9DCE5',
-  textPrimary: '#242633',
-  textSecondary: '#72788A',
-  textDisabled: '#A6AAB5',
-  success: '#16A078',
-  warning: '#D99A32',
-  danger: '#D95757',
+  backgroundSecondary: '#F2F6F4',
+  backgroundHover: '#E9F0EE',
+  border: '#DCE6E2',
+  borderStrong: '#C5D5CF',
+  textPrimary: '#182D32',
+  textSecondary: '#506767',
+  textDisabled: '#7D8D8A',
+  textPlaceholder: '#637571',
+  success: '#1C7D58',
+  warning: '#A56921',
+  danger: '#B44742',
 } as const
 
 export const spacing = {
@@ -38,13 +39,13 @@ export const fontSizes = {
 } as const
 
 export const radii = {
-  sm: 4,
-  md: 6,
-  lg: 8,
+  sm: 5,
+  md: 8,
+  lg: 12,
 } as const
 
 export const layout = {
-  toolbarHeight: 44,
+  toolbarHeight: 56,
   sidebarWidth: 240,
   sidebarCollapsedWidth: 48,
   controlHeight: 32,
@@ -71,9 +72,9 @@ export const chart = {
   label: colors.textSecondary,
   palette: [
     colors.primary,
-    '#2F8F9D',
+    '#3678AD',
     colors.warning,
-    '#4A7C59',
+    '#7756A1',
     colors.danger,
   ],
 } as const

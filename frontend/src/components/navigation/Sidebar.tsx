@@ -2,7 +2,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
 } from '@ant-design/icons'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import styles from './navigation.module.css'
 import { useSidebarResize } from './useSidebarResize'
@@ -40,6 +40,7 @@ function clamp(value: number): number {
 export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(shouldStartCollapsed)
   const [width, setWidth] = useState(loadStoredWidth)
+  const toggle = useRef<HTMLButtonElement>(null)
   const resizeHandle = useSidebarResize((event) => {
     if (collapsed) return undefined
     const bounds = event.currentTarget.closest('aside')?.getBoundingClientRect()
@@ -63,39 +64,47 @@ export function Sidebar({ ariaLabel, railIcon, children }: SidebarProps) {
   const resizing = resizeHandle['data-sidebar-resizing']
 
   return (
-    <aside
-      className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${resizing ? styles.sidebarResizing : ''}`}
-      style={collapsed ? undefined : { width, flexBasis: width }}
-      aria-label={ariaLabel}
-    >
-      <div className={styles.sidebarTop}>
-        <button
-          type="button"
-          className={styles.sidebarToggle}
-          aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
-          aria-expanded={!collapsed}
-          title={collapsed ? '展开侧边栏' : '折叠侧边栏'}
-          onClick={() => setCollapsed((value) => !value)}
-        >
-          {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-        </button>
-      </div>
-      {collapsed ? (
-        <div className={styles.sidebarRailIcon} aria-hidden="true">
-          {railIcon}
+    <>
+      <aside
+        className={`${styles.sidebar} ${collapsed ? styles.sidebarCollapsed : ''} ${resizing ? styles.sidebarResizing : ''}`}
+        style={collapsed ? undefined : { width, flexBasis: width }}
+        aria-label={ariaLabel}
+      >
+        <div className={styles.sidebarTop}>
+          <button
+            ref={toggle}
+            type="button"
+            className={styles.sidebarToggle}
+            aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+            aria-expanded={!collapsed}
+            title={collapsed ? '展开侧边栏' : '折叠侧边栏'}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+          </button>
         </div>
-      ) : (
-        <div className={styles.sidebarContent}>{children}</div>
+        {collapsed ? (
+          <div className={styles.sidebarRailIcon} aria-hidden="true">
+            {railIcon}
+          </div>
+        ) : (
+          <div className={styles.sidebarContent}>{children}</div>
+        )}
+        {(!collapsed || resizing) && (
+          <div
+            className={styles.sidebarResize}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整侧栏宽度"
+            {...resizeHandle}
+          />
+        )}
+      </aside>
+      {!collapsed && (
+        <button type="button" className={styles.sidebarBackdrop} aria-label="关闭侧边栏"
+          style={{ insetInlineStart: `min(${width}px, calc(100% - var(--sidebar-collapsed-width)))` }}
+          onClick={() => { setCollapsed(true); toggle.current?.focus() }} />
       )}
-      {(!collapsed || resizing) && (
-        <div
-          className={styles.sidebarResize}
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="拖动调整侧栏宽度"
-          {...resizeHandle}
-        />
-      )}
-    </aside>
+    </>
   )
 }
