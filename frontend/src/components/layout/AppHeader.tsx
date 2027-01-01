@@ -21,7 +21,7 @@ export function AppHeader({ children }: { children: ReactNode }) {
         to="/"
         viewTransition
         className={styles.brand}
-        aria-label="Cliemt Vis Agent 首页"
+        aria-label="Climate Vis Agent 首页"
       >
         <img
           src="/favicon.svg"
@@ -30,7 +30,7 @@ export function AppHeader({ children }: { children: ReactNode }) {
           height={24}
           className={styles.brandMark}
         />
-        <span className={styles.brandName}>Cliemt Vis Agent</span>
+        <span className={styles.brandName}>Climate Vis Agent</span>
       </Link>
 
       {children}

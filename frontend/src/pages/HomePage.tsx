@@ -12,7 +12,7 @@ export function HomePage() {
         <div className={styles.headerInner}>
           <div className={styles.brand}>
             <img src="/favicon.svg" width={28} height={28} alt="" />
-            <span>Cliemt Vis Agent</span>
+            <span>Climate Vis Agent</span>
           </div>
           <div className={styles.headerActions}>
             <ApiStatusBadge />

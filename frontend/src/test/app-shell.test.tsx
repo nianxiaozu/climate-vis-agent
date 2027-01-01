@@ -165,7 +165,7 @@ describe('Application shell', () => {
     expect(router.state.location.pathname).toBe('/workspace')
     expect(mocks.getDatasetList).toHaveBeenCalledTimes(1)
 
-    await user.click(screen.getByRole('link', { name: 'Cliemt Vis Agent 首页' }))
+    await user.click(screen.getByRole('link', { name: 'Climate Vis Agent 首页' }))
     expect(router.state.location.pathname).toBe('/')
     await user.click(screen.getByRole('link', { name: 'Climate Agent' }))
     expect(await screen.findByRole('heading', { name: 'Climate Agent', level: 1 })).toBeVisible()
@@ -362,7 +362,7 @@ describe('Application shell', () => {
     await renderAt('/workspace')
 
     const header = within(screen.getByRole('banner'))
-    const brand = header.getByRole('link', { name: 'Cliemt Vis Agent 首页' })
+    const brand = header.getByRole('link', { name: 'Climate Vis Agent 首页' })
     const toolbar = header.getByRole('navigation', { name: '功能工具栏' })
     const apiStatus = await header.findByRole('button', { name: 'API 在线，点击重新检查' })
     const agent = header.getByRole('link', { name: 'Climate Agent' })
