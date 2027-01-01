@@ -320,6 +320,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pydantic" },
     { name = "python-multipart" },
+    { name = "scipy" },
     { name = "uvicorn" },
     { name = "websockets" },
     { name = "xarray" },
@@ -330,7 +331,6 @@ dependencies = [
 dev = [
     { name = "httpx2" },
     { name = "pytest" },
-    { name = "scipy" },
 ]
 
 [package.metadata]
@@ -352,6 +352,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=12" },
     { name = "pydantic", specifier = ">=2" },
     { name = "python-multipart", specifier = ">=0.0.37" },
+    { name = "scipy" },
     { name = "uvicorn" },
     { name = "websockets", specifier = ">=13" },
     { name = "xarray", specifier = ">=2026.12.0" },
@@ -362,7 +363,6 @@ requires-dist = [
 dev = [
     { name = "httpx2", specifier = ">=2.18.1" },
     { name = "pytest" },
-    { name = "scipy" },
 ]
 
 [[package]]

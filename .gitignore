@@ -236,3 +236,9 @@ frontend/.env.*.local
 
 # OS metadata
 **/.DS_Store
+
+# 项目文档：仅保留对外技术文档，其余过程记录与截图不纳入版本控制
+docs/*
+!docs/api.md
+!docs/agent-api.md
+!docs/architecture.md
